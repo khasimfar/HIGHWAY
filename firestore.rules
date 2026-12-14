@@ -1,0 +1,2516 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 150 && id.matches('^[a-zA-Z0-9_.+\\-]+@[a-zA-Z0-9\\-]+\\.[a-zA-Z0-9\\-.]+$');
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && userEmailLower() == 'admin@anamnetworks.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isActiveStaffOrAdmin() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data, oldData) {
+      return data.createdAt == oldData.createdAt &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // 3. Entity Validation Helpers
+    function isValidUser(data) {
+      return data.keys().hasAll(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.role in ['ADMIN', 'STAFF', 'CUSTOMER'] &&
+             data.active is bool &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStaffRegistry(data) {
+      return data.keys().hasAll(['email', 'name', 'phone', 'employeeId', 'department', 'active', 'claimedUid', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['email', 'name', 'phone', 'employeeId', 'department', 'active', 'claimedUid', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.employeeId is string && data.employeeId.size() >= 2 && data.employeeId.size() <= 40 &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 60 &&
+             data.active is bool &&
+             data.claimedUid is string && data.claimedUid.size() <= 128 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['userId', 'employeeId', 'employeeName', 'dateKey', 'checkInTimeMs', 'checkOutTimeMs', 'checkInLat', 'checkInLng', 'checkInAddress', 'checkOutLat', 'checkOutLng', 'checkOutAddress', 'selfieNote', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'userId', 'employeeId', 'employeeName', 'dateKey', 'checkInTimeMs', 'checkOutTimeMs',
+               'checkInLat', 'checkInLng', 'checkInAddress', 'checkOutLat', 'checkOutLng', 'checkOutAddress',
+               'selfieNote', 'status', 'locationType', 'targetSiteId', 'distanceMeters',
+               'geofenceStatus', 'mockLocationFlagged', 'adminCorrectionNote',
+               'startOdometerKm', 'gpsDistanceKm', 'liveLatitude', 'liveLongitude',
+               'lastSpeedKmh', 'maxSpeedKmh', 'overspeedCount', 'lastTelemetryAtMs',
+               'approvalStatus', 'approvedBy', 'approvedAtMs', 'markedByUid',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 40 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.checkInTimeMs is int && data.checkInTimeMs > 0 &&
+             data.checkOutTimeMs is int && data.checkOutTimeMs >= 0 &&
+             data.checkInLat is number && data.checkInLng is number &&
+             data.checkInAddress is string && data.checkInAddress.size() <= 200 &&
+             data.checkOutLat is number && data.checkOutLng is number &&
+             data.checkOutAddress is string && data.checkOutAddress.size() <= 200 &&
+             data.selfieNote is string && data.selfieNote.size() <= 160 &&
+             data.status in ['CHECKED_IN', 'CHECKED_OUT', 'HALF_DAY', 'ABSENT'] &&
+             (!('locationType' in data) || data.locationType in ['OFFICE_1', 'OFFICE_2', 'CUSTOMER_SITE']) &&
+             (!('targetSiteId' in data) || (data.targetSiteId is string && data.targetSiteId.size() <= 128)) &&
+             (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0)) &&
+             (!('geofenceStatus' in data) || (data.geofenceStatus is string && data.geofenceStatus.size() <= 40)) &&
+             (!('mockLocationFlagged' in data) || data.mockLocationFlagged is bool) &&
+             (!('adminCorrectionNote' in data) || (data.adminCorrectionNote is string && data.adminCorrectionNote.size() <= 240)) &&
+             (!('startOdometerKm' in data) || (data.startOdometerKm is int && data.startOdometerKm >= 0 && data.startOdometerKm <= 9999999)) &&
+             (!('gpsDistanceKm' in data) || (data.gpsDistanceKm is number && data.gpsDistanceKm >= 0 && data.gpsDistanceKm <= 5000)) &&
+             (!('liveLatitude' in data) || data.liveLatitude is number) &&
+             (!('liveLongitude' in data) || data.liveLongitude is number) &&
+             (!('lastSpeedKmh' in data) || (data.lastSpeedKmh is number && data.lastSpeedKmh >= 0 && data.lastSpeedKmh <= 400)) &&
+             (!('maxSpeedKmh' in data) || (data.maxSpeedKmh is number && data.maxSpeedKmh >= 0 && data.maxSpeedKmh <= 400)) &&
+             (!('overspeedCount' in data) || (data.overspeedCount is int && data.overspeedCount >= 0 && data.overspeedCount <= 500)) &&
+             (!('lastTelemetryAtMs' in data) || (data.lastTelemetryAtMs is int && data.lastTelemetryAtMs >= 0)) &&
+             (!('approvalStatus' in data) || data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED']) &&
+             (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
+             (!('approvedAtMs' in data) || (data.approvedAtMs is int && data.approvedAtMs >= 0)) &&
+             (!('markedByUid' in data) || (data.markedByUid is string && data.markedByUid.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll(['customerId', 'customerName', 'employeeId', 'assigneeName', 'category', 'title', 'description', 'locationLabel', 'latitude', 'longitude', 'priority', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['customerId', 'customerName', 'employeeId', 'assigneeName', 'category', 'title', 'description', 'locationLabel', 'latitude', 'longitude', 'priority', 'status', 'photoUri1', 'photoUri2', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'completionPhotoUris', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.customerId is string && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 128 &&
+             data.assigneeName is string && data.assigneeName.size() <= 100 &&
+             data.category in ['FIBER_CUT', 'NEW_CONNECTION', 'ROUTER_ISSUE', 'MAINTENANCE', 'BILLING'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 1000 &&
+             data.locationLabel is string && data.locationLabel.size() <= 200 &&
+             data.latitude is number && data.longitude is number &&
+             data.priority in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.status in ['PENDING', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'COMPLETED'] &&
+             (!('photoUri1' in data) || (data.photoUri1 is string && data.photoUri1.size() <= 500)) &&
+             (!('photoUri2' in data) || (data.photoUri2 is string && data.photoUri2.size() <= 500)) &&
+             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
+             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
+             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidServiceTicket(data) {
+      return data.keys().hasAll([
+               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
+               'address', 'category', 'description', 'photoUri1', 'photoUri2',
+               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
+               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
+               'aiConfirmationStatus', 'arrivalNotified', 'completionNotes',
+               'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
+               'completedAtMs', 'reopenCount', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
+               'customerEmail', 'address', 'category', 'description', 'photoUri1', 'photoUri2',
+               'beforePhotoUri1', 'beforePhotoUri2',
+               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
+               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
+               'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
+               'completionNotes',
+               'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
+               'customerSignaturePhotoUri',
+               'completedAtMs', 'reopenCount', 'adminApprovalStatus', 'adminApprovedBy',
+               'pdfSharedWithCustomer', 'completionPhotoUris', 'railwireTicketId',
+               'railwireSyncStatus', 'railwireLastSyncMs', 'railwireError',
+               'sourceChannel', 'whatsappSenderPhone', 'whatsappMessageId',
+               'senderEmail', 'emailSubject', 'emailMessageId',
+               'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ticketNumber is string && data.ticketNumber.matches('^HEN-[0-9]{4}-(WA|RW|SBX|EM)?[0-9]{2,6}$') &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.customerId is string && data.customerId.size() <= 60 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.customerMobile is string && data.customerMobile.size() <= 24 &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
+             data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
+             data.category in [
+               'Internet not working', 'Slow internet', 'Router problem',
+               'CCTV camera problem', 'CCTV installation', 'Networking problem',
+               'Fiber cable cut', 'Fiber maintenance', 'New internet connection', 'Other complaints'
+             ] &&
+             data.description is string && data.description.size() >= 3 && data.description.size() <= 1200 &&
+             data.photoUri1 is string && data.photoUri1.size() <= 500 &&
+             data.photoUri2 is string && data.photoUri2.size() <= 500 &&
+             (!('beforePhotoUri1' in data) || (data.beforePhotoUri1 is string && data.beforePhotoUri1.size() <= 500)) &&
+             (!('beforePhotoUri2' in data) || (data.beforePhotoUri2 is string && data.beforePhotoUri2.size() <= 500)) &&
+             data.latitude is number && data.longitude is number &&
+             data.preferredAppointmentTime is string && data.preferredAppointmentTime.size() <= 80 &&
+             data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
+             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+             data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+             data.status in [
+               'NEW', 'AVAILABLE', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
+               'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
+             ] &&
+             data.aiCallConsent is bool &&
+             data.aiOptOut is bool &&
+             data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
+             data.arrivalNotified is bool &&
+             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
+             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
+             (!('dailyWorkNotes' in data) || (data.dailyWorkNotes is string && data.dailyWorkNotes.size() <= 1000)) &&
+             data.completionNotes is string && data.completionNotes.size() <= 1000 &&
+             data.completionPhotoUri1 is string && data.completionPhotoUri1.size() <= 500 &&
+             data.completionPhotoUri2 is string && data.completionPhotoUri2.size() <= 500 &&
+             data.customerSignatureData is string && data.customerSignatureData.size() <= 8000 &&
+             (!('customerSignaturePhotoUri' in data) || (data.customerSignaturePhotoUri is string && data.customerSignaturePhotoUri.size() <= 500)) &&
+             data.completedAtMs is int && data.completedAtMs >= 0 &&
+             data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
+             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
+             (!('adminApprovedBy' in data) || (data.adminApprovedBy is string && data.adminApprovedBy.size() <= 128)) &&
+             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
+             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
+             (!('railwireTicketId' in data) || (data.railwireTicketId is string && data.railwireTicketId.size() <= 80)) &&
+             (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
+             (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
+             (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL'])) &&
+             (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
+             (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
+             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
+             (!('emailSubject' in data) || (data.emailSubject is string && data.emailSubject.size() <= 250)) &&
+             (!('emailMessageId' in data) || (data.emailMessageId is string && data.emailMessageId.size() <= 160)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidServiceTicketUpdate(data) {
+      return data.keys().hasOnly([
+               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
+               'customerEmail', 'address', 'category', 'description', 'photoUri1', 'photoUri2',
+               'beforePhotoUri1', 'beforePhotoUri2',
+               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
+               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
+               'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
+               'completionNotes',
+               'completionPhotoUri1', 'completionPhotoUri2', 'completionPhotoUris',
+               'customerSignatureData', 'customerSignaturePhotoUri', 'completedAtMs', 'reopenCount', 'adminApprovalStatus',
+               'adminApprovedBy', 'pdfSharedWithCustomer', 'railwireTicketId',
+               'railwireSyncStatus', 'railwireLastSyncMs', 'railwireError',
+               'sourceChannel', 'whatsappSenderPhone', 'whatsappMessageId',
+               'senderEmail', 'emailSubject', 'emailMessageId',
+               'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
+             data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
+             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+             data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+             data.status in [
+               'NEW', 'AVAILABLE', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
+               'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
+             ] &&
+             data.aiCallConsent is bool &&
+             data.aiOptOut is bool &&
+             data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
+             data.arrivalNotified is bool &&
+             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
+             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
+             (!('dailyWorkNotes' in data) || (data.dailyWorkNotes is string && data.dailyWorkNotes.size() <= 1000)) &&
+             data.completionNotes is string && data.completionNotes.size() <= 1000 &&
+             data.completionPhotoUri1 is string && data.completionPhotoUri1.size() <= 500 &&
+             data.completionPhotoUri2 is string && data.completionPhotoUri2.size() <= 500 &&
+             data.customerSignatureData is string && data.customerSignatureData.size() <= 8000 &&
+             (!('customerSignaturePhotoUri' in data) || (data.customerSignaturePhotoUri is string && data.customerSignaturePhotoUri.size() <= 500)) &&
+             data.completedAtMs is int && data.completedAtMs >= 0 &&
+             data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
+             (!('beforePhotoUri1' in data) || (data.beforePhotoUri1 is string && data.beforePhotoUri1.size() <= 500)) &&
+             (!('beforePhotoUri2' in data) || (data.beforePhotoUri2 is string && data.beforePhotoUri2.size() <= 500)) &&
+             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
+             (!('adminApprovedBy' in data) || (data.adminApprovedBy is string && data.adminApprovedBy.size() <= 128)) &&
+             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
+             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
+             (!('railwireTicketId' in data) || (data.railwireTicketId is string && data.railwireTicketId.size() <= 80)) &&
+             (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
+             (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
+             (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL'])) &&
+             (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
+             (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
+             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
+             (!('emailSubject' in data) || (data.emailSubject is string && data.emailSubject.size() <= 250)) &&
+             (!('emailMessageId' in data) || (data.emailMessageId is string && data.emailMessageId.size() <= 160)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEmployeeReminder(data) {
+      return data.keys().hasAll(['userId', 'employeeId', 'employeeName', 'reminderType', 'hour', 'minute', 'enabled', 'snoozeCount', 'lastAction', 'lastActionAtMs', 'note', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'employeeId', 'employeeName', 'reminderType', 'hour', 'minute', 'enabled', 'snoozeCount', 'lastAction', 'lastActionAtMs', 'note', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.reminderType in ['WAKE_UP_8AM', 'CHECK_IN_9AM', 'OFFICE_CALL_9AM', 'LUNCH_1PM', 'CHECK_OUT_7PM', 'HOME_ARRIVAL_9PM'] &&
+             data.hour is int && data.hour >= 0 && data.hour <= 23 &&
+             data.minute is int && data.minute >= 0 && data.minute <= 59 &&
+             data.enabled is bool &&
+             data.snoozeCount is int && data.snoozeCount >= 0 && data.snoozeCount <= 20 &&
+             data.lastAction in ['SCHEDULED', 'TRIGGERED', 'SNOOZED', 'DISMISSED', 'COMPLETED'] &&
+             data.lastActionAtMs is int && data.lastActionAtMs >= 0 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEmployeeDailyStatus(data) {
+      return data.keys().hasAll([
+               'userId', 'employeeId', 'employeeName', 'dateKey', 'wakeUpStatus', 'wakeUpTimeMs',
+               'officeCallResponse', 'officeCallNotes', 'lunchStartMs', 'lunchEndMs',
+               'lunchDurationMinutes', 'checkOutTimeMs', 'liveTrackingActive',
+               'homeArrivalStatus', 'homeArrivalTimeMs', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'employeeId', 'employeeName', 'dateKey', 'wakeUpStatus', 'wakeUpTimeMs',
+               'officeCallResponse', 'officeCallNotes', 'lunchStartMs', 'lunchEndMs',
+               'lunchDurationMinutes', 'checkOutTimeMs', 'liveTrackingActive',
+               'homeArrivalStatus', 'homeArrivalTimeMs', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.wakeUpStatus in ['PENDING', 'SNOOZED', 'DISMISSED'] &&
+             data.wakeUpTimeMs is int && data.wakeUpTimeMs >= 0 &&
+             data.officeCallResponse in ['PENDING', 'COMING_TO_OFFICE', 'FIELD_DIRECT', 'ON_LEAVE'] &&
+             data.officeCallNotes is string && data.officeCallNotes.size() <= 200 &&
+             data.lunchStartMs is int && data.lunchStartMs >= 0 &&
+             data.lunchEndMs is int && data.lunchEndMs >= 0 &&
+             data.lunchDurationMinutes is int && data.lunchDurationMinutes >= 0 && data.lunchDurationMinutes <= 480 &&
+             data.checkOutTimeMs is int && data.checkOutTimeMs >= 0 &&
+             data.liveTrackingActive is bool &&
+             (data.checkOutTimeMs == 0 || data.liveTrackingActive == false) &&
+             data.homeArrivalStatus in ['PENDING', 'YES_REACHED_HOME', 'NOT_REACHED_YET'] &&
+             data.homeArrivalTimeMs is int && data.homeArrivalTimeMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMeetSession(data) {
+      return data.keys().hasAll(['hostUid', 'hostName', 'participantUid', 'participantName', 'meetingType', 'title', 'meetUrl', 'status', 'participantEmails', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['hostUid', 'hostName', 'participantUid', 'participantName', 'meetingType', 'title', 'meetUrl', 'status', 'participantEmails', 'createdAt', 'updatedAt']) &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 100 &&
+             data.participantUid is string && data.participantUid.size() <= 128 &&
+             data.participantName is string && data.participantName.size() <= 100 &&
+             data.meetingType in ['EMPLOYEE_TO_EMPLOYEE', 'ADMIN_TO_EMPLOYEE', 'GROUP_MEETING', 'OFFICE_CALL_9AM'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.meetUrl is string && data.meetUrl.matches('^https://meet\\.google\\.com/.+$') && data.meetUrl.size() <= 200 &&
+             data.status in ['RINGING', 'ACTIVE', 'COMPLETED', 'MISSED'] &&
+             data.participantEmails is string && data.participantEmails.size() <= 400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomerEntry(data) {
+      return data.keys().hasAll(['userId', 'customerCode', 'name', 'phone', 'address', 'planName', 'aiCallConsent', 'aiOptOut', 'preferredLanguage', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'customerCode', 'name', 'phone', 'address', 'planName', 'aiCallConsent', 'aiOptOut', 'preferredLanguage', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerCode is string && data.customerCode.size() <= 40 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 24 &&
+             data.address is string && data.address.size() <= 250 &&
+             data.planName is string && data.planName.size() <= 80 &&
+             data.aiCallConsent is bool &&
+             data.aiOptOut is bool &&
+             data.preferredLanguage is string && data.preferredLanguage.size() <= 30 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTicketAssignment(data) {
+      return data.keys().hasAll(['ticketId', 'ticketNumber', 'staffUid', 'staffName', 'assignedByUid', 'etaLabel', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['ticketId', 'ticketNumber', 'staffUid', 'staffName', 'assignedByUid', 'etaLabel', 'status', 'createdAt', 'updatedAt']) &&
+             data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
+             data.etaLabel is string && data.etaLabel.size() <= 80 &&
+             data.status in ['ASSIGNED', 'EN_ROUTE', 'ARRIVED', 'COMPLETED', 'REASSIGNED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiCallLog(data) {
+      return data.keys().hasAll([
+               'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'phoneMasked',
+               'callStage', 'consentVerified', 'optOutRequested', 'dtmfChoice', 'outcome',
+               'transcript', 'aiSummary', 'durationSec', 'retryCount', 'humanCallbackRequested',
+               'createdBy', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'phoneMasked',
+               'callStage', 'consentVerified', 'optOutRequested', 'dtmfChoice', 'outcome',
+               'transcript', 'aiSummary', 'durationSec', 'retryCount', 'humanCallbackRequested',
+               'createdBy', 'createdAt'
+             ]) &&
+             data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.phoneMasked is string && data.phoneMasked.size() <= 30 &&
+             data.callStage in ['CONFIRMATION', 'TECH_ARRIVAL', 'SATISFACTION', 'CALLBACK_FOLLOWUP'] &&
+             data.consentVerified is bool &&
+             data.optOutRequested is bool &&
+             data.dtmfChoice is string && data.dtmfChoice.size() <= 20 &&
+             data.outcome in ['CONFIRMED', 'RESCHEDULED', 'HUMAN_SUPPORT', 'FULLY_SATISFIED', 'PARTIALLY_SATISFIED', 'DISSATISFIED_REOPENED', 'NO_ANSWER', 'OPTED_OUT'] &&
+             data.transcript is string && data.transcript.size() <= 2000 &&
+             data.aiSummary is string && data.aiSummary.size() <= 500 &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 3600 &&
+             data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 3 &&
+             data.humanCallbackRequested is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCustomerFeedback(data) {
+      return data.keys().hasAll(['ticketId', 'ticketNumber', 'customerUid', 'customerName', 'assignedStaffUid', 'assignedStaffName', 'ratingCode', 'ratingLabel', 'comments', 'reopenTriggered', 'urgentEscalated', 'callbackRequested', 'createdAt']) &&
+             data.keys().hasOnly(['ticketId', 'ticketNumber', 'customerUid', 'customerName', 'assignedStaffUid', 'assignedStaffName', 'ratingCode', 'ratingLabel', 'comments', 'reopenTriggered', 'urgentEscalated', 'callbackRequested', 'createdAt']) &&
+             data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
+             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+             data.ratingCode is int && data.ratingCode >= 1 && data.ratingCode <= 5 &&
+             data.ratingLabel is string && data.ratingLabel.size() >= 2 && data.ratingLabel.size() <= 80 &&
+             data.comments is string && data.comments.size() <= 1000 &&
+             data.reopenTriggered is bool &&
+             data.urgentEscalated is bool &&
+             data.callbackRequested is bool &&
+             (data.ratingCode < 3 || (data.reopenTriggered == true && data.urgentEscalated == true)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTechPerformance(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'employeeId', 'completedTickets', 'satisfiedCount', 'partialCount', 'dissatisfiedCount', 'reopenCount', 'avgSatisfactionScore', 'updatedAt']) &&
+             data.keys().hasOnly(['staffUid', 'staffName', 'employeeId', 'completedTickets', 'satisfiedCount', 'partialCount', 'dissatisfiedCount', 'reopenCount', 'avgSatisfactionScore', 'updatedAt']) &&
+             data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.completedTickets is int && data.completedTickets >= 0 &&
+             data.satisfiedCount is int && data.satisfiedCount >= 0 &&
+             data.partialCount is int && data.partialCount >= 0 &&
+             data.dissatisfiedCount is int && data.dissatisfiedCount >= 0 &&
+             data.reopenCount is int && data.reopenCount >= 0 &&
+             data.avgSatisfactionScore is number && data.avgSatisfactionScore >= 0 && data.avgSatisfactionScore <= 5 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomerNotification(data) {
+      return data.keys().hasAll(['targetUid', 'targetRole', 'ticketId', 'ticketNumber', 'title', 'message', 'type', 'read', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['targetUid', 'targetRole', 'ticketId', 'ticketNumber', 'title', 'message', 'type', 'read', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
+             data.targetRole in ['ADMIN', 'STAFF', 'CUSTOMER'] &&
+             data.ticketId is string && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+             data.type is string && data.type.size() >= 2 && data.type.size() <= 50 &&
+             data.read is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFiberCut(data) {
+      return data.keys().hasAll(['technicianId', 'technicianName', 'customerName', 'routeSection', 'cableType', 'coreColour', 'numberOfCores', 'numberOfJoints', 'latitude', 'longitude', 'beforePhotoNote', 'afterPhotoNote', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['technicianId', 'technicianName', 'customerName', 'routeSection', 'cableType', 'coreColour', 'numberOfCores', 'numberOfJoints', 'latitude', 'longitude', 'beforePhotoNote', 'afterPhotoNote', 'status', 'createdAt', 'updatedAt']) &&
+             data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+             data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 100 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.routeSection is string && data.routeSection.size() >= 2 && data.routeSection.size() <= 120 &&
+             data.cableType is string && data.cableType.size() >= 2 && data.cableType.size() <= 60 &&
+             data.coreColour is string && data.coreColour.size() >= 2 && data.coreColour.size() <= 40 &&
+             data.numberOfCores is int && data.numberOfCores >= 1 && data.numberOfCores <= 288 &&
+             data.numberOfJoints is int && data.numberOfJoints >= 0 && data.numberOfJoints <= 50 &&
+             data.latitude is number && data.longitude is number &&
+             data.beforePhotoNote is string && data.beforePhotoNote.size() <= 200 &&
+             data.afterPhotoNote is string && data.afterPhotoNote.size() <= 200 &&
+             data.status in ['REPORTED', 'RESTORED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInventory(data) {
+      return data.keys().hasAll(['name', 'sku', 'category', 'quantity', 'unit', 'minThreshold', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'sku', 'category', 'quantity', 'unit', 'minThreshold', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 &&
+             data.category in ['CABLE', 'SPLICE_CLOSURE', 'ROUTER', 'PATCH_CORD', 'TOOL'] &&
+             data.quantity is int && data.quantity >= 0 && data.quantity <= 1000000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.minThreshold is int && data.minThreshold >= 0 && data.minThreshold <= 100000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMaterialRequest(data) {
+      return data.keys().hasAll(['userId', 'staffName', 'itemName', 'quantity', 'unit', 'notes', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'staffName', 'itemName', 'quantity', 'unit', 'notes', 'status', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 100 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 10000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.status in ['PENDING', 'APPROVED', 'ISSUED', 'REJECTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+               'userId', 'employeeId', 'employeeName', 'category', 'amount', 'odometerKm',
+               'description', 'paymentMethod', 'upiPayeeId', 'transactionReference',
+               'upiStatus', 'billPhotoPath', 'receiptUrl', 'expenseDate',
+               'submittedAt', 'approvalStatus', 'approvedBy', 'rejectionReason',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'employeeId', 'employeeName', 'category', 'amount', 'odometerKm',
+               'description', 'paymentMethod', 'upiPayeeId', 'transactionReference',
+               'upiStatus', 'billPhotoPath', 'receiptUrl', 'expenseDate',
+               'submittedAt', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 40 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.category in [
+               'PETROL', 'VEHICLE_MAINTENANCE', 'FOOD', 'TRAVEL',
+               'NETWORKING_MATERIALS', 'FIBER_CABLE_MATERIALS',
+               'CCTV_EQUIPMENT', 'EMERGENCY_PURCHASES', 'OTHER_EXPENSES'
+             ] &&
+             data.amount is number && data.amount > 0 && data.amount <= 500000 &&
+             data.odometerKm is int && data.odometerKm >= 0 && data.odometerKm <= 999999 &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 400 &&
+             data.paymentMethod in ['GOOGLE_PAY', 'UPI', 'CASH', 'CARD', 'COMPANY_TRANSFER'] &&
+             data.upiPayeeId is string && data.upiPayeeId.size() <= 100 &&
+             data.transactionReference is string && data.transactionReference.size() <= 100 &&
+             data.upiStatus in ['NOT_APPLICABLE', 'INITIATED', 'CLIENT_REPORTED_SUCCESS', 'FAILED', 'CANCELLED', 'UNKNOWN'] &&
+             data.billPhotoPath is string && data.billPhotoPath.size() <= 300 &&
+             data.receiptUrl is string && data.receiptUrl.size() <= 300 &&
+             data.expenseDate is string && data.expenseDate.size() == 10 &&
+             data.submittedAt is timestamp && data.submittedAt <= request.time &&
+             data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.approvedBy is string && data.approvedBy.size() <= 128 &&
+             (!('approvedAt' in data) || (data.approvedAt is timestamp && data.approvedAt <= request.time)) &&
+             data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUpiConfig(data) {
+      return data.keys().hasAll(['companyUpiId', 'payeeName', 'defaultNote', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['companyUpiId', 'payeeName', 'defaultNote', 'updatedBy', 'updatedAt']) &&
+             data.companyUpiId is string && data.companyUpiId.size() >= 3 && data.companyUpiId.size() <= 100 &&
+             data.payeeName is string && data.payeeName.size() >= 2 && data.payeeName.size() <= 100 &&
+             data.defaultNote is string && data.defaultNote.size() >= 2 && data.defaultNote.size() <= 120 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTicketCounter(data) {
+      return data.keys().hasAll(['nextNumber', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['nextNumber', 'updatedBy', 'updatedAt']) &&
+             data.nextNumber is int && data.nextNumber >= 1 && data.nextNumber <= 9999999 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['customerId', 'customerName', 'collectedByUid', 'collectedByName', 'amountInr', 'mode', 'referenceNo', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['customerId', 'customerName', 'collectedByUid', 'collectedByName', 'amountInr', 'mode', 'referenceNo', 'status', 'createdAt', 'updatedAt']) &&
+             data.customerId is string && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.collectedByUid is string && data.collectedByUid.size() <= 128 &&
+             data.collectedByName is string && data.collectedByName.size() <= 100 &&
+             data.amountInr is number && data.amountInr > 0 && data.amountInr <= 10000000 &&
+             data.mode in ['UPI', 'CASH', 'BANK_TRANSFER', 'CARD'] &&
+             data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 80 &&
+             data.status in ['PENDING', 'VERIFIED', 'FAILED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLeave(data) {
+      return data.keys().hasAll(['userId', 'staffName', 'leaveType', 'startDate', 'endDate', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'staffName', 'leaveType', 'startDate', 'endDate', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.leaveType in ['CASUAL', 'SICK', 'EMERGENCY'] &&
+             data.startDate is string && data.startDate.size() == 10 &&
+             data.endDate is string && data.endDate.size() == 10 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedBy', 'createdAt']) &&
+             data.keys().hasOnly(['email', 'grantedBy', 'createdAt']) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCompanyConfig(data) {
+      return data.keys().hasAll(['companyName', 'office1Address', 'office2Address', 'currencyCode', 'currencySymbol', 'appLanguage', 'defaultTaxRatePercent', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'companyName', 'office1Address', 'office2Address', 'currencyCode', 'currencySymbol',
+               'appLanguage', 'defaultTaxRatePercent', 'businessGstin', 'businessState', 'billingMode',
+               'businessType', 'bankDetails', 'invoicePrefix', 'authorizedSignatory', 'upiId',
+               'anpId', 'railwireApiAuthorized', 'whatsappSupportPhone',
+               'supportEmail', 'mailTicketEnabled', 'customerConfirmationMailEnabled',
+               'updatedBy', 'updatedAt'
+             ]) &&
+             data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+             data.office1Address is string && data.office1Address.size() <= 240 &&
+             data.office2Address is string && data.office2Address.size() <= 240 &&
+             data.currencyCode in ['INR', 'USD'] &&
+             data.currencySymbol in ['₹', '$'] &&
+             data.appLanguage is string && data.appLanguage.size() >= 2 && data.appLanguage.size() <= 40 &&
+             data.defaultTaxRatePercent is number && data.defaultTaxRatePercent >= 0 && data.defaultTaxRatePercent <= 50 &&
+             (!('businessGstin' in data) || (data.businessGstin is string && data.businessGstin.size() <= 20)) &&
+             (!('businessState' in data) || (data.businessState is string && data.businessState.size() <= 60)) &&
+             (!('billingMode' in data) || data.billingMode in ['GST_AND_NON_GST', 'GST_ONLY', 'NON_GST_ONLY']) &&
+             (!('businessType' in data) || data.businessType in ['TRADING_AND_SERVICE', 'TRADING', 'SERVICE']) &&
+             (!('bankDetails' in data) || (data.bankDetails is string && data.bankDetails.size() <= 240)) &&
+             (!('invoicePrefix' in data) || (data.invoicePrefix is string && data.invoicePrefix.size() <= 12)) &&
+             (!('authorizedSignatory' in data) || (data.authorizedSignatory is string && data.authorizedSignatory.size() <= 80)) &&
+             (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
+             (!('anpId' in data) || (data.anpId is string && data.anpId.size() <= 60)) &&
+             (!('railwireApiAuthorized' in data) || data.railwireApiAuthorized is bool) &&
+             (!('whatsappSupportPhone' in data) || (data.whatsappSupportPhone is string && data.whatsappSupportPhone.size() <= 30)) &&
+             (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 150)) &&
+             (!('mailTicketEnabled' in data) || data.mailTicketEnabled is bool) &&
+             (!('customerConfirmationMailEnabled' in data) || data.customerConfirmationMailEnabled is bool) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStaffLocation(data) {
+      return data.keys().hasAll([
+               'userId', 'employeeId', 'employeeName', 'shiftId', 'latitude', 'longitude',
+               'speedKmh', 'gpsDistanceKm', 'timestampMs', 'trackingActive',
+               'mockLocationFlagged', 'checkInLat', 'checkInLng', 'checkOutLat', 'checkOutLng',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'employeeId', 'employeeName', 'shiftId', 'latitude', 'longitude',
+               'speedKmh', 'gpsDistanceKm', 'timestampMs', 'trackingActive',
+               'mockLocationFlagged', 'checkInLat', 'checkInLng', 'checkOutLat', 'checkOutLng',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 40 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.shiftId is string && data.shiftId.size() <= 128 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 400 &&
+             data.gpsDistanceKm is number && data.gpsDistanceKm >= 0 && data.gpsDistanceKm <= 5000 &&
+             data.timestampMs is int && data.timestampMs >= 0 &&
+             data.trackingActive is bool &&
+             data.mockLocationFlagged is bool &&
+             data.checkInLat is number && data.checkInLng is number &&
+             data.checkOutLat is number && data.checkOutLng is number &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMapConfig(data) {
+      return data.keys().hasAll([
+               'providerName', 'styleUrl', 'attributionText', 'maxOfflineZoom', 'maxOfflineTiles',
+               'updatedBy', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'providerName', 'styleUrl', 'attributionText', 'maxOfflineZoom', 'maxOfflineTiles',
+               'updatedBy', 'updatedAt'
+             ]) &&
+             data.providerName is string && data.providerName.size() >= 2 && data.providerName.size() <= 80 &&
+             data.styleUrl is string && data.styleUrl.size() >= 10 && data.styleUrl.size() <= 300 &&
+             data.styleUrl.matches('^https://.*$') &&
+             !data.styleUrl.matches('.*tile\\.openstreetmap\\.org.*') &&
+             data.attributionText is string && data.attributionText.size() >= 5 && data.attributionText.size() <= 100 &&
+             data.maxOfflineZoom is int && data.maxOfflineZoom >= 8 && data.maxOfflineZoom <= 16 &&
+             data.maxOfflineTiles is int && data.maxOfflineTiles >= 250 && data.maxOfflineTiles <= 3000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpeedAlertPolicy(data) {
+      return data.keys().hasAll([
+               'odometerTrackingEnabled', 'speedAlertsEnabled', 'steppedAlertsEnabled',
+               'step1WarningKmh', 'step2AlertKmh', 'step3CriticalKmh', 'updatedBy', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'odometerTrackingEnabled', 'speedAlertsEnabled', 'steppedAlertsEnabled',
+               'step1WarningKmh', 'step2AlertKmh', 'step3CriticalKmh',
+               'disabledStaffUids', 'updatedBy', 'updatedAt'
+             ]) &&
+             data.odometerTrackingEnabled is bool &&
+             data.speedAlertsEnabled is bool &&
+             data.steppedAlertsEnabled is bool &&
+             data.step1WarningKmh is int && data.step1WarningKmh >= 20 && data.step1WarningKmh <= 120 &&
+             data.step2AlertKmh is int && data.step2AlertKmh >= data.step1WarningKmh && data.step2AlertKmh <= 160 &&
+             data.step3CriticalKmh is int && data.step3CriticalKmh >= data.step2AlertKmh && data.step3CriticalKmh <= 220 &&
+             (!('disabledStaffUids' in data) || (data.disabledStaffUids is list && data.disabledStaffUids.size() <= 200)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireSyncStatus(data) {
+      return data.keys().hasAll(['connectorState', 'lastCheckpointMs', 'lastMessage', 'schedulerIntervalMin', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['connectorState', 'lastCheckpointMs', 'lastMessage', 'schedulerIntervalMin', 'updatedBy', 'updatedAt']) &&
+             data.connectorState in ['MANUAL_AND_CSV_ONLY', 'AWAITING_OFFICIAL_CREDENTIALS', 'API_SYNC_ACTIVE'] &&
+             data.lastCheckpointMs is int && data.lastCheckpointMs >= 0 &&
+             data.lastMessage is string && data.lastMessage.size() <= 300 &&
+             data.schedulerIntervalMin is int && data.schedulerIntervalMin >= 1 && data.schedulerIntervalMin <= 1440 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBusinessProduct(data) {
+      return data.keys().hasAll(['name', 'sku', 'barcode', 'hsnCode', 'category', 'purchasePrice', 'sellingPrice', 'wholesalePrice', 'gstRatePercent', 'unit', 'currentStock', 'minStockThreshold', 'officeId', 'allowNegativeStock', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'sku', 'barcode', 'hsnCode', 'category', 'purchasePrice', 'sellingPrice', 'wholesalePrice', 'gstRatePercent', 'unit', 'currentStock', 'minStockThreshold', 'officeId', 'allowNegativeStock', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 &&
+             data.hsnCode is string && data.hsnCode.size() <= 20 &&
+             data.purchasePrice is number && data.purchasePrice >= 0 &&
+             data.sellingPrice is number && data.sellingPrice >= 0 &&
+             data.wholesalePrice is number && data.wholesalePrice >= 0 &&
+             data.gstRatePercent is number && data.gstRatePercent >= 0 && data.gstRatePercent <= 50 &&
+             data.currentStock is number &&
+             (data.currentStock >= 0 || data.allowNegativeStock == true) &&
+             data.minStockThreshold is number && data.minStockThreshold >= 0 &&
+             data.allowNegativeStock is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['productId', 'productName', 'movementType', 'qtyDelta', 'referenceNo', 'officeId', 'notes', 'createdBy', 'createdAt']) &&
+             data.keys().hasOnly(['productId', 'productName', 'movementType', 'qtyDelta', 'referenceNo', 'officeId', 'notes', 'createdBy', 'createdAt']) &&
+             data.productId is string && data.productId.size() >= 1 &&
+             data.movementType in ['OPENING', 'PURCHASE', 'SALE', 'RETURN', 'ADJUSTMENT'] &&
+             data.qtyDelta is number && data.qtyDelta != 0 &&
+             data.createdBy is string && data.createdBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidParty(data) {
+      return data.keys().hasAll(['partyType', 'linkedUserUid', 'name', 'phone', 'email', 'billingAddress', 'gstin', 'stateName', 'openingBalance', 'currentBalance', 'creditLimit', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['partyType', 'linkedUserUid', 'name', 'phone', 'email', 'billingAddress', 'gstin', 'stateName', 'openingBalance', 'currentBalance', 'creditLimit', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.partyType in ['CUSTOMER', 'SUPPLIER', 'BOTH'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.openingBalance is number &&
+             data.currentBalance is number &&
+             data.creditLimit is number && data.creditLimit >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGstDocument(data) {
+      return data.keys().hasAll([
+               'docNumber', 'financialYear', 'docType', 'partyId', 'partyUid', 'partyName',
+               'partyPhone', 'partyGstin', 'partyAddress', 'placeOfSupply', 'isInterState',
+               'itemsJson', 'taxableTotal', 'cgstTotal', 'sgstTotal', 'igstTotal',
+               'discountAmount', 'transportCharges', 'roundOff', 'grandTotal',
+               'paidAmount', 'balanceDue', 'paymentMode', 'status', 'sourceCategory',
+               'linkedTicketId', 'convertedFromId', 'notes', 'createdBy', 'createdByName',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.docNumber is string && data.docNumber.size() >= 4 && data.docNumber.size() <= 40 &&
+             data.docType in [
+               'GST_TAX_INVOICE', 'NON_GST_INVOICE', 'RETAIL_INVOICE', 'PROFORMA_INVOICE',
+               'ESTIMATE_QUOTATION', 'SALES_ORDER', 'DELIVERY_CHALLAN', 'CREDIT_NOTE',
+               'DEBIT_NOTE', 'PURCHASE_INVOICE', 'BROADBAND_MONTHLY', 'INSTALLATION_INVOICE',
+               'EQUIPMENT_SALE'
+             ] &&
+             data.partyName is string && data.partyName.size() >= 2 && data.partyName.size() <= 100 &&
+             data.isInterState is bool &&
+             data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 20000 &&
+             data.taxableTotal is number && data.taxableTotal >= 0 &&
+             data.grandTotal is number && data.grandTotal >= 0 &&
+             data.paidAmount is number && data.paidAmount >= 0 &&
+             data.balanceDue is number && data.balanceDue >= 0 &&
+             data.status in ['DRAFT', 'FINALIZED', 'CANCELLED'] &&
+             data.sourceCategory in ['BUSINESS_SALES', 'PURCHASE', 'BROADBAND_SERVICE', 'ANP_RECHARGE'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireSubscriber(data) {
+      return data.keys().hasAll(['internalCustomerId', 'externalSubscriberId', 'connectionId', 'anpId', 'customerName', 'mobile', 'address', 'latitude', 'longitude', 'planName', 'monthlyRental', 'gstRatePercent', 'activationDate', 'renewalDate', 'connectionStatus', 'paymentStatus', 'assignedStaffUid', 'officeId', 'syncedSource', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.monthlyRental is number && data.monthlyRental >= 0 &&
+             data.connectionStatus in ['NEW', 'PENDING_INSTALLATION', 'ACTIVE', 'SUSPENDED', 'TERMINATED'] &&
+             data.paymentStatus in ['PAID', 'DUE', 'OVERDUE'] &&
+             data.syncedSource in ['MANUAL', 'CSV', 'RAILWIRE_API'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwirePlan(data) {
+      return data.keys().hasAll(['planCode', 'name', 'speedLabel', 'validityDays', 'monthlyRental', 'gstRatePercent', 'installationCharge', 'isRailwirePlan', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.monthlyRental is number && data.monthlyRental >= 0 &&
+             data.isRailwirePlan is bool && data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireTransaction(data) {
+      return data.keys().hasAll(['subscriberId', 'subscriberName', 'externalTxnId', 'txnType', 'amountInr', 'commissionInr', 'status', 'paymentMode', 'notes', 'createdBy', 'createdAt']) &&
+             data.txnType in ['CUSTOMER_RECHARGE', 'WALLET_TOPUP', 'COMMISSION', 'PARTNER_SETTLEMENT'] &&
+             data.amountInr is number && data.amountInr > 0 &&
+             data.commissionInr is number && data.commissionInr >= 0 &&
+             data.status in ['RECORDED', 'VERIFIED', 'DISPUTED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNetworkDevice(data) {
+      return data.keys().hasAll(['deviceType', 'name', 'vendor', 'model', 'serialNumber', 'macAddress', 'managementIp', 'ponPortCount', 'parentDeviceId', 'subscriberId', 'officeId', 'latitude', 'longitude', 'monitoringMode', 'status', 'notes', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.deviceType in ['OLT', 'ONU_ONT', 'ROUTER', 'SWITCH', 'SPLITTER_ODF'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.monitoringMode in ['MANUAL', 'SNMP'] &&
+             data.status in ['REGISTERED', 'VERIFIED_ONLINE', 'FAULT', 'MAINTENANCE'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNetworkFault(data) {
+      return data.keys().hasAll(['deviceId', 'deviceName', 'faultType', 'severity', 'affectedCustomerCount', 'description', 'assignedStaffUid', 'assignedStaffName', 'latitude', 'longitude', 'beforePhotoPath', 'afterPhotoPath', 'resolutionNotes', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.faultType in ['FIBER_CUT', 'OLT_PON_FAULT', 'ONU_OFFLINE', 'POWER_FAILURE', 'OUTAGE'] &&
+             data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.affectedCustomerCount is int && data.affectedCustomerCount >= 1 &&
+             data.description is string && data.description.size() >= 3 &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOfficeConfig(data) {
+      return data.keys().hasAll(['officeKey', 'name', 'address', 'latitude', 'longitude', 'radiusMeters', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['officeKey', 'name', 'address', 'latitude', 'longitude', 'radiusMeters', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.officeKey in ['office_1', 'office_2'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.address is string && data.address.size() >= 3 && data.address.size() <= 240 &&
+             data.latitude is number && data.longitude is number &&
+             data.radiusMeters is number && data.radiusMeters >= 20 && data.radiusMeters <= 5000 &&
+             data.active is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSalarySetting(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'employeeId', 'dailyWageInr', 'halfDayFactor', 'overtimeHourlyRate', 'paidLeaveAllowance', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['staffUid', 'staffName', 'employeeId', 'dailyWageInr', 'halfDayFactor', 'overtimeHourlyRate', 'paidLeaveAllowance', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.dailyWageInr is number && data.dailyWageInr >= 50 && data.dailyWageInr <= 50000 &&
+             data.halfDayFactor is number && data.halfDayFactor >= 0.25 && data.halfDayFactor <= 0.75 &&
+             data.overtimeHourlyRate is number && data.overtimeHourlyRate >= 0 && data.overtimeHourlyRate <= 10000 &&
+             data.paidLeaveAllowance is int && data.paidLeaveAllowance >= 0 && data.paidLeaveAllowance <= 15 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSalaryRecord(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'employeeId', 'monthKey', 'approvedWorkingDays', 'halfDays', 'paidLeaveDays', 'unpaidLeaveDays', 'holidayDays', 'dailyWageInr', 'overtimeHours', 'overtimeAmount', 'deductions', 'adjustments', 'netSalaryInr', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['staffUid', 'staffName', 'employeeId', 'monthKey', 'approvedWorkingDays', 'halfDays', 'paidLeaveDays', 'unpaidLeaveDays', 'holidayDays', 'dailyWageInr', 'overtimeHours', 'overtimeAmount', 'deductions', 'adjustments', 'netSalaryInr', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.monthKey is string && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.approvedWorkingDays is number && data.approvedWorkingDays >= 0 && data.approvedWorkingDays <= 31 &&
+             data.halfDays is int && data.halfDays >= 0 && data.halfDays <= 31 &&
+             data.paidLeaveDays is int && data.paidLeaveDays >= 0 && data.paidLeaveDays <= 31 &&
+             data.unpaidLeaveDays is int && data.unpaidLeaveDays >= 0 && data.unpaidLeaveDays <= 31 &&
+             data.holidayDays is int && data.holidayDays >= 0 && data.holidayDays <= 31 &&
+             data.dailyWageInr is number && data.dailyWageInr > 0 && data.dailyWageInr <= 50000 &&
+             data.overtimeHours is number && data.overtimeHours >= 0 &&
+             data.overtimeAmount is number && data.overtimeAmount >= 0 &&
+             data.deductions is number && data.deductions >= 0 &&
+             data.adjustments is number &&
+             data.netSalaryInr is number && data.netSalaryInr >= 0 &&
+             data.status in ['CALCULATED', 'PAID'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll(['staffUid', 'staffName', 'employeeId', 'monthKey', 'approvedWorkingDays', 'dailyWageInr', 'requestedAmountInr', 'notes', 'status', 'paymentReference', 'reviewedBy', 'reviewedAtMs', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['staffUid', 'staffName', 'employeeId', 'monthKey', 'approvedWorkingDays', 'dailyWageInr', 'requestedAmountInr', 'notes', 'status', 'paymentReference', 'reviewedBy', 'reviewedAtMs', 'createdAt', 'updatedAt']) &&
+             data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 40 &&
+             data.monthKey is string && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.approvedWorkingDays is number && data.approvedWorkingDays >= 0 &&
+             data.dailyWageInr is number && data.dailyWageInr > 0 &&
+             data.requestedAmountInr is number && data.requestedAmountInr > 0 && data.requestedAmountInr <= 5000000 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.status in ['PENDING', 'APPROVED', 'PAID', 'REJECTED'] &&
+             data.paymentReference is string && data.paymentReference.size() <= 100 &&
+             data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
+             data.reviewedAtMs is int && data.reviewedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEstimate(data) {
+      return data.keys().hasAll(['estimateNumber', 'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'customerPhone', 'customerAddress', 'itemDescription', 'quantity', 'unitPrice', 'labourCharges', 'additionalCharges', 'discount', 'taxRatePercent', 'grandTotal', 'termsAndConditions', 'validityDate', 'status', 'createdBy', 'createdByName', 'approvedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['estimateNumber', 'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'customerPhone', 'customerAddress', 'itemDescription', 'quantity', 'unitPrice', 'labourCharges', 'additionalCharges', 'discount', 'taxRatePercent', 'grandTotal', 'termsAndConditions', 'validityDate', 'status', 'createdBy', 'createdByName', 'approvedBy', 'createdAt', 'updatedAt']) &&
+             data.estimateNumber is string && data.estimateNumber.matches('^EST-[0-9]{4}-[0-9]{5}$') &&
+             data.ticketId is string && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() <= 24 &&
+             data.customerAddress is string && data.customerAddress.size() <= 240 &&
+             data.itemDescription is string && data.itemDescription.size() >= 3 && data.itemDescription.size() <= 400 &&
+             data.quantity is number && data.quantity >= 1 &&
+             data.unitPrice is number && data.unitPrice >= 0 &&
+             data.labourCharges is number && data.labourCharges >= 0 &&
+             data.additionalCharges is number && data.additionalCharges >= 0 &&
+             data.discount is number && data.discount >= 0 &&
+             data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 50 &&
+             data.grandTotal is number && data.grandTotal >= 0 &&
+             data.termsAndConditions is string && data.termsAndConditions.size() <= 400 &&
+             data.validityDate is string && data.validityDate.size() <= 20 &&
+             data.status in ['DRAFT', 'PENDING_ADMIN_APPROVAL', 'APPROVED', 'REJECTED', 'SHARED_WITH_CUSTOMER'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() <= 100 &&
+             data.approvedBy is string && data.approvedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['invoiceNumber', 'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'customerPhone', 'customerAddress', 'itemDescription', 'quantity', 'rate', 'labourCharges', 'taxRatePercent', 'discount', 'totalAmount', 'paidAmount', 'balanceAmount', 'dueDate', 'paymentStatus', 'createdBy', 'createdByName', 'approvedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['invoiceNumber', 'ticketId', 'ticketNumber', 'customerUid', 'customerName', 'customerPhone', 'customerAddress', 'itemDescription', 'quantity', 'rate', 'labourCharges', 'taxRatePercent', 'discount', 'totalAmount', 'paidAmount', 'balanceAmount', 'dueDate', 'paymentStatus', 'createdBy', 'createdByName', 'approvedBy', 'createdAt', 'updatedAt']) &&
+             data.invoiceNumber is string && data.invoiceNumber.matches('^INV-[0-9]{4}-[0-9]{5}$') &&
+             data.ticketId is string && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 30 &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() <= 24 &&
+             data.customerAddress is string && data.customerAddress.size() <= 240 &&
+             data.itemDescription is string && data.itemDescription.size() >= 3 && data.itemDescription.size() <= 400 &&
+             data.quantity is number && data.quantity >= 1 &&
+             data.rate is number && data.rate >= 0 &&
+             data.labourCharges is number && data.labourCharges >= 0 &&
+             data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 50 &&
+             data.discount is number && data.discount >= 0 &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.paidAmount is number && data.paidAmount >= 0 &&
+             data.balanceAmount is number && data.balanceAmount >= 0 &&
+             data.dueDate is string && data.dueDate.size() <= 20 &&
+             data.paymentStatus in ['DRAFT', 'PENDING_ADMIN_APPROVAL', 'APPROVED', 'REJECTED', 'SHARED_WITH_CUSTOMER', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() <= 100 &&
+             data.approvedBy is string && data.approvedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorRole', 'action', 'targetCollection', 'recordId', 'summary', 'createdAt']) &&
+             data.keys().hasOnly(['actorUid', 'actorRole', 'action', 'targetCollection', 'recordId', 'summary', 'createdAt']) &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 20 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60 &&
+             data.recordId is string && data.recordId.size() <= 128 &&
+             data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRailwireSyncConfig(data) {
+      return data.keys().hasAll([
+               'enabled', 'integrationMode', 'portalUrl', 'apiBaseUrl', 'anpPartnerId',
+               'authType', 'secretManagerRef', 'webhookSecretRef', 'autoSyncOnCreate',
+               'autoSyncOnApprovedClose', 'pollingIntervalMin', 'maxRetries',
+               'connectorStatus', 'lastHealthCheckMs', 'lastError', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'enabled', 'integrationMode', 'portalUrl', 'apiBaseUrl', 'anpPartnerId',
+               'authType', 'secretManagerRef', 'webhookSecretRef', 'autoSyncOnCreate',
+               'autoSyncOnApprovedClose', 'pollingIntervalMin', 'maxRetries',
+               'connectorStatus', 'lastHealthCheckMs', 'lastError', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.enabled is bool &&
+             data.integrationMode in ['OFFICIAL_REST_API', 'AUTHORIZED_WEBHOOK', 'AUTHORIZED_POLLING_EXPORT', 'SANDBOX_TEST'] &&
+             data.portalUrl is string && data.portalUrl.size() <= 200 &&
+             data.apiBaseUrl is string && data.apiBaseUrl.size() <= 240 &&
+             (data.apiBaseUrl == '' || data.apiBaseUrl.matches('^https://.*')) &&
+             data.anpPartnerId is string && data.anpPartnerId.size() <= 60 &&
+             data.authType in ['BEARER_TOKEN', 'API_KEY', 'OAUTH2_CLIENT', 'HMAC_WEBHOOK', 'SANDBOX_ONLY'] &&
+             data.secretManagerRef is string && data.secretManagerRef.matches('^[A-Z0-9_]{0,64}$') &&
+             data.webhookSecretRef is string && data.webhookSecretRef.matches('^[A-Z0-9_]{0,64}$') &&
+             data.autoSyncOnCreate is bool &&
+             data.autoSyncOnApprovedClose is bool &&
+             data.pollingIntervalMin is int && data.pollingIntervalMin >= 1 && data.pollingIntervalMin <= 1440 &&
+             data.maxRetries is int && data.maxRetries >= 1 && data.maxRetries <= 10 &&
+             data.connectorStatus in ['AWAITING_CREDENTIALS', 'SANDBOX_READY', 'ACTIVE', 'AUTH_EXPIRED', 'ERROR'] &&
+             data.lastHealthCheckMs is int && data.lastHealthCheckMs >= 0 &&
+             data.lastError is string && data.lastError.size() <= 300 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireTicketMap(data) {
+      return data.keys().hasAll([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'syncStatus',
+               'lastDirection', 'internalStatus', 'railwireStatus', 'lastSyncedAtMs', 'lastError',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'syncStatus',
+               'lastDirection', 'internalStatus', 'railwireStatus', 'lastSyncedAtMs', 'lastError',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.internalTicketId is string && data.internalTicketId.size() >= 1 && data.internalTicketId.size() <= 128 &&
+             data.internalTicketNumber is string && data.internalTicketNumber.size() >= 1 && data.internalTicketNumber.size() <= 40 &&
+             data.railwireTicketId is string && data.railwireTicketId.size() <= 80 &&
+             data.syncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'] &&
+             data.lastDirection in ['OUTBOUND', 'INBOUND', 'SANDBOX'] &&
+             data.internalStatus is string && data.internalStatus.size() <= 40 &&
+             data.railwireStatus is string && data.railwireStatus.size() <= 40 &&
+             data.lastSyncedAtMs is int && data.lastSyncedAtMs >= 0 &&
+             data.lastError is string && data.lastError.size() <= 300 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireSyncQueue(data) {
+      return data.keys().hasAll([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'operation',
+               'direction', 'status', 'idempotencyKey', 'retryCount', 'maxRetries',
+               'nextRetryAtMs', 'payloadSummary', 'adminApprovedForClose', 'lastError',
+               'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'operation',
+               'direction', 'status', 'idempotencyKey', 'retryCount', 'maxRetries',
+               'nextRetryAtMs', 'payloadSummary', 'adminApprovedForClose', 'lastError',
+               'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.internalTicketId is string && data.internalTicketId.size() >= 1 && data.internalTicketId.size() <= 128 &&
+             data.internalTicketNumber is string && data.internalTicketNumber.size() <= 40 &&
+             data.railwireTicketId is string && data.railwireTicketId.size() <= 80 &&
+             data.operation in ['CREATE_TICKET', 'UPDATE_TICKET', 'CLOSE_TICKET', 'PULL_STATUS'] &&
+             data.direction in ['OUTBOUND', 'INBOUND'] &&
+             data.status in ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'DEAD_LETTER'] &&
+             data.idempotencyKey is string && data.idempotencyKey.size() >= 3 && data.idempotencyKey.size() <= 120 &&
+             data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 20 &&
+             data.maxRetries is int && data.maxRetries >= 1 && data.maxRetries <= 10 &&
+             data.nextRetryAtMs is int && data.nextRetryAtMs >= 0 &&
+             data.payloadSummary is string && data.payloadSummary.size() <= 600 &&
+             data.adminApprovedForClose is bool &&
+             data.lastError is string && data.lastError.size() <= 300 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireSyncLog(data) {
+      return data.keys().hasAll([
+               'queueId', 'internalTicketId', 'internalTicketNumber', 'railwireTicketId',
+               'direction', 'operation', 'status', 'httpCode', 'message', 'actorUid', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'queueId', 'internalTicketId', 'internalTicketNumber', 'railwireTicketId',
+               'direction', 'operation', 'status', 'httpCode', 'message', 'actorUid', 'createdAt'
+             ]) &&
+             data.queueId is string && data.queueId.size() <= 128 &&
+             data.internalTicketId is string && data.internalTicketId.size() <= 128 &&
+             data.internalTicketNumber is string && data.internalTicketNumber.size() <= 40 &&
+             data.railwireTicketId is string && data.railwireTicketId.size() <= 80 &&
+             data.direction in ['OUTBOUND', 'INBOUND', 'SYSTEM'] &&
+             data.operation is string && data.operation.size() >= 2 && data.operation.size() <= 60 &&
+             data.status in ['SUCCESS', 'FAILED', 'RETRY_SCHEDULED', 'DEAD_LETTER', 'DUPLICATE_IGNORED', 'AUTH_EXPIRED', 'CONFLICT'] &&
+             data.httpCode is int && data.httpCode >= 0 && data.httpCode <= 599 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRailwireWebhookEvent(data) {
+      return data.keys().hasAll([
+               'eventId', 'eventType', 'railwireTicketId', 'internalTicketId',
+               'signatureVerified', 'processingStatus', 'payloadSummary',
+               'errorMessage', 'receivedAtMs', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'eventId', 'eventType', 'railwireTicketId', 'internalTicketId',
+               'signatureVerified', 'processingStatus', 'payloadSummary',
+               'errorMessage', 'receivedAtMs', 'createdAt'
+             ]) &&
+             data.eventId is string && data.eventId.size() >= 2 && data.eventId.size() <= 128 &&
+             data.eventType in ['TICKET_CREATED', 'TICKET_UPDATED', 'TICKET_CLOSED', 'PING', 'SANDBOX_INBOUND'] &&
+             data.railwireTicketId is string && data.railwireTicketId.size() <= 80 &&
+             data.internalTicketId is string && data.internalTicketId.size() <= 128 &&
+             data.signatureVerified is bool &&
+             data.processingStatus in ['PROCESSED', 'DUPLICATE_IGNORED', 'CONFLICT', 'REJECTED', 'FAILED'] &&
+             data.payloadSummary is string && data.payloadSummary.size() <= 600 &&
+             data.errorMessage is string && data.errorMessage.size() <= 300 &&
+             data.receivedAtMs is int && data.receivedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRailwireFieldMapping(data) {
+      return data.keys().hasAll([
+               'internalField', 'railwireField', 'direction', 'transformRule', 'enabled', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'internalField', 'railwireField', 'direction', 'transformRule', 'enabled', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.internalField is string && data.internalField.size() >= 1 && data.internalField.size() <= 60 &&
+             data.railwireField is string && data.railwireField.size() >= 1 && data.railwireField.size() <= 60 &&
+             data.direction in ['OUTBOUND', 'INBOUND', 'BIDIRECTIONAL'] &&
+             data.transformRule is string && data.transformRule.size() <= 200 &&
+             data.enabled is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRailwireSyncConflict(data) {
+      return data.keys().hasAll([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'internalStatus',
+               'railwireStatus', 'conflictType', 'resolutionStatus', 'notes', 'resolvedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'internalTicketId', 'internalTicketNumber', 'railwireTicketId', 'internalStatus',
+               'railwireStatus', 'conflictType', 'resolutionStatus', 'notes', 'resolvedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.internalTicketId is string && data.internalTicketId.size() >= 1 && data.internalTicketId.size() <= 128 &&
+             data.internalTicketNumber is string && data.internalTicketNumber.size() <= 40 &&
+             data.railwireTicketId is string && data.railwireTicketId.size() <= 80 &&
+             data.internalStatus is string && data.internalStatus.size() <= 40 &&
+             data.railwireStatus is string && data.railwireStatus.size() <= 40 &&
+             data.conflictType in ['PREMATURE_INBOUND_CLOSE', 'STATUS_DIVERGENCE', 'DUPLICATE_TICKET', 'MISSING_SIGNATURE_APPROVAL'] &&
+             data.resolutionStatus in ['OPEN', 'RESOLVED_KEEP_INTERNAL', 'RESOLVED_ACCEPT_RAILWIRE', 'RESOLVED_MERGED'] &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.resolvedBy is string && data.resolvedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWhatsAppConfig(data) {
+      return data.keys().hasAll([
+               'enabled', 'sandboxMode', 'coexistenceEnabled', 'graphVersion', 'metaAppId',
+               'embeddedSignupConfigId', 'embeddedSignupVersion', 'wabaId', 'phoneNumberId',
+               'businessPhoneDisplay', 'defaultLanguage', 'autoNotifyAllStaffOnTicket',
+               'autoSendInvoices', 'autoSendRailwireUpdates', 'onboardingStatus',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'enabled', 'sandboxMode', 'coexistenceEnabled', 'graphVersion', 'metaAppId',
+               'embeddedSignupConfigId', 'embeddedSignupVersion', 'wabaId', 'phoneNumberId',
+               'businessPhoneDisplay', 'defaultLanguage', 'autoNotifyAllStaffOnTicket',
+               'autoSendInvoices', 'autoSendRailwireUpdates', 'onboardingStatus',
+               'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.enabled is bool &&
+             data.sandboxMode is bool &&
+             data.coexistenceEnabled is bool &&
+             data.graphVersion is string && data.graphVersion.size() >= 2 && data.graphVersion.size() <= 20 &&
+             data.metaAppId is string && data.metaAppId.size() <= 60 &&
+             data.embeddedSignupConfigId is string && data.embeddedSignupConfigId.size() <= 80 &&
+             data.embeddedSignupVersion is int && data.embeddedSignupVersion >= 4 && data.embeddedSignupVersion <= 10 &&
+             data.wabaId is string && data.wabaId.size() <= 60 &&
+             data.phoneNumberId is string && data.phoneNumberId.size() <= 60 &&
+             data.businessPhoneDisplay is string && data.businessPhoneDisplay.size() <= 30 &&
+             data.defaultLanguage is string && data.defaultLanguage.size() >= 2 && data.defaultLanguage.size() <= 12 &&
+             data.autoNotifyAllStaffOnTicket is bool &&
+             data.autoSendInvoices is bool &&
+             data.autoSendRailwireUpdates is bool &&
+             data.onboardingStatus in ['AWAITING_SIGNUP', 'CODE_EXCHANGED', 'WABA_SUBSCRIBED', 'SANDBOX_ACTIVE', 'ERROR'] &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWhatsAppOutboxJob(data) {
+      return data.keys().hasAll([
+               'recipientPhone', 'recipientName', 'recipientRole', 'jobType', 'referenceId',
+               'ticketNumber', 'messageBody', 'status', 'retryCount', 'maxRetries',
+               'nextRetryAtMs', 'metaMessageId', 'lastError', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'recipientPhone', 'recipientName', 'recipientRole', 'jobType', 'referenceId',
+               'ticketNumber', 'messageBody', 'templateName', 'templateLanguage',
+               'status', 'retryCount', 'maxRetries',
+               'nextRetryAtMs', 'metaMessageId', 'lastError', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.recipientPhone is string && data.recipientPhone.size() >= 4 && data.recipientPhone.size() <= 30 &&
+             data.recipientName is string && data.recipientName.size() <= 100 &&
+             data.recipientRole in ['CUSTOMER', 'STAFF', 'ADMIN'] &&
+             data.jobType in ['STAFF_TICKET_ALERT', 'TICKET_CLAIM_UPDATE', 'TICKET_CLOSURE_PDF', 'INVOICE_PDF', 'PAYMENT_RECEIPT', 'BROADBAND_REMINDER', 'RAILWIRE_UPDATE', 'TEXT_MESSAGE', 'TEMPLATE_MESSAGE'] &&
+             data.referenceId is string && data.referenceId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 40 &&
+             data.messageBody is string && data.messageBody.size() >= 1 && data.messageBody.size() <= 2000 &&
+             (!('templateName' in data) || (data.templateName is string && data.templateName.size() <= 80)) &&
+             (!('templateLanguage' in data) || (data.templateLanguage is string && data.templateLanguage.size() <= 20)) &&
+             data.status in ['PENDING', 'PROCESSING', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'DEAD_LETTER'] &&
+             data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 20 &&
+             data.maxRetries is int && data.maxRetries >= 1 && data.maxRetries <= 10 &&
+             data.nextRetryAtMs is int && data.nextRetryAtMs >= 0 &&
+             data.metaMessageId is string && data.metaMessageId.size() <= 160 &&
+             data.lastError is string && data.lastError.size() <= 300 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWhatsAppWebhookEvent(data) {
+      return data.keys().hasAll([
+               'eventId', 'eventType', 'senderPhone', 'senderName', 'signatureVerified',
+               'processingStatus', 'linkedTicketId', 'payloadSummary', 'receivedAtMs', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'eventId', 'eventType', 'senderPhone', 'senderName', 'signatureVerified',
+               'processingStatus', 'linkedTicketId', 'payloadSummary', 'receivedAtMs', 'createdAt'
+             ]) &&
+             data.eventId is string && data.eventId.size() >= 2 && data.eventId.size() <= 128 &&
+             data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 60 &&
+             data.senderPhone is string && data.senderPhone.size() <= 30 &&
+             data.senderName is string && data.senderName.size() <= 100 &&
+             data.signatureVerified is bool &&
+             data.processingStatus in ['RECEIVED', 'PROCESSED', 'DUPLICATE_IGNORED', 'FAILED'] &&
+             data.linkedTicketId is string && data.linkedTicketId.size() <= 128 &&
+             data.payloadSummary is string && data.payloadSummary.size() <= 600 &&
+             data.receivedAtMs is int && data.receivedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidWhatsAppConversation(data) {
+      return data.keys().hasAll([
+               'phone', 'displayName', 'lastMessage', 'lastTicketNumber', 'unreadCount',
+               'coexistenceEchoSynced', 'lastMessageAtMs', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'phone', 'displayName', 'lastMessage', 'lastTicketNumber', 'unreadCount',
+               'coexistenceEchoSynced', 'lastMessageAtMs',
+               'botStage', 'botCustomerName', 'botIssueReason', 'botPhotoUris',
+               'updatedAt'
+             ]) &&
+             data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 30 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.lastMessage is string && data.lastMessage.size() <= 1000 &&
+             data.lastTicketNumber is string && data.lastTicketNumber.size() <= 40 &&
+             data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 9999 &&
+             data.coexistenceEchoSynced is bool &&
+             data.lastMessageAtMs is int && data.lastMessageAtMs >= 0 &&
+             (!('botStage' in data) || data.botStage in ['IDLE', 'ASK_NAME', 'ASK_REASON', 'ASK_PHOTOS', 'COMPLETED']) &&
+             (!('botCustomerName' in data) || (data.botCustomerName is string && data.botCustomerName.size() <= 100)) &&
+             (!('botIssueReason' in data) || (data.botIssueReason is string && data.botIssueReason.size() <= 80)) &&
+             (!('botPhotoUris' in data) || (data.botPhotoUris is list && data.botPhotoUris.size() <= 10)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWhatsAppMessage(data) {
+      return data.keys().hasAll([
+               'conversationId', 'direction', 'phone', 'body', 'metaMessageId', 'deliveryStatus', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'conversationId', 'direction', 'phone', 'body', 'metaMessageId', 'deliveryStatus', 'createdAt'
+             ]) &&
+             data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
+             data.direction in ['INBOUND', 'OUTBOUND', 'COEXISTENCE_ECHO'] &&
+             data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 30 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.metaMessageId is string && data.metaMessageId.size() <= 160 &&
+             data.deliveryStatus is string && data.deliveryStatus.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 4. Collection Rules
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isBootstrappedAdmin() && isValidId(adminUid) && isValidAdminRecord(incoming());
+      allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if (settingId in ['ticket_counter', 'company_config', 'speed_alert_policy', 'map_config'] && isSignedIn()) ||
+                    (isValidId(settingId) && isActiveStaffOrAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(settingId) && (
+        (settingId == 'upi_config' && isAdmin() && isValidUpiConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'company_config' && isAdmin() && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'speed_alert_policy' && isAdmin() && isValidSpeedAlertPolicy(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'map_config' && isAdmin() && isValidMapConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'railwire_sync_status' && isActiveStaffOrAdmin() && isValidRailwireSyncStatus(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'ticket_counter' && isSignedIn() && isValidTicketCounter(incoming()) && incoming().nextNumber == 1 && incoming().updatedBy == request.auth.uid) ||
+        (settingId in ['estimate_counter', 'invoice_counter', 'gst_counter'] && isActiveStaffOrAdmin() && isValidTicketCounter(incoming()) && incoming().nextNumber == 1 && incoming().updatedBy == request.auth.uid)
+      );
+      allow update: if isValidId(settingId) && (
+        (settingId == 'upi_config' && isAdmin() && isValidUpiConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'company_config' && isAdmin() && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'speed_alert_policy' && isAdmin() && isValidSpeedAlertPolicy(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'map_config' && isAdmin() && isValidMapConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'railwire_sync_status' && isActiveStaffOrAdmin() && isValidRailwireSyncStatus(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'ticket_counter' && isSignedIn() && isValidTicketCounter(incoming()) && incoming().nextNumber == existing().nextNumber + 1 && incoming().updatedBy == request.auth.uid) ||
+        (settingId in ['estimate_counter', 'invoice_counter', 'gst_counter'] && isActiveStaffOrAdmin() && isValidTicketCounter(incoming()) && incoming().nextNumber == existing().nextNumber + 1 && incoming().updatedBy == request.auth.uid)
+      );
+      allow delete: if false;
+    }
+
+    match /staff_locations/{staffUid} {
+      allow get: if isSignedIn() && isValidId(staffUid) && (isAdmin() || isOwner(staffUid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(staffUid) &&
+                       isValidStaffLocation(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (isOwner(staffUid) &&
+                          incoming().userId == request.auth.uid &&
+                          incoming().mockLocationFlagged == false &&
+                          isActiveStaffOrAdmin())
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(staffUid) &&
+                       isValidStaffLocation(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (isOwner(staffUid) &&
+                          incoming().mockLocationFlagged == false &&
+                          isActiveStaffOrAdmin())
+                       );
+
+      allow delete: if isAdmin() && isValidId(staffUid);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         (incoming().role == 'ADMIN' && isBootstrappedAdmin() && incoming().active == true) ||
+                         (incoming().role == 'STAFF' &&
+                          isVerifiedEmail() &&
+                          incoming().email.lower() == userEmailLower() &&
+                          userEmailLower().matches('^[a-zA-Z0-9_.+\\-]+@gmail\\.com$') &&
+                          exists(/databases/$(database)/documents/staff_registry/$(userEmailLower())) &&
+                          get(/databases/$(database)/documents/staff_registry/$(userEmailLower())).data.active == true &&
+                          incoming().active == true) ||
+                         (incoming().role == 'CUSTOMER' && incoming().active == true)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /staff_registry/{registryId} {
+      allow get: if isSignedIn() &&
+                    isValidEmailDocId(registryId) &&
+                    (isAdmin() || (isVerifiedEmail() && registryId == userEmailLower()));
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidEmailDocId(registryId) &&
+                       registryId.matches('^[a-zA-Z0-9_.+\\-]+@gmail\\.com$') &&
+                       isValidStaffRegistry(incoming()) &&
+                       incoming().email == registryId &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidEmailDocId(registryId) &&
+                       isValidStaffRegistry(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (isVerifiedEmail() &&
+                          registryId == userEmailLower() &&
+                          existing().active == true &&
+                          (existing().claimedUid == '' || existing().claimedUid == request.auth.uid) &&
+                          incoming().claimedUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidEmailDocId(registryId);
+    }
+
+    function matchesOfficeBounds(officeData, data) {
+      return officeData.active == true &&
+             (!('distanceMeters' in data) || data.distanceMeters <= officeData.radiusMeters) &&
+             data.checkInLat >= officeData.latitude - (officeData.radiusMeters / 111000.0 + 0.0005) &&
+             data.checkInLat <= officeData.latitude + (officeData.radiusMeters / 111000.0 + 0.0005) &&
+             data.checkInLng >= officeData.longitude - (officeData.radiusMeters / 75000.0 + 0.0005) &&
+             data.checkInLng <= officeData.longitude + (officeData.radiusMeters / 75000.0 + 0.0005);
+    }
+
+    function isInsideOfficeDoc(officeId, data) {
+      return !exists(/databases/$(database)/documents/offices/$(officeId)) ||
+             matchesOfficeBounds(get(/databases/$(database)/documents/offices/$(officeId)).data, data);
+    }
+
+    function isVerifiedOfficeAutoApproval(data) {
+      return 'locationType' in data &&
+             data.locationType in ['OFFICE_1', 'OFFICE_2'] &&
+             'geofenceStatus' in data &&
+             data.geofenceStatus in ['WITHIN_GEOFENCE', 'WITHIN_OFFICE_GEOFENCE'] &&
+             'approvedBy' in data &&
+             data.approvedBy == 'AUTO_OFFICE_GEOFENCE' &&
+             (data.checkInLat != 0 || data.checkInLng != 0) &&
+             (!('distanceMeters' in data) || data.distanceMeters <= 5000) &&
+             (
+               (data.locationType == 'OFFICE_1' && isInsideOfficeDoc('office_1', data)) ||
+               (data.locationType == 'OFFICE_2' && isInsideOfficeDoc('office_2', data))
+             );
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isSignedIn() && isValidId(attendanceId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(attendanceId) &&
+                       isValidAttendance(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().userId == request.auth.uid &&
+                          incoming().status == 'CHECKED_IN' &&
+                          (!('mockLocationFlagged' in incoming()) || incoming().mockLocationFlagged == false) &&
+                          (
+                            (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'PENDING') ||
+                            (incoming().approvalStatus == 'APPROVED' && isVerifiedOfficeAutoApproval(incoming()))
+                          ) &&
+                          isActiveStaffOrAdmin())
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(attendanceId) &&
+                       isValidAttendance(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (existing().userId == request.auth.uid &&
+                          existing().status == 'CHECKED_IN' && (
+                            (incoming().status == 'CHECKED_OUT' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'checkOutTimeMs', 'checkOutLat', 'checkOutLng', 'checkOutAddress',
+                               'gpsDistanceKm', 'liveLatitude', 'liveLongitude', 'lastSpeedKmh',
+                               'maxSpeedKmh', 'overspeedCount', 'lastTelemetryAtMs', 'status', 'updatedAt'
+                             ])) ||
+                            (incoming().status == 'CHECKED_IN' &&
+                             (!('mockLocationFlagged' in incoming()) || incoming().mockLocationFlagged == false) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'gpsDistanceKm', 'liveLatitude', 'liveLongitude', 'lastSpeedKmh',
+                               'maxSpeedKmh', 'overspeedCount', 'lastTelemetryAtMs', 'updatedAt'
+                             ]))
+                          ))
+                       );
+
+      allow delete: if isAdmin() && isValidId(attendanceId);
+    }
+
+    match /employee_reminders/{reminderId} {
+      allow get: if isSignedIn() && isValidId(reminderId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(reminderId) &&
+                       isValidEmployeeReminder(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(reminderId) &&
+                       isValidEmployeeReminder(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() || existing().userId == request.auth.uid
+                       );
+
+      allow delete: if isAdmin() && isValidId(reminderId);
+    }
+
+    match /employee_daily_status/{statusId} {
+      allow get: if isSignedIn() && isValidId(statusId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       isValidEmployeeDailyStatus(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       isValidEmployeeDailyStatus(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().dateKey == existing().dateKey &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() || existing().userId == request.auth.uid
+                       );
+
+      allow delete: if isAdmin() && isValidId(statusId);
+    }
+
+    match /meet_sessions/{meetingId} {
+      allow get: if isSignedIn() && isValidId(meetingId) && (
+        isAdmin() ||
+        (isActiveStaffOrAdmin() && (
+          existing().hostUid == request.auth.uid ||
+          existing().participantUid == request.auth.uid ||
+          existing().meetingType == 'GROUP_MEETING'
+        ))
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isActiveStaffOrAdmin() && (
+          resource.data.hostUid == request.auth.uid ||
+          resource.data.participantUid == request.auth.uid ||
+          resource.data.meetingType == 'GROUP_MEETING'
+        )
+      );
+
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(meetingId) &&
+                       isValidMeetSession(incoming()) &&
+                       incoming().hostUid == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(meetingId) &&
+                       isValidMeetSession(incoming()) &&
+                       incoming().hostUid == existing().hostUid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         existing().hostUid == request.auth.uid ||
+                         existing().participantUid == request.auth.uid
+                       ) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(meetingId);
+    }
+
+    match /customers/{customerId} {
+      allow get: if isSignedIn() && isValidId(customerId) && (
+        isAdmin() ||
+        existing().userId == request.auth.uid ||
+        existing().createdBy == request.auth.uid
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(customerId) &&
+                       isValidCustomerEntry(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         isActiveStaffOrAdmin() ||
+                         incoming().userId == request.auth.uid
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(customerId) &&
+                       isValidCustomerEntry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         existing().userId == request.auth.uid ||
+                         existing().createdBy == request.auth.uid
+                       );
+
+      allow delete: if isAdmin() && isValidId(customerId);
+    }
+
+    match /tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        isAdmin() ||
+        existing().employeeId == request.auth.uid ||
+        existing().customerId == request.auth.uid ||
+        existing().createdBy == request.auth.uid ||
+        (isActiveStaffOrAdmin() && existing().employeeId == '' && existing().status == 'PENDING')
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.employeeId == request.auth.uid ||
+          resource.data.customerId == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid ||
+          (isActiveStaffOrAdmin() && resource.data.employeeId == '' && resource.data.status == 'PENDING')
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       isValidTicket(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().customerId == request.auth.uid &&
+                          incoming().employeeId == '' &&
+                          incoming().status == 'PENDING')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       isValidTicket(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (isActiveStaffOrAdmin() &&
+                          existing().employeeId == '' &&
+                          existing().status == 'PENDING' &&
+                          incoming().employeeId == request.auth.uid &&
+                          incoming().status == 'IN_PROGRESS' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['employeeId', 'assigneeName', 'status', 'updatedAt'])) ||
+                         (existing().employeeId == request.auth.uid &&
+                          existing().status != 'COMPLETED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'completionPhotoUris', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    match /service_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        isAdmin() ||
+        existing().customerUid == request.auth.uid ||
+        existing().createdBy == request.auth.uid ||
+        (isVerifiedEmail() && existing().customerEmail == userEmailLower()) ||
+        existing().assignedStaffUid == request.auth.uid ||
+        (isActiveStaffOrAdmin() && existing().assignedStaffUid == '' && existing().status in ['NEW', 'AVAILABLE'])
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid ||
+          (isVerifiedEmail() && resource.data.customerEmail == userEmailLower()) ||
+          resource.data.assignedStaffUid == request.auth.uid ||
+          (isActiveStaffOrAdmin() && resource.data.assignedStaffUid == '' && resource.data.status in ['NEW', 'AVAILABLE'])
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       isValidServiceTicket(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       (!('customerEmail' in incoming()) || incoming().customerEmail == '' || isActiveStaffOrAdmin() || (isVerifiedEmail() && incoming().customerEmail == userEmailLower())) &&
+                       (!('senderEmail' in incoming()) || incoming().senderEmail == '' || isActiveStaffOrAdmin() || (isVerifiedEmail() && incoming().senderEmail == userEmailLower())) && (
+                         isAdmin() ||
+                         (incoming().customerUid == request.auth.uid &&
+                          incoming().assignedStaffUid == '' &&
+                          incoming().status in ['NEW', 'AVAILABLE'] &&
+                          (!('pdfSharedWithCustomer' in incoming()) || incoming().pdfSharedWithCustomer == false) &&
+                          (!('railwireTicketId' in incoming()) || incoming().railwireTicketId == '') &&
+                          (!('railwireSyncStatus' in incoming()) || incoming().railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE']) &&
+                          incoming().reopenCount == 0 &&
+                          incoming().completedAtMs == 0)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       incoming().ticketNumber == existing().ticketNumber &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().customerUid == existing().customerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidServiceTicketUpdate(incoming()) && (
+                         isAdmin() ||
+                         (existing().assignedStaffUid == '' &&
+                          existing().status in ['NEW', 'AVAILABLE'] &&
+                          incoming().assignedStaffUid == request.auth.uid &&
+                          incoming().status == 'ASSIGNED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffUid', 'assignedStaffName', 'status', 'updatedAt']) &&
+                          isActiveStaffOrAdmin()) ||
+                         (existing().assignedStaffUid == request.auth.uid &&
+                          existing().status != 'CLOSED' &&
+                          incoming().status != 'CLOSED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'arrivalNotified', 'beforePhotoUri1', 'beforePhotoUri2',
+                            'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
+                            'completionNotes', 'completionPhotoUri1', 'completionPhotoUri2',
+                            'completionPhotoUris', 'customerSignatureData', 'customerSignaturePhotoUri',
+                            'completedAtMs', 'adminApprovalStatus', 'updatedAt'
+                          ])) ||
+                         ((existing().customerUid == request.auth.uid || existing().createdBy == request.auth.uid || (isVerifiedEmail() && existing().customerEmail == userEmailLower())) && (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'aiConfirmationStatus', 'aiOptOut', 'aiCallConsent', 'preferredAppointmentTime', 'updatedAt'
+                           ]) ||
+                           (incoming().status in ['CLOSED', 'REOPENED', 'URGENT'] &&
+                            (incoming().status != 'REOPENED' || incoming().priority == 'URGENT') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'reopenCount', 'updatedAt']))
+                         ))
+                       );
+
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    match /ticket_assignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) && (isAdmin() || existing().staffUid == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.staffUid == request.auth.uid);
+
+      allow create: if isAdmin() &&
+                       isValidId(assignmentId) &&
+                       isValidTicketAssignment(incoming()) &&
+                       incoming().assignedByUid == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       isValidTicketAssignment(incoming()) &&
+                       incoming().ticketId == existing().ticketId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (existing().staffUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'etaLabel', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(assignmentId);
+    }
+
+    match /ai_call_logs/{callLogId} {
+      allow get: if isSignedIn() && isValidId(callLogId) && (
+        isAdmin() ||
+        existing().customerUid == request.auth.uid ||
+        existing().createdBy == request.auth.uid
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(callLogId) &&
+                       isValidAiCallLog(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isAdmin() || isActiveStaffOrAdmin() || incoming().customerUid == request.auth.uid);
+
+      allow update, delete: if isAdmin() && isValidId(callLogId);
+    }
+
+    match /customer_feedback/{feedbackId} {
+      allow get: if isSignedIn() && isValidId(feedbackId) && (
+        isAdmin() ||
+        existing().customerUid == request.auth.uid ||
+        existing().assignedStaffUid == request.auth.uid
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.assignedStaffUid == request.auth.uid
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(feedbackId) &&
+                       isValidCustomerFeedback(incoming()) &&
+                       (isAdmin() || incoming().customerUid == request.auth.uid);
+
+      allow update, delete: if isAdmin() && isValidId(feedbackId);
+    }
+
+    match /technician_performance/{staffUid} {
+      allow get: if isSignedIn() && isValidId(staffUid) && (isAdmin() || isOwner(staffUid));
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(staffUid) &&
+                       isValidTechPerformance(incoming()) &&
+                       (isAdmin() || isActiveStaffOrAdmin() || incoming().staffUid == staffUid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(staffUid) &&
+                       isValidTechPerformance(incoming()) &&
+                       incoming().staffUid == existing().staffUid;
+
+      allow delete: if isAdmin() && isValidId(staffUid);
+    }
+
+    match /customer_notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        isAdmin() ||
+        existing().targetUid == request.auth.uid ||
+        existing().createdBy == request.auth.uid ||
+        (isActiveStaffOrAdmin() && existing().targetUid == 'STAFF_BROADCAST')
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.targetUid == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid ||
+          (isActiveStaffOrAdmin() && resource.data.targetUid == 'STAFF_BROADCAST')
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidCustomerNotification(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidCustomerNotification(incoming()) &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (existing().targetUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    match /fiber_cuts/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (isAdmin() || existing().technicianId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.technicianId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidFiberCut(incoming()) &&
+                       incoming().technicianId == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidFiberCut(incoming()) &&
+                       incoming().technicianId == existing().technicianId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         (existing().technicianId == request.auth.uid &&
+                          existing().status != 'RESTORED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['numberOfJoints', 'afterPhotoNote', 'status', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && isActiveStaffOrAdmin();
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidInventory(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidInventory(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /material_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidMaterialRequest(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidMaterialRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+
+      allow delete: if isValidId(requestId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid && existing().status == 'PENDING')
+      );
+    }
+
+    match /expense_records/{expenseId} {
+      allow get: if isSignedIn() && isValidId(expenseId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(expenseId) &&
+                       isValidExpense(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().approvalStatus == 'PENDING' &&
+                       incoming().approvedBy == '' &&
+                       incoming().rejectionReason == '' &&
+                       !('approvedAt' in incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(expenseId) &&
+                       isValidExpense(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().submittedAt == existing().submittedAt &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         (isAdmin() &&
+                          (existing().userId != request.auth.uid || isBootstrappedAdmin()) &&
+                          incoming().approvalStatus in ['APPROVED', 'REJECTED'] &&
+                          incoming().approvedBy == request.auth.uid &&
+                          incoming().approvedAt is timestamp &&
+                          incoming().approvedAt <= request.time &&
+                          (incoming().approvalStatus != 'REJECTED' || incoming().rejectionReason.size() >= 2) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'updatedAt'])) ||
+                         (existing().userId == request.auth.uid &&
+                          existing().approvalStatus == 'PENDING' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['transactionReference', 'upiStatus', 'billPhotoPath', 'receiptUrl', 'updatedAt']))
+                       );
+
+      allow delete: if isValidId(expenseId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid && existing().approvalStatus == 'PENDING')
+      );
+    }
+
+    match /payment_records/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (
+        isAdmin() ||
+        existing().collectedByUid == request.auth.uid ||
+        existing().customerId == request.auth.uid
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          resource.data.collectedByUid == request.auth.uid ||
+          resource.data.customerId == request.auth.uid
+        )
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       isValidPayment(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().collectedByUid == request.auth.uid &&
+                          incoming().status == 'PENDING' &&
+                          isActiveStaffOrAdmin())
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidId(paymentId) &&
+                       isValidPayment(incoming()) &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    match /leave_requests/{leaveId} {
+      allow get: if isSignedIn() && isValidId(leaveId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(leaveId) &&
+                       isValidLeave(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       isActiveStaffOrAdmin();
+
+      allow update: if isAdmin() &&
+                       isValidId(leaveId) &&
+                       isValidLeave(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+
+      allow delete: if isValidId(leaveId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid && existing().status == 'PENDING')
+      );
+    }
+
+    match /offices/{officeId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(officeId) &&
+                       isValidOfficeConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(officeId) &&
+                       isValidOfficeConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(officeId);
+    }
+
+    match /salary_settings/{staffUid} {
+      allow get: if isSignedIn() && isValidId(staffUid) && (isAdmin() || isOwner(staffUid));
+      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(staffUid) &&
+                       isValidSalarySetting(incoming()) &&
+                       incoming().staffUid == staffUid &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(staffUid) &&
+                       isValidSalarySetting(incoming()) &&
+                       incoming().staffUid == existing().staffUid &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(staffUid);
+    }
+
+    match /salary_records/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (isAdmin() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(recordId) &&
+                       isValidSalaryRecord(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(recordId) &&
+                       isValidSalaryRecord(incoming()) &&
+                       incoming().staffUid == existing().staffUid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    match /payment_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (isAdmin() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(requestId) &&
+                       isValidPaymentRequest(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().staffUid == request.auth.uid &&
+                          requestId == (request.auth.uid + '_' + incoming().monthKey) &&
+                          incoming().status == 'PENDING' &&
+                          incoming().reviewedBy == '' &&
+                          incoming().paymentReference == '' &&
+                          incoming().reviewedAtMs == 0)
+                       );
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidPaymentRequest(incoming()) &&
+                       incoming().staffUid == existing().staffUid &&
+                       incoming().monthKey == existing().monthKey &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /estimates/{estimateId} {
+      allow get: if isSignedIn() && isValidId(estimateId) && (
+        isAdmin() ||
+        (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid) ||
+        (existing().customerUid == request.auth.uid && existing().status == 'SHARED_WITH_CUSTOMER')
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid) ||
+          (resource.data.customerUid == request.auth.uid && resource.data.status == 'SHARED_WITH_CUSTOMER')
+        )
+      );
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(estimateId) &&
+                       isValidEstimate(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().status in ['DRAFT', 'PENDING_ADMIN_APPROVAL'] && incoming().approvedBy == '')
+                       );
+      allow update: if isAdmin() &&
+                       isValidId(estimateId) &&
+                       isValidEstimate(incoming()) &&
+                       incoming().estimateNumber == existing().estimateNumber &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(estimateId);
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && (
+        isAdmin() ||
+        (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid) ||
+        (existing().customerUid == request.auth.uid && existing().paymentStatus in ['SHARED_WITH_CUSTOMER', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'])
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid) ||
+          (resource.data.customerUid == request.auth.uid && resource.data.paymentStatus in ['SHARED_WITH_CUSTOMER', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'])
+        )
+      );
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(invoiceId) &&
+                       isValidInvoice(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) && (
+                         isAdmin() ||
+                         (incoming().paymentStatus in ['DRAFT', 'PENDING_ADMIN_APPROVAL'] && incoming().approvedBy == '' && incoming().paidAmount == 0)
+                       );
+      allow update: if isAdmin() &&
+                       isValidId(invoiceId) &&
+                       isValidInvoice(incoming()) &&
+                       incoming().invoiceNumber == existing().invoiceNumber &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /business_products/{productId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(productId) &&
+                       isValidBusinessProduct(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(productId) &&
+                       isValidBusinessProduct(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedBy', 'updatedAt'])
+                       );
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /stock_movements/{movementId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(movementId) &&
+                       isValidStockMovement(incoming()) &&
+                       incoming().createdBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /parties/{partyId} {
+      allow get: if isSignedIn() && isValidId(partyId) && (
+        isActiveStaffOrAdmin() ||
+        existing().linkedUserUid == request.auth.uid
+      );
+      allow list: if isActiveStaffOrAdmin() || (isSignedIn() && resource.data.linkedUserUid == request.auth.uid);
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(partyId) &&
+                       isValidParty(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(partyId) &&
+                       isValidParty(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(partyId);
+    }
+
+    match /gst_documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAdmin() ||
+        (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid) ||
+        (existing().partyUid == request.auth.uid && existing().status == 'FINALIZED')
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid) ||
+          (resource.data.partyUid == request.auth.uid && resource.data.status == 'FINALIZED')
+        )
+      );
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(docId) &&
+                       isValidGstDocument(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(docId) &&
+                       isValidGstDocument(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) &&
+                       (isAdmin() || existing().createdBy == request.auth.uid) && (
+                         existing().status == 'DRAFT' ||
+                         (existing().status == 'FINALIZED' &&
+                          incoming().docNumber == existing().docNumber &&
+                          incoming().itemsJson == existing().itemsJson &&
+                          incoming().grandTotal == existing().grandTotal &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceDue', 'paymentMode', 'status', 'notes', 'updatedBy', 'updatedAt']))
+                       );
+      allow delete: if isAdmin() && isValidId(docId) && existing().status == 'DRAFT';
+    }
+
+    match /railwire_subscribers/{subId} {
+      allow get: if isSignedIn() && isValidId(subId) && (
+        isAdmin() ||
+        (isActiveStaffOrAdmin() && existing().assignedStaffUid == request.auth.uid) ||
+        existing().internalCustomerId == request.auth.uid
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (
+          (isActiveStaffOrAdmin() && resource.data.assignedStaffUid == request.auth.uid) ||
+          resource.data.internalCustomerId == request.auth.uid
+        )
+      );
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(subId) &&
+                       isValidRailwireSubscriber(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(subId) &&
+                       isValidRailwireSubscriber(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(subId);
+    }
+
+    match /railwire_plans/{planId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(planId) &&
+                       isValidRailwirePlan(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(planId) &&
+                       isValidRailwirePlan(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    match /railwire_transactions/{txnId} {
+      allow get: if isSignedIn() && isValidId(txnId) && (isAdmin() || (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(txnId) &&
+                       isValidRailwireTransaction(incoming()) &&
+                       incoming().createdBy == request.auth.uid;
+      allow update, delete: if isAdmin() && isValidId(txnId);
+    }
+
+    match /network_devices/{deviceId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(deviceId) &&
+                       isValidNetworkDevice(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(deviceId) &&
+                       isValidNetworkDevice(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(deviceId);
+    }
+
+    match /network_faults/{faultId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(faultId) &&
+                       isValidNetworkFault(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(faultId) &&
+                       isValidNetworkFault(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(faultId);
+    }
+
+    match /railwire_config/{configId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidRailwireSyncConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidRailwireSyncConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /railwire_ticket_map/{mapId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(mapId) &&
+                       isValidRailwireTicketMap(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(mapId) &&
+                       isValidRailwireTicketMap(incoming()) &&
+                       incoming().internalTicketId == existing().internalTicketId &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(mapId);
+    }
+
+    match /railwire_sync_queue/{queueId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isValidId(queueId) &&
+                       isValidRailwireSyncQueue(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       (incoming().operation != 'CLOSE_TICKET' || (isAdmin() && incoming().adminApprovedForClose == true)) &&
+                       (isAdmin() || (isSignedIn() && incoming().operation == 'CREATE_TICKET' && incoming().status == 'PENDING' && incoming().retryCount == 0));
+      allow update: if isAdmin() &&
+                       isValidId(queueId) &&
+                       isValidRailwireSyncQueue(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().idempotencyKey == existing().idempotencyKey &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) &&
+                       (incoming().operation != 'CLOSE_TICKET' || incoming().adminApprovedForClose == true);
+      allow delete: if isAdmin() && isValidId(queueId);
+    }
+
+    match /railwire_sync_logs/{logId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       isValidRailwireSyncLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /railwire_webhook_events/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(eventId) &&
+                       isValidRailwireWebhookEvent(incoming()) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /railwire_field_mapping/{mappingId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(mappingId) &&
+                       isValidRailwireFieldMapping(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(mappingId) &&
+                       isValidRailwireFieldMapping(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(mappingId);
+    }
+
+    match /railwire_sync_conflicts/{conflictId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(conflictId) &&
+                       isValidRailwireSyncConflict(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(conflictId) &&
+                       isValidRailwireSyncConflict(incoming()) &&
+                       incoming().internalTicketId == existing().internalTicketId &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(conflictId);
+    }
+
+    match /whatsapp_config/{configId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidWhatsAppConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidWhatsAppConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /whatsapp_outbox/{jobId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(jobId) &&
+                       isValidWhatsAppOutboxJob(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(jobId) &&
+                       isValidWhatsAppOutboxJob(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(jobId);
+    }
+
+    match /whatsapp_webhook_events/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(eventId) &&
+                       isValidWhatsAppWebhookEvent(incoming()) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /whatsapp_conversations/{conversationId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(conversationId) &&
+                               isValidWhatsAppConversation(incoming()) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if isAdmin() && isValidId(conversationId);
+    }
+
+    match /whatsapp_messages/{messageId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(messageId) &&
+                       isValidWhatsAppMessage(incoming()) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /email_notifications/{jobId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+  }
+}

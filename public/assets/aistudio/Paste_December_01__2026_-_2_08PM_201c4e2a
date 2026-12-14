@@ -1,0 +1,1059 @@
+# **Complete RailWire ANP + Local Network Management System**
+
+
+
+Full module architecture prepared
+
+Android APK + Admin Web Panel
+
+
+
+Your application will now combine three business systems into one platform:
+
+1. **RailWire ANP Management** – subscribers, broadband connections, plans, recharges, payments and partner operations.
+2. **Local Network Management** – routers, switches, OLTs, ONUs, fiber routes, installations, faults and technicians.
+3. **Vyapar-style Billing and Accounting** – GST invoices, customer ledgers, collections, purchases, expenses, salaries and reports.
+
+All three systems will share your existing Firebase project, customer database and employee management.
+
+The application will support two offices, GPS geofencing, Admin/Employee/Customer accounts and five-minute synchronization when RailWire API authorization is available.
+
+## **1. Complete application structure**
+
+## **BUSINESS MANAGEMENT APPLICATION**
+
+Android APK + Admin Web Panel
+
+**RailWire ANP**
+
+Subscribers, plans, connections, payments
+
+**Local Network**
+
+OLT, ONU, routers, switches, fiber
+
+**GST Billing**
+
+Invoices, purchases, collections, ledgers
+
+**Field Service**
+
+Tickets, installation, complaints, technicians
+
+**Employees**
+
+Attendance, GPS, daily salary
+
+**Reports**
+
+Revenue, stock, expenses, network reports
+
+**SHARED FIREBASE BACKEND**
+
+Firestore • Authentication • Storage • Cloud Functions • Cloud Run
+
+## **2. RailWire ANP Management module**
+
+[SNB Services — Premium ISP Radius Billing Software](https://images.openai.com/static-rsc-4/8jU_21uKC9b-MPfXo1gA1VIjaeHIt6XubczZAApGUvfWRRdSvQ0ruoVIQOqPn9HpF2CQczkCT7HXh2XZ3tTfXSoRZj6VnBkPizKdmM3L8EmL9DaRcWsCIpXZbdn1ewdWkVYJLvqy8LQmhGW5uBASX6K2AeXtk3Oeh13roCL291U?purpose=inline)
+
+[Subscriber Management (AAA) | Interstellio IO](https://images.openai.com/static-rsc-4/IQZFDI4MV7_957PJY7tasJAOYI0YizekxKvCJIRKlk0r3cFFBYjNpXr7Q4sRaZVaoW6SfimSJGXhpqt_BMhtm439cMSJWXr5d43hcJhtTH-UmW_gSweJaTJbU1ZWZzjlrapdDGj9y6kpXpydsH_ibJ6h2akc9bN4eNRIcXF0KL0?purpose=inline)
+
+[Citraweb.com : Instalasi CMS C-DATA (untuk Windows)](https://images.openai.com/static-rsc-4/0eisOu_UcqEPID_-0ufPBznxBaXmOBgt-nvUCD23A2S8_V5G5wEddY_CnCPIAhM01AdcYj6dHl9SvKpwgm_4d0x6Y_EXm0SZAArZLEdMlYV7WwqJ3wr7pZvYeu_M46ZpiCSSO-q-tNNsjVwX5_0GVbCGYs_8FstdFxRGttsMOTE?purpose=inline)
+
+14
+
+### **A. Subscriber management**
+
+Each broadband subscriber should have:
+
+- Subscriber ID and RailWire external ID.
+- Customer name and mobile number.
+- Alternate contact.
+- Installation address.
+- GPS coordinates, where authorized.
+- ANP ID and partner reference.
+- Connection ID.
+- Connection type.
+- Broadband plan.
+- Monthly rental.
+- Activation date.
+- Renewal date.
+- Connection status.
+- Payment status.
+- Customer documents.
+- Assigned technician.
+- Office location.
+
+Connection statuses:
+
+`NEW → PENDING INSTALLATION → ACTIVE → SUSPENDED → TERMINATED`
+
+Support reconnection and plan changes with an audit history.
+
+### **B. Broadband plan management**
+
+- Plan name and plan code.
+- Monthly rental.
+- Speed and data allowance.
+- Validity.
+- Applicable GST.
+- Installation charges.
+- Additional service charges.
+- Plan activation and expiry.
+- Plan change history.
+
+Maintain separate fields for RailWire-authorized plans and your own local service plans.
+
+### **C. ANP financial management**
+
+- Subscriber monthly billing.
+- Recharge transactions.
+- Partner payments.
+- ANP wallet or credit information, if accessible through authorized services.
+- Commission records, if provided.
+- Outstanding payments.
+- Customer collections.
+- Payment reconciliation.
+- Daily and monthly ANP reports.
+
+Never assume that an ANP recharge, wallet top-up or partner settlement is automatically your business revenue.
+
+## **3. Local network management**
+
+[Presume tu OLT (Huawei, ZTE, V-SOL, WOLCK, TP-Link...) - Página 2](https://images.openai.com/static-rsc-4/VSvho1AYTNn_mQVFq2K5i9MKx_WSqaXRZVegsrQv0cOJOzv6aktB3UjHpoeHUqh9Vz8tmM6zCwD5ezOk_-qshaKlsJkFeNzlOp0eDeAYMXLyB6eHaoRruCqR91GL01BUgRDSS_59wbqJOtKWuPzv07u8oavZig-xOhbafzw4Xfw?purpose=inline)
+
+[networking - Understanding Fiber Internet Setup - Using my WAN port router - Super User](https://images.openai.com/static-rsc-4/oD_HDt3UXH7Ee8s18QtymZULJOJLoYgLQOKnBmSiiHvE0-53VdZ-UEg1PWma6t9xWBl5agKz8hlP6331CKRMgZhrX5U01Trg6NQ8Ftl0YCeoD50vaHK9Uzx75KCeiNcXsM_UFx51mqJpnTShAP8z4ov3UjliHhW73La0Ob4GzA8?purpose=inline)
+
+[TECIC Tanzania Ltd — Telecom Infrastructure, FTTX Managed Services & Systems Integration](https://images.openai.com/static-rsc-4/iwxdv-O_Mjljlb-dmoho9peBlGJYHVeY1f2MFvvS0eSOO5bcmATpO9FHCtOo6bnOJAN-DzltA4ddXT3PJ9cIcwabtAxfi_3bmff3zpCvooRNWLQvPM0OCyHMH56haYJo9TPx3bdchJATz249qzKyjn0Z861PHDw7xFiRPxfirvQ?purpose=inline)
+
+9
+
+This is your additional local network operations module.
+
+| Module            | Functionality                            |
+| ----------------- | ---------------------------------------- |
+| OLT Management    | OLT devices, model, IP and location      |
+| ONU/ONT           | Serial number, MAC, subscriber mapping   |
+| Routers           | Router details and configuration records |
+| Switches          | Port, VLAN and device mapping            |
+| Fiber Network     | Cable routes and distribution points     |
+| Junction Boxes    | Fiber distribution and capacity          |
+| Network Inventory | Spare devices and equipment              |
+| Network Faults    | Outages and fault history                |
+| Network Mapping   | GPS-based network asset locations        |
+| Technician Work   | Installation, repair and maintenance     |
+
+### **Network topology**
+
+**Internet / Upstream Network**
+
+**OLT**
+
+Optical Line Terminal
+
+**ODF / Splitter / Distribution Box**
+
+**ONU / ONT**
+
+**ONU / ONT**
+
+**Customer A**
+
+**Customer B**
+
+The network map must support manual equipment registration initially. Automated device monitoring can be added using authorized SNMP, vendor APIs or other permitted management interfaces.
+
+Do not assume RailWire provides access to its core network equipment.
+
+## **4. Service tickets and field operations**
+
+This module will connect RailWire customers, local network equipment and your existing employee workflow.
+
+[Investing in Those Who Connect Our Communities - AT&T Connects](https://images.openai.com/static-rsc-4/pDZTzCvv3MhP6bBREBgf4Cs0iGb0aGncmy07VkM8HnJxK347KyEfN_UnX3WSj6aErgaMlX6loFRxTlPz4H59vPn3mM7Z9I96-PQJ6MuKcvOL6k0PxbdYxeIawRUki-Yi5G-kNI65pnWjIeXDP3Y_o7BPHbhWMngHFdXueTOF2kk?purpose=inline)
+
+[Ağdam və Kəlbəcərdəkı yaşayış məntəqələri telekommunikasiya xidmətləri ilə təmin edildi (FOTO) - Trend.Az](https://images.openai.com/static-rsc-4/GUriQXk52plUXeHGUdMsSg0hSas22fxa2fYQOHZ0I2IQ5IBg2GxYCHTsl6t-WdErrlujCICOEhroEsp53rX3FQzgypybSub4bTpgBs--pQ3QD1uffzk5pjslYrYqFov1wAuCx_ng97O1UBCqa7GAVsLtbT6-PSa1YKBuGrL3v-0?purpose=inline)
+
+[Fiber Optic & Broadband Technician Careers: What to Expect in 2026 and Beyond | Trade Colleges Directory](https://images.openai.com/static-rsc-4/VDbe9hrNITBA71Fk2wQAU8mtx3u_5ctuTaqOtggzJNYp-YUZPJlW4zJvUKSwchd5WILp89XFT3JwQhqa-GbERGNVgp4RnHHN2ADwnIGByvgWvnWXUEzuMrYsk2SJVxvujZT7vr7S3fJvBt32juJeoWt_NIhAUuexfQTlvlYcaeQ?purpose=inline)
+
+12
+
+### **Ticket types**
+
+- New broadband installation.
+- ONU/ONT replacement.
+- Router replacement.
+- Internet not working.
+- Slow internet.
+- Fiber cable cut.
+- Optical signal issue.
+- Plan upgrade.
+- Connection disconnection.
+- Payment complaint.
+- Network outage.
+- General customer complaint.
+
+### **Employee workflow**
+
+1. Admin creates or receives a customer complaint.
+2. Assign ticket to an employee and office.
+3. Employee receives notification.
+4. Employee checks in at the customer location using GPS.
+5. Employee takes before-work photograph using camera only.
+6. Employee records diagnosis and work performed.
+7. Employee takes after-work photograph.
+8. Customer signs digitally on the employee's screen.
+9. Employee submits completion request.
+10. Admin verifies and closes the ticket.
+11. PDF service report is generated and shared with customer.
+
+### **Ticket security**
+
+- Disable gallery upload for employee site photographs.
+- Use camera capture only.
+- Record employee ID and timestamps.
+- Record location permission and GPS accuracy.
+- Prevent employees from changing submitted photographs.
+- Store digital signature with the completed report.
+- Maintain a complete ticket audit trail.
+
+## **5. GST billing and accounting integration**
+
+The billing system should recognize three different types of transactions.
+
+| Transaction              | Accounting treatment                                          |
+| ------------------------ | ------------------------------------------------------------- |
+| Broadband monthly rental | Service sales invoice                                         |
+| Installation charge      | Service invoice                                               |
+| Router or ONU sale       | Product invoice                                               |
+| Customer recharge        | Reconcile according to actual service and payment arrangement |
+| ANP wallet top-up        | Partner balance/advance, not automatically revenue            |
+| RailWire settlement      | Reconcile against underlying transactions                     |
+| Customer payment         | Receipt against the correct invoice                           |
+
+Support:
+
+- GST tax invoices.
+- Customer quotations.
+- Monthly broadband invoices.
+- Installation invoices.
+- Equipment sales.
+- Credit notes.
+- Payment receipts.
+- Customer statements.
+- Outstanding reports.
+- GST summaries.
+- Profit and loss.
+
+**Important:** Configure the correct legal supplier, principal/agent arrangement, tax treatment and invoice issuer before generating invoices. Do not duplicate RailWire's own customer invoice as your business revenue.
+
+## **6. Complete Firebase database design**
+
+Use one Firebase project with tenant-aware business records.
+
+Recommended structure:
+
+```
+
+businesses/{businessId}
+  settings/
+    businessProfile
+    taxSettings
+    billingSettings
+    integrationSettings
+
+  offices/{officeId}
+    name
+    address
+    latitude
+    longitude
+    geofenceRadius
+    status
+
+  users/{userId}
+    name
+    phone
+    email
+    role
+    officeIds
+    permissions
+    status
+
+  customers/{customerId}
+    name
+    phone
+    address
+    gstin
+    customerType
+    status
+
+  railwireSubscribers/{subscriberId}
+    customerId
+    externalSubscriberId
+    externalConnectionId
+    anpId
+    planId
+    installationAddress
+    connectionStatus
+    billingStatus
+    source
+    lastSyncedAt
+
+  railwirePlans/{planId}
+    externalPlanId
+    name
+    speed
+    validity
+    monthlyRental
+    gstRate
+    source
+
+  railwireConnections/{connectionId}
+    subscriberId
+    oltId
+    onuId
+    serialNumber
+    macAddress
+    activationDate
+    status
+
+  railwireTransactions/{transactionId}
+    externalTransactionId
+    subscriberId
+    transactionType
+    amount
+    paymentStatus
+    transactionDate
+    source
+
+  railwireSyncJobs/{jobId}
+    operation
+    status
+    attempts
+    scheduledAt
+    completedAt
+    errorMessage
+
+  railwireSyncLogs/{logId}
+    startedAt
+    completedAt
+    result
+    recordsRead
+    recordsCreated
+    recordsUpdated
+    recordsFailed
+
+  networkDevices/{deviceId}
+    deviceType
+    name
+    model
+    serialNumber
+    managementIp
+    officeId
+    location
+    status
+
+  networkLocations/{locationId}
+    locationType
+    name
+    latitude
+    longitude
+    parentLocationId
+    officeId
+
+  networkLinks/{linkId}
+    sourceDeviceId
+    destinationDeviceId
+    linkType
+    capacity
+    status
+
+  networkFaults/{faultId}
+    deviceId
+    faultType
+    description
+    severity
+    status
+    reportedAt
+    resolvedAt
+
+  products/{productId}
+    name
+    sku
+    hsn
+    purchasePrice
+    sellingPrice
+    stockQuantity
+
+  invoices/{invoiceId}
+    invoiceNumber
+    customerId
+    invoiceType
+    items
+    taxableValue
+    cgst
+    sgst
+    igst
+    grandTotal
+    paidAmount
+    balanceDue
+    status
+
+  payments/{paymentId}
+    customerId
+    invoiceId
+    amount
+    method
+    referenceNumber
+    transactionDate
+    source
+
+  serviceTickets/{ticketId}
+    customerId
+    subscriberId
+    deviceId
+    ticketType
+    assignedEmployeeId
+    officeId
+    status
+    gpsLocation
+    beforePhotoPaths
+    afterPhotoPaths
+    customerSignaturePath
+    createdAt
+    closedAt
+
+  attendance/{attendanceId}
+    employeeId
+    officeId
+    checkIn
+    checkOut
+    checkInLocation
+    checkOutLocation
+
+  salaries/{salaryId}
+    employeeId
+    month
+    dailyRate
+    paidDays
+    absentDays
+    deductions
+    advances
+    netPayable
+
+  expenses/{expenseId}
+    category
+    amount
+    date
+    paymentMethod
+    description
+
+  auditLogs/{logId}
+    actorId
+    action
+    entityType
+    entityId
+    timestamp
+
+```
+
+### **Important database rules**
+
+1. Use stable Firebase document IDs and unique external RailWire references.
+2. Do not overwrite records with older synchronization data.
+3. Keep external and internal transaction references separate.
+4. Use Firestore transactions for invoice and stock updates.
+5. Restrict external integration writes to trusted backend services.
+6. Store photographs, signatures and PDF files in Firebase Storage, not directly as large Firestore documents.
+7. Keep audit records for billing, payments, subscriber changes and network changes.
+8. Use server timestamps for financial and synchronization events.
+
+For large-scale subscriber data, use pagination and indexes rather than loading all subscribers into the Android application.
+
+## **7. Automatic synchronization engine**
+
+**RailWire synchronization**
+
+API pending
+
+# **Every 5 minutes**
+
+288 scheduled runs per day, subject to provider limits and operational scheduling.
+
+**Scheduled synchronization process**
+
+1. Cloud Scheduler starts the synchronization job.
+2. Backend authenticates using authorized RailWire API credentials.
+3. Fetch only records updated since the last successful checkpoint.
+4. Validate subscriber and transaction identifiers.
+5. Upsert new and changed subscriber records.
+6. Import permitted payments and billing records.
+7. Reconcile imported records with your accounts.
+8. Record errors and update synchronization history.
+
+**Fallback**\
+If API is unavailable, retain the last successful data and queue retries. Do not mark records as synchronized.
+
+Recommended implementation:
+
+- Cloud Scheduler: every five minutes.
+- Cloud Run: integration adapter.
+- Secret Manager: API credentials.
+- Firestore: checkpoints and sync state.
+- Cloud Logging: operational errors.
+- Webhooks: immediate updates if officially supported.
+
+For two-way synchronization, distinguish between imported data and outbound requests. Every outbound change must be authorized and confirmed by RailWire before your app marks it complete.
+
+## **8. Security and permissions**
+
+| Feature               | Admin   | Employee    | Customer |
+| --------------------- | ------- | ----------- | -------- |
+| RailWire dashboard    |         | Limited     | No       |
+| Subscriber records    | Full    | Assigned    | Own      |
+| ANP financial reports | Full    | No          | No       |
+| Network equipment     | Full    | Assigned    | No       |
+| Create service ticket | Yes     | Yes         | Request  |
+| Close service ticket  | Approve | Submit      | No       |
+| GST invoice           | Full    | Permitted   | Own PDF  |
+| Salary management     | Full    | Own records | No       |
+| Sync settings         | Full    | No          | No       |
+| Network map           | Full    | Assigned    | No       |
+
+Use Firebase Authentication, Firestore Security Rules, Storage Rules and server-side role checks.
+
+For ANP API credentials, use Google Secret Manager. Never store RailWire passwords in Firestore or APK source code.
+
+## **9. Complete Google AI Studio development prompt**
+
+This is the main implementation prompt to add the complete ANP and local network functionality to your existing project.
+
+Ready to copy into Google AI Studio
+
+# MASTER DEVELOPMENT SPECIFICATION
+
+# RAILWIRE ANP + ISP LOCAL NETWORK + VYAPAR BILLING
+
+PROJECT TYPE:\
+Complete integrated ISP business management application.
+
+EXISTING PROJECT:\
+Android APK + Admin Web Panel + Firebase.
+
+ACCOUNT:\
+RailWire ANP.
+
+PORTAL:\
+[https://ts.railwire.co.in/](https://ts.railwire.co.in/)
+
+SYNCHRONIZATION:\
+Every 5 minutes after official API authorization.
+
+USER ROLES:\
+Admin, Employee, Customer.
+
+OFFICES:\
+Two configurable offices with GPS geofencing.
+
+SALARY:\
+Daily fixed salary.
+
+## 1. CORE APPLICATION
+
+Preserve the existing application.
+
+Add the following modules:
+
+1. RailWire ANP Management.
+2. Broadband Subscriber Management.
+3. Broadband Plan Management.
+4. Broadband Billing and Recharge.
+5. Partner Financial Management.
+6. Local ISP Network Management.
+7. OLT/ONU/ONT Management.
+8. Fiber Route Management.
+9. Network Equipment Inventory.
+10. Network Fault Management.
+11. Installation and Repair Tickets.
+12. Technician Management.
+13. GST Billing.
+14. Customer and Supplier Accounts.
+15. Payment Collection.
+16. Employee Attendance and Salary.
+17. Reports and Analytics.
+
+All modules must share the same Firebase project and business customer records.
+
+## 2. RAILWIRE ANP
+
+Create subscriber management.
+
+Fields:
+
+- Internal customer ID.
+- External RailWire subscriber ID.
+- ANP ID.
+- Connection ID.
+- Customer name.
+- Mobile number.
+- Address.
+- Installation coordinates.
+- Plan.
+- Monthly rental.
+- Activation date.
+- Renewal date.
+- Connection status.
+- Payment status.
+
+Create:
+
+- Subscriber search.
+- Subscriber profile.
+- Connection history.
+- Plan history.
+- Payment history.
+- Recharge history.
+- Monthly invoice history.
+- Customer complaint history.
+
+Provide official RailWire portal access.
+
+Use Android Custom Tabs or approved WebView. Do not bypass CAPTCHA, OTP or portal authentication.
+
+## 3. RAILWIRE API CONNECTOR
+
+Develop a modular integration adapter.
+
+Do not invent API endpoints.
+
+Wait for official RailWire API documentation and authorized credentials.
+
+Support authorized:
+
+- Subscriber synchronization.
+- Connection synchronization.
+- Plan synchronization.
+- Billing synchronization.
+- Payment synchronization.
+- Recharge synchronization.
+- Support ticket synchronization.
+
+Only implement API write operations if RailWire explicitly permits them.
+
+If API access is unavailable, provide:
+
+- Portal access.
+- Manual data entry.
+- CSV/Excel import where permitted.
+- API integration placeholder.
+- API authorization status.
+
+## 4. LOCAL NETWORK MANAGEMENT
+
+Create an ISP network asset management system.
+
+OLT:
+
+- Name.
+- Vendor.
+- Model.
+- Serial number.
+- Management IP.
+- Location.
+- Office.
+- Port count.
+- Status.
+
+ONU/ONT:
+
+- Subscriber ID.
+- Serial number.
+- MAC address.
+- OLT reference.
+- PON port.
+- Installation date.
+- Status.
+
+Router:
+
+- Name.
+- Model.
+- Serial number.
+- Management IP.
+- Location.
+- Status.
+
+Switch:
+
+- Model.
+- Serial number.
+- Port count.
+- VLAN information.
+- Location.
+
+Fiber:
+
+- Cable reference.
+- Start point.
+- End point.
+- Length.
+- Fiber count.
+- Route.
+- Status.
+
+Create a network topology screen showing OLT to splitter to ONU to customer relationships.
+
+Create a GPS map for network equipment and distribution points.
+
+Support manual registration initially and authorized SNMP/vendor API monitoring when configured.
+
+Do not claim that a device is online unless its status has been verified.
+
+## 5. NETWORK OPERATIONS
+
+Create fault reporting:
+
+- Fiber cut.
+- OLT fault.
+- PON fault.
+- ONU offline.
+- Router fault.
+- Switch fault.
+- Power failure.
+- Internet outage.
+- Slow speed.
+- Signal issue.
+
+Each fault must have:
+
+- Fault ID.
+- Device ID.
+- Affected customers.
+- Priority.
+- Assigned employee.
+- Reported time.
+- GPS coordinates.
+- Photographs.
+- Resolution.
+- Closed time.
+
+Create outage reports and affected-subscriber lists.
+
+## 6. SERVICE TICKETS
+
+Ticket categories:
+
+- New installation.
+- Broadband repair.
+- Router replacement.
+- ONU replacement.
+- Fiber maintenance.
+- Network fault.
+- Customer complaint.
+
+Employee workflow:
+
+1. Receive assignment.
+2. Navigate to customer.
+3. GPS check-in.
+4. Take before photograph using camera only.
+5. Record diagnosis.
+6. Complete work.
+7. Take after photograph.
+8. Obtain customer digital signature.
+9. Submit completion.
+10. Admin approves and closes.
+
+Generate PDF service reports.
+
+Disable gallery upload for employee site photographs.
+
+## 7. GST BILLING
+
+Create:
+
+- GST invoice.
+- Non-GST invoice.
+- Broadband monthly invoice.
+- Installation invoice.
+- Equipment sales invoice.
+- Quotation.
+- Credit note.
+- Payment receipt.
+
+Calculate:
+
+- Taxable amount.
+- CGST.
+- SGST.
+- IGST.
+- Discount.
+- Other charges.
+- Round-off.
+- Grand total.
+- Paid amount.
+- Outstanding balance.
+
+Use configurable Indian GST rates and correct place-of-supply rules.
+
+Maintain separate RailWire invoices and our own business invoices.
+
+Do not duplicate revenue, recharges or payment records.
+
+## 8. CUSTOMER ACCOUNT
+
+One customer profile must connect:
+
+- Broadband subscriber ID.
+- Local network connection.
+- Equipment.
+- Monthly invoices.
+- Payments.
+- Outstanding balance.
+- Service tickets.
+- Installation records.
+- Customer signature.
+
+Customer portal:
+
+- View invoices.
+- Download PDF.
+- View payments.
+- View outstanding.
+- Request complaints.
+- Track ticket status.
+
+## 9. TWO OFFICE MANAGEMENT
+
+Create Office 1 and Office 2.
+
+Admin can configure:
+
+- Office address.
+- GPS coordinates.
+- Geofence radius.
+- Employees.
+- Equipment.
+- Stock.
+- Tickets.
+
+Implement GPS-based employee attendance and office validation.
+
+## 10. EMPLOYEE MANAGEMENT
+
+- Employee login.
+- Role permissions.
+- Assigned tickets.
+- GPS attendance.
+- Daily fixed salary.
+- Paid days.
+- Absent days.
+- Advances.
+- Deductions.
+- Monthly salary statement.
+
+## 11. FIREBASE COLLECTIONS
+
+Create these collections within each business:
+
+- users
+- offices
+- customers
+- railwireSubscribers
+- railwirePlans
+- railwireConnections
+- railwireTransactions
+- railwireInvoices
+- railwirePayments
+- railwireSyncJobs
+- railwireSyncLogs
+- networkDevices
+- networkLocations
+- networkLinks
+- networkFaults
+- products
+- invoices
+- payments
+- serviceTickets
+- attendance
+- salaries
+- expenses
+- auditLogs
+
+Use unique IDs and proper Firestore indexes.
+
+Implement tenant isolation using businessId.
+
+Protect all financial and integration records with server-side authorization.
+
+## 12. AUTOMATIC SYNCHRONIZATION
+
+Configure Cloud Scheduler for a five-minute interval.
+
+Use Cloud Run or scheduled Firebase Cloud Functions.
+
+Use Secret Manager for credentials.
+
+Implement:
+
+- Authorized API authentication.
+- Incremental synchronization.
+- Checkpoint tracking.
+- Duplicate prevention.
+- Idempotent transactions.
+- Retry with exponential backoff.
+- API rate-limit handling.
+- Error logging.
+- Payment reconciliation.
+
+Enable synchronization only after official RailWire authorization.
+
+## 13. DASHBOARDS
+
+Admin dashboard:
+
+- Total subscribers.
+- Active connections.
+- New connections.
+- Monthly revenue.
+- Payments.
+- Outstanding.
+- Network faults.
+- Open tickets.
+- Employee attendance.
+- Expenses.
+- Profit and loss.
+- RailWire sync status.
+
+Employee dashboard:
+
+- Today's assigned jobs.
+- Customer details.
+- Installation tasks.
+- Network faults.
+- GPS attendance.
+- Salary information.
+
+Customer dashboard:
+
+- Connection information.
+- Bills.
+- Payments.
+- Outstanding.
+- Complaints.
+
+## 14. ANDROID AND WEB
+
+Android:\
+Kotlin + Jetpack Compose.
+
+Web:\
+React + TypeScript.
+
+Backend:\
+Firebase Authentication, Firestore, Storage, Cloud Functions and Cloud Run.
+
+Provide:
+
+- Offline-capable screens.
+- Automatic data synchronization.
+- PDF invoice generation.
+- Camera capture.
+- Digital signature.
+- GPS permissions.
+- Search and filtering.
+- Notifications.
+- Audit logs.
+
+## 15. DEVELOPMENT EXECUTION
+
+Build in the following order:
+
+PHASE 1:\
+Architecture, authentication and Firebase.
+
+PHASE 2:\
+Customers and RailWire ANP module.
+
+PHASE 3:\
+Local network equipment and topology.
+
+PHASE 4:\
+Tickets and technician operations.
+
+PHASE 5:\
+GST billing and accounting.
+
+PHASE 6:\
+Five-minute authorized RailWire API integration.
+
+PHASE 7:\
+Admin dashboard, reports and customer portal.
+
+PHASE 8:\
+Android APK generation and Web deployment.
+
+For every phase:
+
+- Write working code.
+- Test database operations.
+- Test permissions.
+- Test UI.
+- Fix errors.
+- Preserve completed modules.
+
+Do not create dummy buttons or pretend API connections.
+
+Deliver complete source code, Firebase security rules, backend source, Android APK build instructions and Web deployment instructions.
+
+The final result must be a working integrated ISP business management system, not a UI-only prototype.
+
+## **10. Recommended development sequence**
+
+| Priority | Deliverable                        | Dependency          |
+| -------- | ---------------------------------- | ------------------- |
+| 1        | Firebase and user roles            | None                |
+| 2        | Customer and ANP subscriber module | Firebase            |
+| 3        | Network asset management           | Firebase            |
+| 4        | Tickets and GPS                    | Employees           |
+| 5        | GST billing and accounts           | Customers           |
+| 6        | RailWire API sync                  | Official API access |
+| 7        | Reports and dashboards             | All modules         |
+| 8        | APK and Web deployment             | Testing             |
+
+## **11. Three important decisions for the network module**
+
+These decisions determine how much automation we can build.
+
+**1. How should you monitor network devices?**
+
+Manual equipment management only
+
+Automatic SNMP monitoring
+
+Both manual + automatic SNMP
+
+**2. Which OLT/router brands do you use?**
+
+Huawei
+
+ZTE
+
+Syrotech
+
+TP-Link / MikroTik
+
+Multiple brands
+
+Other / Not decided
+
+**3. Network map**
+
+GPS map only
+
+Network topology only
+
+Both GPS map + network topology
+
+Confirm network configuration
+
+**My recommendation:** Both manual and SNMP monitoring, support for multiple equipment brands, and both GPS mapping and network topology. This gives you a complete ISP operations platform while keeping the RailWire integration independent and secure.

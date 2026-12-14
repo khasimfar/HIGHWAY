@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Highway Eye</string>
+    <string name="brand_title">HIGHWAY EYE</string>
+    <string name="brand_subtitle">NETWORK MANAGEMENT SYSTEM</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="mail_login_title">Or Sign in with Mail ID (No Password)</string>
+    <string name="mail_login_email_label">Registered Email ID</string>
+    <string name="send_mail_login_link">Send Mail Login Link</string>
+    <string name="complete_mail_login">Complete Mail Login</string>
+    <string name="sign_out">Logout</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_map">Field Map</string>
+    <string name="nav_modules">Modules</string>
+    <string name="nav_account">Account</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="error_staff_not_authorized">Staff login is restricted to Admin-authorized @gmail.com IDs only. Ask your Admin (admin@anamnetworks.com) to authorize your Gmail ID, or continue as Customer.</string>
+    <string name="osm_attribution">© OpenStreetMap contributors</string>
+    <string name="map_offline_ready_notice">OpenStreetMap vector corridor ready with offline map caching.</string>
+    <string name="portal_admin_domain">anamnetwork.online</string>
+    <string name="portal_customer_domain">anamnetworks.com</string>
+    <string name="home_arrival_privacy_note">Privacy Guarantee: GPS location is never collected during the 9:00 PM home arrival check-in.</string>
+    <string name="ai_call_consent_disclosure">Calls begin by clearly identifying HIGHWAY EYE NETWORK, include an opt-out choice, and offer human agent transfer.</string>
+</resources>

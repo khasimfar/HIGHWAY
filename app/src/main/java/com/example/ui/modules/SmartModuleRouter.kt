@@ -1,0 +1,286 @@
+package com.example.ui.modules
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.*
+import com.example.ui.dashboard.BillingAndIspViewModel
+import com.example.ui.dashboard.SmartOperationsViewModel
+
+@Composable
+fun SmartModuleRouter(
+    module: AppModule,
+    profile: UserProfile,
+    users: List<UserProfile>,
+    attendance: List<AttendanceRecord>,
+    expenses: List<ExpenseRecord>,
+    smartViewModel: SmartOperationsViewModel,
+    billingIspViewModel: BillingAndIspViewModel,
+    onOpenModule: (AppModule) -> Unit,
+    onUpdateOwnWhatsAppPhone: (String) -> Unit,
+    onFeedback: (String) -> Unit,
+    onTrackEmployeeLocation: (String) -> Unit = {},
+    prefillQrData: ScannedQrTicketData? = null,
+    onClearPrefillQr: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val remindersState by smartViewModel.remindersState.collectAsStateWithLifecycle()
+    val dailyStatusState by smartViewModel.dailyStatusState.collectAsStateWithLifecycle()
+    val notificationsState by smartViewModel.notificationsState.collectAsStateWithLifecycle()
+    val serviceTicketsState by smartViewModel.serviceTicketsState.collectAsStateWithLifecycle()
+    val aiCallLogsState by smartViewModel.aiCallLogsState.collectAsStateWithLifecycle()
+    val techPerfState by smartViewModel.techPerformanceState.collectAsStateWithLifecycle()
+    val adminAiMetrics by smartViewModel.adminAiDashboardMetrics.collectAsStateWithLifecycle()
+    val aiAssistantState by smartViewModel.aiAssistantState.collectAsStateWithLifecycle()
+    val offices by smartViewModel.officesState.collectAsStateWithLifecycle()
+    val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
+    val salarySettingsState by smartViewModel.salarySettingsState.collectAsStateWithLifecycle()
+    val salaryRecordsState by smartViewModel.salaryRecordsState.collectAsStateWithLifecycle()
+    val paymentRequestsState by smartViewModel.paymentRequestsState.collectAsStateWithLifecycle()
+    val auditLogsState by smartViewModel.auditLogsState.collectAsStateWithLifecycle()
+    val lastCreatedTicketConfirmation by smartViewModel.lastCreatedTicketConfirmation.collectAsStateWithLifecycle()
+    val mailSyncStatus by smartViewModel.mailSyncStatus.collectAsStateWithLifecycle()
+    val isBusy by smartViewModel.isBusy.collectAsStateWithLifecycle()
+
+    val rwSubscribersState by billingIspViewModel.railwireSubscribersState.collectAsStateWithLifecycle()
+    val netDevicesState by billingIspViewModel.networkDevicesState.collectAsStateWithLifecycle()
+    val netFaultsState by billingIspViewModel.networkFaultsState.collectAsStateWithLifecycle()
+    val isBillingBusy by billingIspViewModel.isBusy.collectAsStateWithLifecycle()
+
+    val reminders = (remindersState as? UiState.Success)?.data.orEmpty()
+    val dailyStatuses = (dailyStatusState as? UiState.Success)?.data.orEmpty()
+    val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
+    val aiCallLogs = (aiCallLogsState as? UiState.Success)?.data.orEmpty()
+    val techPerf = (techPerfState as? UiState.Success)?.data.orEmpty()
+    val salarySettings = (salarySettingsState as? UiState.Success)?.data.orEmpty()
+    val salaryRecords = (salaryRecordsState as? UiState.Success)?.data.orEmpty()
+    val paymentRequests = (paymentRequestsState as? UiState.Success)?.data.orEmpty()
+    val auditLogs = (auditLogsState as? UiState.Success)?.data.orEmpty()
+
+    val rwSubscribers = (rwSubscribersState as? UiState.Success)?.data.orEmpty()
+    val netDevices = (netDevicesState as? UiState.Success)?.data.orEmpty()
+    val netFaults = (netFaultsState as? UiState.Success)?.data.orEmpty()
+
+    val waConfig by billingIspViewModel.waConfigState.collectAsStateWithLifecycle()
+    val waOutboxState by billingIspViewModel.waOutboxState.collectAsStateWithLifecycle()
+    val waApiHealth by billingIspViewModel.waApiHealthState.collectAsStateWithLifecycle()
+    val lastRaisedWaTicket by billingIspViewModel.lastRaisedWhatsAppTicket.collectAsStateWithLifecycle()
+
+    val productsState by billingIspViewModel.businessProductsState.collectAsStateWithLifecycle()
+    val stockMovementsState by billingIspViewModel.stockMovementsState.collectAsStateWithLifecycle()
+    val gstDocsState by billingIspViewModel.gstDocumentsState.collectAsStateWithLifecycle()
+    val pendingBillProduct by billingIspViewModel.pendingBillBarcodeProduct.collectAsStateWithLifecycle()
+
+    val waOutbox = (waOutboxState as? UiState.Success)?.data.orEmpty()
+    val businessProducts = (productsState as? UiState.Success)?.data.orEmpty()
+    val stockMovements = (stockMovementsState as? UiState.Success)?.data.orEmpty()
+    val gstDocuments = (gstDocsState as? UiState.Success)?.data.orEmpty()
+
+    val activeStaff = users.filter { it.role == "STAFF" && it.active }
+    val activeCustomers = users.filter { it.role == "CUSTOMER" && it.active }
+    val hasActiveCheckIn = attendance.any { it.userId == profile.userId && it.status == "CHECKED_IN" }
+
+    when (module) {
+        AppModule.BARCODE_MATERIALS -> BarcodeMaterialScreen(
+            profile = profile,
+            products = businessProducts,
+            movements = stockMovements,
+            staffUsers = activeStaff,
+            companyConfig = companyConfig,
+            isBusy = isBillingBusy || isBusy,
+            onSaveProduct = billingIspViewModel::saveBarcodeProduct,
+            onDeleteProduct = billingIspViewModel::deleteBarcodeProduct,
+            onRecordEmployeeMaterial = billingIspViewModel::recordEmployeeMaterialAction,
+            onAddToBill = { prod ->
+                billingIspViewModel.queueProductForBill(prod)
+                onOpenModule(AppModule.BARCODE_BILLING)
+            },
+            onOpenBilling = { onOpenModule(AppModule.BARCODE_BILLING) },
+            onFeedback = onFeedback
+        )
+        AppModule.BARCODE_BILLING -> BarcodeBillingScreen(
+            profile = profile,
+            products = businessProducts,
+            documents = gstDocuments,
+            customerUsers = activeCustomers,
+            staffUsers = activeStaff,
+            companyConfig = companyConfig,
+            pendingProduct = pendingBillProduct,
+            onConsumePendingProduct = billingIspViewModel::clearPendingBillProduct,
+            isBusy = isBillingBusy || isBusy,
+            onSaveOrFinalizeBill = billingIspViewModel::saveOrFinalizeGstBill,
+            onRecordPayment = billingIspViewModel::recordGstBillPayment,
+            onFeedback = onFeedback
+        )
+        AppModule.WHATSAPP_BUSINESS_TICKET -> WhatsAppBusinessTicketScreen(
+            profile = profile,
+            companyName = companyConfig.companyName,
+            whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+            waConfig = waConfig,
+            serviceTickets = serviceTickets,
+            staffMembers = activeStaff,
+            outboxJobs = waOutbox,
+            apiHealth = waApiHealth,
+            lastCreatedTicket = lastRaisedWaTicket,
+            isBusy = isBillingBusy || isBusy,
+            onRaiseTicketByWhatsAppBusiness = { cName, cPhone, cId, addr, cat, desc, bizPhone, lat, lng, p1, p2, launchAfter ->
+                billingIspViewModel.raiseServiceTicketByWhatsAppBusiness(
+                    customerName = cName,
+                    customerPhone = cPhone,
+                    customerId = cId,
+                    address = addr,
+                    category = cat,
+                    description = desc,
+                    businessSupportPhone = bizPhone,
+                    latitude = lat,
+                    longitude = lng,
+                    photoUri1 = p1,
+                    photoUri2 = p2,
+                    staffList = activeStaff,
+                    onCreated = { created ->
+                        if (launchAfter && created.whatsappBusinessUrl.isNotBlank()) {
+                            launchWhatsAppUrl(context, created.whatsappBusinessUrl, onFeedback)
+                        }
+                    }
+                )
+            },
+            onClearLastCreatedTicket = billingIspViewModel::clearLastRaisedWhatsAppTicket,
+            onClaimTicket = smartViewModel::claimAvailableTicket,
+            onBroadcastTicketToStaff = billingIspViewModel::broadcastTicketToStaffWhatsApp,
+            onRetryOutboxJob = billingIspViewModel::retryWhatsAppOutboxJob,
+            onSaveBusinessNumber = billingIspViewModel::loginWhatsAppBusinessByPhone,
+            onSaveBusinessApiConfig = billingIspViewModel::saveWhatsAppConfig,
+            onCheckApiHealth = billingIspViewModel::checkWhatsAppApiHealth,
+            onSendBusinessApiMessage = billingIspViewModel::sendWhatsAppBusinessApiMessage,
+            onOpenServiceDesk = { onOpenModule(AppModule.SERVICE_DESK) },
+            onFeedback = onFeedback
+        )
+        AppModule.LOCAL_NETWORK -> LocalNetworkIspScreen(
+            devices = netDevices,
+            faults = netFaults,
+            subscribers = rwSubscribers,
+            isBusy = isBillingBusy,
+            onSaveDevice = billingIspViewModel::saveNetworkDevice,
+            onReportFault = billingIspViewModel::reportNetworkFault,
+            onUpdateFaultStatus = billingIspViewModel::updateNetworkFaultStatus,
+            onFeedback = onFeedback
+        )
+        AppModule.REMINDERS -> EmployeeRemindersScreen(
+            profile = profile,
+            reminders = reminders,
+            dailyStatuses = dailyStatuses,
+            isBusy = isBusy,
+            onToggleReminder = { type, enabled -> smartViewModel.toggleReminder(context, type, enabled) },
+            onTriggerPreview = { type -> smartViewModel.triggerReminderPreview(context, type) },
+            onSnoozeWakeUp = { smartViewModel.snoozeWakeUp(context) },
+            onDismissWakeUp = smartViewModel::dismissWakeUp,
+            onSubmitOfficeCall = smartViewModel::submitOfficeCallResponse,
+            onStartLunch = smartViewModel::startLunch,
+            onEndLunch = smartViewModel::endLunch,
+            onMarkHomeArrival = smartViewModel::markHomeArrival,
+            onOpenAttendance = { onOpenModule(AppModule.ATTENDANCE) }
+        )
+        AppModule.SERVICE_DESK -> CustomerServiceDeskScreen(
+            profile = profile,
+            serviceTickets = serviceTickets,
+            staffMembers = activeStaff,
+            companyName = companyConfig.companyName,
+            hasActiveCheckIn = hasActiveCheckIn,
+            aiState = aiAssistantState,
+            isBusy = isBusy,
+            onCreateTicket = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent ->
+                smartViewModel.createCustomerServiceTicket(
+                    cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent
+                )
+            },
+            onCreateTicketWithEmail = smartViewModel::createCustomerServiceTicket,
+            lastCreatedTicketConfirmation = lastCreatedTicketConfirmation,
+            onDismissCreatedTicketConfirmation = smartViewModel::dismissCreatedTicketConfirmation,
+            onAssignTicket = smartViewModel::assignServiceTicket,
+            onClaimTicket = smartViewModel::claimAvailableTicket,
+            onNotifyArrival = smartViewModel::notifyTechnicianArrival,
+            onStartWorkWithBeforePhotos = smartViewModel::startTicketWorkWithBeforePhotos,
+            onUploadDailyWork = smartViewModel::uploadDailyServiceWork,
+            onCompleteTicket = smartViewModel::completeServiceTicket,
+            onAdminReviewCompletion = smartViewModel::adminReviewTicketCompletion,
+            onAdminQuickResolve = smartViewModel::adminQuickResolveTicket,
+            onAdminToggleSharePdf = smartViewModel::adminToggleShareTicketPdf,
+            onStartOpeningVoicePrompt = smartViewModel::startOpeningVoicePrompt,
+            onEvaluateVoice = smartViewModel::runAiVoiceEvaluation,
+            onDirectDtmf = smartViewModel::logDirectDtmfAiCall,
+            onSubmitSatisfaction = smartViewModel::submitSatisfactionRating,
+            onStopVoice = smartViewModel::stopSpeaking,
+            onTrackEmployeeLocation = onTrackEmployeeLocation,
+            onFeedback = onFeedback,
+            whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+            prefillQrData = prefillQrData,
+            onClearPrefillQr = onClearPrefillQr,
+            supportEmail = companyConfig.supportEmail,
+            mailTicketEnabled = companyConfig.mailTicketEnabled,
+            onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                smartViewModel.saveMailNotificationSettings(
+                    supportEmail = newEmail,
+                    mailTicketEnabled = companyConfig.mailTicketEnabled,
+                    customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                )
+            } else null,
+            onCreateEmailSyncedTicket = smartViewModel::createEmailSyncedServiceTicket
+        )
+        AppModule.AI_DASHBOARD -> AdminTicketAiDashboardScreen(
+            metrics = adminAiMetrics,
+            tickets = serviceTickets,
+            aiCallLogs = aiCallLogs,
+            techPerformance = techPerf,
+            notifications = notifications,
+            onMarkNotificationRead = smartViewModel::markNotificationRead
+        )
+        AppModule.SALARY_PAYROLL -> SalaryPayrollScreen(
+            profile = profile,
+            staffMembers = activeStaff,
+            attendance = attendance,
+            salarySettings = salarySettings,
+            salaryRecords = salaryRecords,
+            paymentRequests = paymentRequests,
+            currencySymbol = companyConfig.currencySymbol,
+            isBusy = isBusy,
+            onSaveSalarySetting = smartViewModel::saveSalarySetting,
+            onCalculateMonthlySalary = smartViewModel::generateMonthlySalaryRecord,
+            onSubmitSalaryRequest = smartViewModel::submitSalaryPaymentRequest,
+            onReviewSalaryRequest = smartViewModel::reviewSalaryPaymentRequest,
+            onFeedback = onFeedback
+        )
+        AppModule.COMPANY_OFFICES -> OfficeGeofenceSettingsScreen(
+            companyConfig = companyConfig,
+            offices = offices,
+            auditLogs = auditLogs,
+            isBusy = isBusy,
+            onSaveCompanyConfig = { cName, o1, o2, cur, lang, tax, gst, st, bm, bt, bk, inv, sig, upi, anp ->
+                smartViewModel.saveCompanyConfig(
+                    companyName = cName,
+                    office1Address = o1,
+                    office2Address = o2,
+                    currencyCode = cur,
+                    appLanguage = lang,
+                    defaultTaxRatePercent = tax,
+                    businessGstin = gst,
+                    businessState = st,
+                    billingMode = bm,
+                    businessType = bt,
+                    bankDetails = bk,
+                    invoicePrefix = inv,
+                    authorizedSignatory = sig,
+                    upiId = upi,
+                    anpId = anp
+                )
+            },
+            onSaveOfficeConfig = smartViewModel::saveOfficeConfig,
+            onFeedback = onFeedback,
+            onSaveMailSettings = smartViewModel::saveMailNotificationSettings,
+            lastMailSyncAtMs = mailSyncStatus.lastSyncedAtMs,
+            onSyncMailNow = smartViewModel::syncMailIdNow
+        )
+        else -> Unit
+    }
+}

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Highway Eye Network — www.anamnetworks.com</title>
+  <meta name="description" content="Highway Eye Network field operations, barcode material tracking, GST billing, live OpenStreetMap staff tracking, and Android APK portal." />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-wrap">
+        <div class="brand-badge">HE</div>
+        <div>
+          <div class="brand-title">HIGHWAY EYE NETWORK</div>
+          <div class="brand-sub">www.anamnetworks.com • Admin &amp; Field Operations</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="authStatusPill" class="pill pill-muted">Guest Portal</span>
+        <button id="signInBtn" class="btn btn-saffron" type="button">Sign in with Google</button>
+        <button id="signOutBtn" class="btn btn-outline hidden" type="button">Logout</button>
+      </div>
+    </div>
+    <div class="tricolour-bar"></div>
+  </header>
+
+  <main class="container">
+    <section class="hero-card">
+      <div class="hero-copy">
+        <span class="eyebrow">Android App + Web Workspace</span>
+        <h1>Access Highway Eye on Web or Android APK</h1>
+        <p class="muted">
+          Connected live to Firebase (<code>gen-lang-client-0087227699</code>) for real-time 10-hour attendance shifts, live OpenStreetMap staff locations, complaint tickets, barcode material tracking, and GST billing.
+        </p>
+        <div class="hero-actions">
+          <a id="downloadApkBtn" class="btn btn-primary" href="/apk/highway-eye.apk" download>Download Android APK</a>
+          <a class="btn btn-green" href="highwayeye://app">Open Installed APK</a>
+          <button id="copyPortalUrlBtn" class="btn btn-outline" type="button">Copy Domain URL</button>
+        </div>
+        <div id="apkStatusNotice" class="apk-notice muted">Checking APK bundle status on domain...</div>
+      </div>
+      <div class="hero-qr">
+        <select id="qrRouteSelect" class="qr-select" aria-label="Select QR Target URL">
+          <option value="https://www.anamnetworks.com/apk">APK &amp; Portal (/apk)</option>
+          <option value="https://www.anamnetworks.com">Home (www.anamnetworks.com)</option>
+          <option value="https://www.anamnetworks.com/barcode">Barcode &amp; Material (/barcode)</option>
+          <option value="https://www.anamnetworks.com/bill">Barcode GST Billing (/bill)</option>
+          <option value="https://www.anamnetworks.com/ticket">Service Desk (/ticket)</option>
+          <option value="https://www.anamnetworks.com/support">Raise Support Ticket (/support)</option>
+          <option value="__MAIL_QR__">Customer Mail Ticket QR (mailto)</option>
+          <option value="https://www.anamnetworks.com/attendance">Attendance (/attendance)</option>
+          <option value="https://www.anamnetworks.com/map">Live OSM Map (/map)</option>
+        </select>
+        <canvas id="portalQrCanvas" width="164" height="164" aria-label="QR Code for www.anamnetworks.com"></canvas>
+        <div id="qrCaptionUrl" class="qr-caption">https://www.anamnetworks.com/apk</div>
+        <button id="downloadPortalQrBtn" class="btn btn-outline btn-sm" type="button">Download QR PNG</button>
+      </div>
+    </section>
+
+    <nav class="nav-tabs" id="navTabs" aria-label="Workspace modules">
+      <button class="tab active" data-tab="overview" type="button">Overview &amp; Portal</button>
+      <button class="tab" data-tab="map" type="button">Live Map (OSM)</button>
+      <button class="tab" data-tab="attendance" type="button">Attendance</button>
+      <button class="tab" data-tab="tickets" type="button">Service Desk</button>
+      <button class="tab" data-tab="barcode" type="button">Barcode &amp; Material</button>
+      <button class="tab" data-tab="billing" type="button">Barcode Billing</button>
+    </nav>
+
+    <div id="feedbackBanner" class="banner hidden" role="status"></div>
+
+    <section id="authGateCard" class="card gate-card">
+      <h2>Sign in to Access Live Company Data</h2>
+      <p class="muted">
+        Use your Google account or passwordless Mail ID login (<code>admin@anamnetworks.com</code> for Admin, registered Gmail for Staff, or Customer Mail ID) to view live attendance, merged email service tickets, barcode stock, and invoices synced with the Android APK.
+      </p>
+      <div class="form-actions" style="justify-content:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <button id="gateSignInBtn" class="btn btn-primary" type="button">Sign in with Google</button>
+      </div>
+      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:8px;max-width:440px;margin-left:auto;margin-right:auto;text-align:left;">
+        <label for="mailLoginEmailInput">Or Sign in with Mail ID (No Password — merges emailed tickets)</label>
+        <div class="search-row" style="margin-top:6px;">
+          <input id="mailLoginEmailInput" type="email" placeholder="customer@example.com" />
+          <button id="sendMailLinkBtn" class="btn btn-green" type="button">Send Mail Link</button>
+        </div>
+        <div id="mailLoginStatusMsg" class="ticket-status" role="status" style="margin-top:8px;"></div>
+      </div>
+    </section>
+
+    <section id="tab-overview" class="tab-panel">
+      <div class="grid-metrics" id="overviewMetrics"></div>
+      <div class="card">
+        <h3>Verified Android App Links (<code>www.anamnetworks.com</code>)</h3>
+        <p class="muted">Links hosted on your domain open directly inside the installed Android APK or route inside this web portal:</p>
+        <div class="link-grid">
+          <button class="route-pill" data-nav="barcode" type="button"><code>/barcode</code> — Barcode &amp; Employee Material</button>
+          <button class="route-pill" data-nav="billing" type="button"><code>/bill</code> — Barcode GST Billing</button>
+          <button class="route-pill" data-nav="tickets" type="button"><code>/ticket</code> &amp; <code>/support</code> — Raise Support Ticket</button>
+          <button class="route-pill" data-nav="attendance" type="button"><code>/attendance</code> — Attendance &amp; Shifts</button>
+          <button class="route-pill" data-nav="map" type="button"><code>/map</code> — OpenStreetMap Live Staff</button>
+          <a class="route-pill" href="/.well-known/assetlinks.json" target="_blank" rel="noopener"><code>/.well-known/assetlinks.json</code></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-map" class="tab-panel hidden">
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h3>Live Field Staff &amp; Service Map</h3>
+            <p class="muted">OpenStreetMap contributors • Real-time Firestore telemetry</p>
+          </div>
+          <button id="fitMapBtn" class="btn btn-outline" type="button">Center Map</button>
+        </div>
+        <div id="osmMap" class="osm-map"></div>
+      </div>
+    </section>
+
+    <section id="tab-attendance" class="tab-panel hidden">
+      <div class="card">
+        <div class="section-head">
+          <h3>Attendance &amp; 10-Hr Shift Records</h3>
+          <span id="attendanceCountPill" class="pill">0 records</span>
+        </div>
+        <div id="attendanceList" class="stack-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-tickets" class="tab-panel hidden">
+      <div id="adminMailSettingsCard" class="card hidden">
+        <div class="section-head">
+          <div>
+            <h3>Ticket Mail Option &amp; Customer Mail QR (Admin)</h3>
+            <p class="muted">Change the Admin ticket Mail ID, enable or pause email alerts, and generate Customer Mail QRs.</p>
+          </div>
+          <span id="adminMailStatusPill" class="pill pill-green">MAIL ON</span>
+        </div>
+        <div class="form-grid">
+          <div>
+            <label for="adminSupportEmailInput">Admin / Support Ticket Mail ID</label>
+            <input id="adminSupportEmailInput" type="email" value="admin@anamnetworks.com" placeholder="admin@anamnetworks.com" />
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;padding-top:20px;">
+            <input id="adminMailTicketEnabledCheckbox" type="checkbox" checked style="width:20px;min-height:20px;flex:0 0 auto;" />
+            <label for="adminMailTicketEnabledCheckbox" style="margin:0;cursor:pointer;">Enable Ticket Mail Option</label>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;padding-top:20px;">
+            <input id="adminCustMailEnabledCheckbox" type="checkbox" checked style="width:20px;min-height:20px;flex:0 0 auto;" />
+            <label for="adminCustMailEnabledCheckbox" style="margin:0;cursor:pointer;">Customer Confirmation Email</label>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button id="saveAdminMailSettingsBtn" class="btn btn-primary" type="button">Save Mail Option</button>
+          <button id="generateWebMailQrBtn" class="btn btn-outline" type="button">Generate Customer Mail QR</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h3>Anam Networks Support — Raise Ticket</h3>
+            <p class="muted">Syncs live with Highway Eye Android App via <code>www.anamnetworks.com/support</code></p>
+          </div>
+          <span id="ticketsCountPill" class="pill">0 tickets</span>
+        </div>
+        <div id="customerMailQrBar" class="summary-bar" style="margin-top:0;">
+          <span id="customerMailQrInfo">Mail Ticket Option: Active (admin@anamnetworks.com)</span>
+          <div class="form-actions">
+            <button id="showCustomerMailQrBtn" class="btn btn-outline" type="button">Show Mail Ticket QR</button>
+            <a id="openCustomerMailAppBtn" class="btn btn-green" href="mailto:admin@anamnetworks.com">Email Support</a>
+          </div>
+        </div>
+        <form id="newTicketForm" class="support-form">
+          <div class="form-grid">
+            <div>
+              <label for="ticketCustomerNameInput">Customer Name</label>
+              <input id="ticketCustomerNameInput" type="text" required placeholder="Enter your name" />
+            </div>
+            <div>
+              <label for="ticketPhoneInput">Mobile Number</label>
+              <input id="ticketPhoneInput" type="tel" required placeholder="Enter phone number" />
+            </div>
+            <div>
+              <label for="ticketEmailInput">Customer Email (for confirmation)</label>
+              <input id="ticketEmailInput" type="email" placeholder="Registered email for ticket confirmation" />
+            </div>
+            <div>
+              <label for="ticketCategoryInput">Issue Type</label>
+              <select id="ticketCategoryInput">
+                <option value="Internet not working">No Internet</option>
+                <option value="Slow internet">Slow Speed</option>
+                <option value="Router problem">Router / Cable Issue</option>
+                <option value="Other complaints">Billing / Other</option>
+                <option value="Fiber cable cut">Fiber cable cut</option>
+                <option value="Fiber maintenance">Fiber maintenance</option>
+                <option value="New internet connection">New internet connection</option>
+                <option value="CCTV camera problem">CCTV camera problem</option>
+                <option value="CCTV installation">CCTV installation</option>
+                <option value="Networking problem">Networking problem</option>
+              </select>
+            </div>
+            <div>
+              <label for="ticketPreferredTimeInput">Preferred Service Time</label>
+              <select id="ticketPreferredTimeInput">
+                <option value="As soon as possible">As soon as possible</option>
+                <option value="Morning (9:00 AM - 12:00 PM)">Morning (9:00 AM - 12:00 PM)</option>
+                <option value="Afternoon (12:00 PM - 4:00 PM)">Afternoon (12:00 PM - 4:00 PM)</option>
+                <option value="Evening (4:00 PM - 7:00 PM)">Evening (4:00 PM - 7:00 PM)</option>
+              </select>
+            </div>
+            <div>
+              <label for="ticketAddressInput">Service Address</label>
+              <input id="ticketAddressInput" type="text" required placeholder="Flat / Street Address" />
+            </div>
+          </div>
+          <label for="ticketDescInput">Details / Issue Description</label>
+          <textarea id="ticketDescInput" rows="3" required placeholder="Describe issue and landmark"></textarea>
+          <div class="form-actions">
+            <button id="submitTicketBtn" class="btn btn-primary" type="submit">Submit Ticket</button>
+            <button id="sendAndSyncEmailTicketBtn" class="btn btn-green" type="button">Send Email &amp; Show in Service Tickets</button>
+          </div>
+          <div id="ticketStatusMsg" class="ticket-status" role="status"></div>
+        </form>
+        <div id="ticketsList" class="stack-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-barcode" class="tab-panel hidden">
+      <div class="card">
+        <div class="section-head">
+          <h3>Identify Item by Barcode &amp; Catalog</h3>
+          <span id="productsCountPill" class="pill">0 items</span>
+        </div>
+        <div class="search-row">
+          <input id="barcodeSearchInput" type="search" placeholder="Enter or scan barcode / SKU / item name..." />
+          <button id="barcodeLookupBtn" class="btn btn-primary" type="button">Identify</button>
+        </div>
+        <div id="identifiedProductBox" class="hidden"></div>
+      </div>
+
+      <div id="adminCreateBarcodeCard" class="card hidden">
+        <h3>Create Item &amp; Generate Barcode (Admin)</h3>
+        <form id="createBarcodeForm" class="form-grid">
+          <input id="prodName" type="text" placeholder="Item Name *" required />
+          <input id="prodSku" type="text" placeholder="SKU (e.g. ONT-01) *" required />
+          <input id="prodBarcode" type="text" placeholder="EAN-13 / Code-128 Barcode (auto if blank)" />
+          <input id="prodPrice" type="number" step="0.01" placeholder="Selling Price (INR)" value="1000" />
+          <input id="prodGst" type="number" step="1" placeholder="GST %" value="18" />
+          <input id="prodStock" type="number" step="1" placeholder="Opening Stock" value="10" />
+          <div class="form-actions">
+            <button id="genEanBtn" class="btn btn-outline" type="button">Generate EAN-13</button>
+            <button class="btn btn-primary" type="submit">Save Barcode Item</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Employee Material Balances (From Barcode Scans)</h3>
+        <div id="employeeHoldingsList" class="stack-list"></div>
+      </div>
+
+      <div class="card">
+        <h3>Barcode Item Catalog</h3>
+        <div id="productsList" class="catalog-grid"></div>
+      </div>
+    </section>
+
+    <section id="tab-billing" class="tab-panel hidden">
+      <div id="billingComposerCard" class="card hidden">
+        <h3>New Barcode Bill (GST / Non-GST)</h3>
+        <div class="search-row">
+          <input id="billBarcodeInput" type="text" placeholder="Enter Barcode or SKU to add to bill..." />
+          <button id="billAddBarcodeBtn" class="btn btn-primary" type="button">Add Item</button>
+        </div>
+        <div class="form-grid">
+          <select id="billDocType">
+            <option value="GST_TAX_INVOICE">GST Tax Invoice</option>
+            <option value="NON_GST_INVOICE">Non-GST Bill</option>
+            <option value="RETAIL_INVOICE">Retail Bill</option>
+            <option value="INSTALLATION_INVOICE">Installation Invoice</option>
+            <option value="EQUIPMENT_SALE">Equipment Sale</option>
+          </select>
+          <input id="billPartyName" type="text" value="Walk-in Customer" placeholder="Customer Name *" required />
+          <input id="billPartyPhone" type="text" placeholder="Customer Phone" />
+          <input id="billPaidAmount" type="number" step="0.01" placeholder="Paid Amount (INR)" />
+        </div>
+        <div id="billCartList" class="stack-list"></div>
+        <div id="billSummaryRow" class="summary-bar"></div>
+        <div class="form-actions">
+          <button id="finalizeWebBillBtn" class="btn btn-green" type="button">Finalize Bill &amp; Deduct Stock</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>GST &amp; Retail Invoices</h3>
+          <span id="invoicesCountPill" class="pill">0 bills</span>
+        </div>
+        <div id="invoicesList" class="stack-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>© 2026 Highway Eye Network • www.anamnetworks.com • Admin: admin@anamnetworks.com</span>
+    <span>© OpenStreetMap contributors</span>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

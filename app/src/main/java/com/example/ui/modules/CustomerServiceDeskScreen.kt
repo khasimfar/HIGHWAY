@@ -1,0 +1,1899 @@
+package com.example.ui.modules
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.example.data.*
+import com.example.ui.theme.*
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun CustomerServiceDeskScreen(
+    profile: UserProfile,
+    serviceTickets: List<CustomerServiceTicket>,
+    staffMembers: List<UserProfile>,
+    companyName: String = "HIGHWAY EYE NETWORK",
+    hasActiveCheckIn: Boolean = true,
+    aiState: UiState<AiVoiceDecision>,
+    isBusy: Boolean,
+    onCreateTicket: (
+        customerName: String,
+        customerId: String,
+        customerMobile: String,
+        address: String,
+        category: String,
+        description: String,
+        photoUri1: String,
+        photoUri2: String,
+        lat: Double,
+        lng: Double,
+        preferredAppointmentTime: String,
+        aiCallConsent: Boolean
+    ) -> Unit,
+    onAssignTicket: (CustomerServiceTicket, UserProfile, String) -> Unit,
+    onClaimTicket: (CustomerServiceTicket) -> Unit = {},
+    onNotifyArrival: (CustomerServiceTicket) -> Unit,
+    onStartWorkWithBeforePhotos: (CustomerServiceTicket, String, String) -> Unit = { _, _, _ -> },
+    onUploadDailyWork: (CustomerServiceTicket, String, String, List<String>) -> Unit = { _, _, _, _ -> },
+    onCompleteTicket: (CustomerServiceTicket, String, List<String>, String, String) -> Unit,
+    onAdminReviewCompletion: (CustomerServiceTicket, Boolean, Boolean, String) -> Unit = { _, _, _, _ -> },
+    onAdminQuickResolve: (CustomerServiceTicket, String) -> Unit = { _, _ -> },
+    onAdminToggleSharePdf: (CustomerServiceTicket, Boolean) -> Unit = { _, _ -> },
+    onStartOpeningVoicePrompt: (CustomerServiceTicket, String) -> String,
+    onEvaluateVoice: (CustomerServiceTicket, String, String, Int) -> Unit,
+    onDirectDtmf: (CustomerServiceTicket, String, String, String, Boolean, Boolean, String) -> Unit,
+    onSubmitSatisfaction: (CustomerServiceTicket, SatisfactionOption, String) -> Unit,
+    onStopVoice: () -> Unit,
+    onFeedback: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onTrackEmployeeLocation: (String) -> Unit = {},
+    whatsappSupportPhone: String = "",
+    prefillQrData: ScannedQrTicketData? = null,
+    onClearPrefillQr: () -> Unit = {},
+    onCreateTicketWithEmail: (
+        customerName: String,
+        customerId: String,
+        customerMobile: String,
+        address: String,
+        category: String,
+        description: String,
+        photoUri1: String,
+        photoUri2: String,
+        lat: Double,
+        lng: Double,
+        preferredAppointmentTime: String,
+        aiCallConsent: Boolean,
+        customerEmail: String
+    ) -> Unit = { cName, cId, cMobile, addr, cat, desc, p1, p2, lt, lg, prefTime, consent, _ ->
+        onCreateTicket(cName, cId, cMobile, addr, cat, desc, p1, p2, lt, lg, prefTime, consent)
+    },
+    lastCreatedTicketConfirmation: com.example.ui.dashboard.CreatedTicketConfirmation? = null,
+    onDismissCreatedTicketConfirmation: () -> Unit = {},
+    supportEmail: String = "admin@anamnetworks.com",
+    mailTicketEnabled: Boolean = true,
+    onSaveAdminSupportEmail: ((String) -> Unit)? = null,
+    onCreateEmailSyncedTicket: ((
+        customerName: String,
+        customerMobile: String,
+        customerEmail: String,
+        address: String,
+        category: String,
+        description: String,
+        emailSubject: String
+    ) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val role = profile.userRole
+    var showCreate by remember { mutableStateOf(false) }
+
+    var customerName by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.name else "") }
+    var customerId by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.employeeId else "") }
+    var customerMobile by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.phone else "") }
+    var customerEmail by remember(profile.email, role) {
+        mutableStateOf(if (role == UserRole.CUSTOMER) profile.email else "")
+    }
+    var address by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(CustomerServiceCategory.INTERNET_NOT_WORKING) }
+    var categoryDropdownOpen by remember { mutableStateOf(false) }
+    var description by remember { mutableStateOf("") }
+    var photoUri1 by remember { mutableStateOf("") }
+    var photoUri2 by remember { mutableStateOf("") }
+    var captureComplaintPhotoSlot by remember { mutableStateOf<Int?>(null) }
+    var lat by remember { mutableDoubleStateOf(0.0) }
+    var lng by remember { mutableDoubleStateOf(0.0) }
+    var gpsCaptured by remember { mutableStateOf(false) }
+    var preferredTime by remember { mutableStateOf("Today 10:00 AM - 01:00 PM") }
+    var aiConsent by remember { mutableStateOf(true) }
+
+    var activeAiDialog by remember { mutableStateOf<Pair<CustomerServiceTicket, String>?>(null) }
+    var startingTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var dailyWorkTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var completingTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var adminReviewTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var sharePdfOnApprove by remember { mutableStateOf(true) }
+    var reworkNote by remember { mutableStateOf("") }
+    var assignMenuTicketId by remember { mutableStateOf<String?>(null) }
+    var exportTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var viewingPdfTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var quickResolveTarget by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var quickResolveNote by remember { mutableStateOf("") }
+    var showWhatsAppQrDialog by remember { mutableStateOf(false) }
+    var showMailTicketQrDialog by remember { mutableStateOf(false) }
+    var showQrScannerDialog by remember { mutableStateOf(false) }
+    var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
+
+    fun applyQrPrefill(data: ScannedQrTicketData) {
+        if (data.customerName.isNotBlank()) customerName = data.customerName
+        if (data.customerId.isNotBlank()) customerId = data.customerId
+        if (data.customerMobile.isNotBlank()) customerMobile = data.customerMobile
+        if (data.customerEmail.isNotBlank() && (role != UserRole.CUSTOMER || profile.email.isBlank())) {
+            customerEmail = data.customerEmail
+        }
+        if (data.address.isNotBlank()) address = data.address
+        selectedCategory = data.category
+        if (data.complaintText.isNotBlank()) description = data.complaintText
+        showCreate = true
+    }
+
+    LaunchedEffect(prefillQrData) {
+        if (prefillQrData != null) {
+            applyQrPrefill(prefillQrData)
+            onClearPrefillQr()
+        }
+    }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val ticket = exportTargetTicket
+        if (uri != null && ticket != null) {
+            ServiceCompletionPdfExporter.writeServiceCompletionPdf(context, uri, ticket, companyName)
+                .onSuccess { onFeedback("Service completion PDF saved for ${ticket.ticketNumber}.") }
+                .onFailure { onFeedback(it.message ?: "PDF export failed.") }
+        }
+        exportTargetTicket = null
+    }
+
+    viewingPdfTicket?.let { targetTicket ->
+        CustomerServicePdfPreviewDialog(
+            ticket = targetTicket,
+            companyName = companyName,
+            onSavePdf = {
+                exportTargetTicket = targetTicket
+                pdfLauncher.launch("${targetTicket.ticketNumber}_Closure_Report.pdf")
+            },
+            onOpenExternalPdf = {
+                ServiceCompletionPdfExporter.openTicketPdfExternally(context, targetTicket, companyName)
+                    .onFailure { onFeedback(it.message ?: "No PDF viewer app available.") }
+            },
+            onSharePdf = {
+                ServiceCompletionPdfExporter.shareTicketPdfToCustomer(
+                    context = context,
+                    ticket = targetTicket,
+                    companyName = companyName,
+                    preferWhatsApp = true
+                ).onFailure { onFeedback(it.message ?: "Unable to share PDF.") }
+            },
+            onDismiss = { viewingPdfTicket = null }
+        )
+    }
+
+    if (showWhatsAppQrDialog) {
+        WhatsAppTicketQrDialog(
+            profile = profile,
+            companyName = companyName,
+            defaultSupportPhone = whatsappSupportPhone,
+            onDismiss = { showWhatsAppQrDialog = false },
+            onProceedToInAppTicket = { prefill ->
+                showWhatsAppQrDialog = false
+                applyQrPrefill(prefill)
+            },
+            onOpenScanner = {
+                showWhatsAppQrDialog = false
+                showQrScannerDialog = true
+            },
+            onFeedback = onFeedback
+        )
+    }
+
+    if (showMailTicketQrDialog) {
+        MailTicketQrDialog(
+            profile = profile,
+            companyName = companyName,
+            defaultSupportEmail = supportEmail,
+            mailTicketEnabled = mailTicketEnabled,
+            onDismiss = { showMailTicketQrDialog = false },
+            onProceedToInAppTicket = { prefill ->
+                showMailTicketQrDialog = false
+                applyQrPrefill(prefill)
+            },
+            onOpenScanner = {
+                showMailTicketQrDialog = false
+                showQrScannerDialog = true
+            },
+            onSaveAdminSupportEmail = onSaveAdminSupportEmail,
+            onSendMailAndSyncTicket = onCreateEmailSyncedTicket,
+            onFeedback = onFeedback
+        )
+    }
+
+    if (showQrScannerDialog) {
+        CameraXQrScannerDialog(
+            title = "Scan WhatsApp / Ticket QR",
+            subtitle = "Point camera at a WhatsApp Ticket QR, Customer Pass QR, or Router/ONT QR.",
+            onDismiss = { showQrScannerDialog = false },
+            onScanned = { raw ->
+                showQrScannerDialog = false
+                scannedQrResult = parseScannedTicketQr(raw)
+            }
+        )
+    }
+
+    scannedQrResult?.let { scanned ->
+        ScannedQrTicketResultDialog(
+            scanned = scanned,
+            defaultSupportPhone = whatsappSupportPhone,
+            companyName = companyName,
+            profile = profile,
+            onDismiss = { scannedQrResult = null },
+            onScanAgain = {
+                scannedQrResult = null
+                showQrScannerDialog = true
+            },
+            onRaiseTicketInApp = { prefill ->
+                scannedQrResult = null
+                applyQrPrefill(prefill)
+            },
+            onFeedback = onFeedback
+        )
+    }
+
+    captureComplaintPhotoSlot?.let { slot ->
+        CameraXPhotoCaptureDialog(
+            title = "Live Complaint Camera Photo #$slot",
+            subtitle = "Capture live camera photo of the fault or equipment. Gallery uploads are disabled.",
+            filePrefix = "complaint_p$slot",
+            onDismiss = { captureComplaintPhotoSlot = null },
+            onCaptured = { path ->
+                if (slot == 1) photoUri1 = path else photoUri2 = path
+                captureComplaintPhotoSlot = null
+            }
+        )
+    }
+
+    activeAiDialog?.let { (ticket, stage) ->
+        AiVoiceCallDialog(
+            ticket = ticket,
+            stage = stage,
+            aiState = aiState,
+            onStartOpeningPrompt = { onStartOpeningVoicePrompt(ticket, stage) },
+            onEvaluateUtterance = { utt, retry -> onEvaluateVoice(ticket, stage, utt, retry) },
+            onDirectDtmf = { d, out, opt, cb, sum -> onDirectDtmf(ticket, stage, d, out, opt, cb, sum) },
+            onSatisfactionSubmit = { opt, com -> onSubmitSatisfaction(ticket, opt, com) },
+            onStopVoice = onStopVoice,
+            onDismiss = { activeAiDialog = null }
+        )
+    }
+
+    startingTicket?.let { ticket ->
+        BeforeWorkPhotoDialog(
+            ticket = ticket,
+            isBusy = isBusy,
+            onDismiss = { startingTicket = null },
+            onStartWork = { b1, b2 ->
+                onStartWorkWithBeforePhotos(ticket, b1, b2)
+                startingTicket = null
+            }
+        )
+    }
+
+    dailyWorkTicket?.let { ticket ->
+        DailyWorkProgressDialog(
+            ticket = ticket,
+            isBusy = isBusy,
+            onDismiss = { dailyWorkTicket = null },
+            onSubmit = { workStatus, dailyNote, photos, sendWaAfter ->
+                onUploadDailyWork(ticket, workStatus, dailyNote, photos)
+                if (sendWaAfter) {
+                    val previewTicket = ticket.copy(
+                        status = workStatus,
+                        dailyWorkPhotoUris = ticket.dailyWorkPhotoUris + photos,
+                        dailyWorkNotes = dailyNote
+                    )
+                    val targetPhone = ticket.whatsappSenderPhone.ifBlank { ticket.customerMobile }
+                    launchWhatsAppShareText(
+                        context = context,
+                        phone = targetPhone,
+                        message = buildWhatsAppTicketStatusUpdateMessage(companyName, previewTicket),
+                        onError = onFeedback
+                    )
+                }
+                dailyWorkTicket = null
+            },
+            onFeedback = onFeedback
+        )
+    }
+
+    completingTicket?.let { ticket ->
+        TicketCompletionDialog(
+            ticket = ticket,
+            isBusy = isBusy,
+            onDismiss = { completingTicket = null },
+            onSubmit = { notes, photoList, sig, sigPhotoUri ->
+                onCompleteTicket(ticket, notes, photoList, sig, sigPhotoUri)
+                completingTicket = null
+            },
+            onFeedback = onFeedback
+        )
+    }
+
+    adminReviewTicket?.let { ticket ->
+        AlertDialog(
+            onDismissRequest = { adminReviewTicket = null },
+            title = { Text("Admin Verification (${ticket.ticketNumber})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Technician: ${ticket.assignedStaffName}")
+                    Text("Work Notes: ${ticket.completionNotes.ifBlank { "-" }}")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = sharePdfOnApprove, onCheckedChange = { sharePdfOnApprove = it })
+                        Text("Share final PDF (Before/After photos + Signature) with Customer (${ticket.customerName})")
+                    }
+                    OutlinedTextField(
+                        value = reworkNote,
+                        onValueChange = { reworkNote = it },
+                        label = { Text("Rework note (if rejecting)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                    Button(
+                        onClick = {
+                            onAdminReviewCompletion(ticket, true, true, "")
+                            val closedPreview = ticket.copy(
+                                status = "CLOSED",
+                                adminApprovalStatus = "APPROVED",
+                                pdfSharedWithCustomer = true
+                            )
+                            ServiceCompletionPdfExporter.shareTicketPdfToCustomer(
+                                context = context,
+                                ticket = closedPreview,
+                                companyName = companyName,
+                                preferWhatsApp = true
+                            ).onFailure { onFeedback(it.message ?: "Unable to share Closure PDF.") }
+                            adminReviewTicket = null
+                        },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("admin_approve_share_whatsapp_pdf_button")
+                    ) { Text("Close & Share PDF (WA)") }
+                    Button(
+                        onClick = {
+                            onAdminReviewCompletion(ticket, true, sharePdfOnApprove, "")
+                            adminReviewTicket = null
+                        },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) { Text("Approve & Close") }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onAdminReviewCompletion(ticket, false, false, reworkNote)
+                        reworkNote = ""
+                        adminReviewTicket = null
+                    },
+                    enabled = !isBusy
+                ) { Text("Request Rework") }
+            }
+        )
+    }
+
+    quickResolveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { quickResolveTarget = null },
+            title = { Text("Close Ticket (${target.customerName.ifBlank { target.ticketNumber }})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mark '${target.category}' issue as RESOLVED?")
+                    OutlinedTextField(
+                        value = quickResolveNote,
+                        onValueChange = { quickResolveNote = it },
+                        label = { Text("Resolution note (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("quick_resolve_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminQuickResolve(target, quickResolveNote.ifBlank { "Resolved via Admin Live Desk" })
+                        quickResolveNote = ""
+                        quickResolveTarget = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_quick_resolve_ticket_button")
+                ) {
+                    Text("Resolve")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { quickResolveTarget = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Service Tickets & AI Calls", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "CameraX live photos • Transactional Self-Pickup • Admin Closure & PDF Gate",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (role == UserRole.CUSTOMER || role == UserRole.ADMIN || role == UserRole.STAFF) {
+                        Button(
+                            onClick = { showCreate = !showCreate },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("toggle_new_service_ticket_button")
+                        ) {
+                            Icon(Icons.Default.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    showCreate -> "Close"
+                                    role == UserRole.STAFF -> "Raise On-Site Ticket"
+                                    else -> "New Complaint"
+                                }
+                            )
+                        }
+                    }
+                }
+                if (role == UserRole.CUSTOMER || role == UserRole.ADMIN || role == UserRole.STAFF) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = { showWhatsAppQrDialog = true },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("service_desk_whatsapp_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("WA Business QR")
+                        }
+                        FilledTonalButton(
+                            onClick = { showQrScannerDialog = true },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("service_desk_scan_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan QR Ticket")
+                        }
+                    }
+                    if (mailTicketEnabled || role == UserRole.ADMIN) {
+                        OutlinedButton(
+                            onClick = { showMailTicketQrDialog = true },
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("service_desk_mail_qr_button")
+                        ) {
+                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Mail Ticket QR (${supportEmail.ifBlank { "admin@anamnetworks.com" }})")
+                        }
+                    }
+                    if (role == UserRole.CUSTOMER && profile.email.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("customer_mail_merge_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = IndianGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Mail Merge Active (${profile.email}): Emails sent to ${supportEmail.ifBlank { "admin@anamnetworks.com" }} appear here automatically.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (lastCreatedTicketConfirmation != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth().testTag("created_ticket_confirmation_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Ticket Registered: ${lastCreatedTicketConfirmation.ticketNumber}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = IndianGreen
+                            )
+                            IconButton(
+                                onClick = onDismissCreatedTicketConfirmation,
+                                modifier = Modifier.size(32.dp).testTag("dismiss_created_ticket_confirmation_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss ticket confirmation")
+                            }
+                        }
+                        Text(
+                            "Category: ${lastCreatedTicketConfirmation.category}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            if (mailTicketEnabled)
+                                "Admin Alert Email: Queued for ${supportEmail.ifBlank { "admin@anamnetworks.com" }}"
+                            else
+                                "Ticket Mail Option: Paused by Admin",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            if (lastCreatedTicketConfirmation.customerEmail.isNotBlank())
+                                "Customer Confirmation Email: Queued for ${lastCreatedTicketConfirmation.customerEmail}"
+                            else
+                                "Customer Confirmation Email: Skipped (no registered email on ticket)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Staff Ticket Emails: Disabled",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (role == UserRole.STAFF && !hasActiveCheckIn) {
+            item {
+                Surface(color = SaffronContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Check in at Office 1, Office 2, or Customer Site first before starting field work.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OnSaffronContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        if (showCreate && (role == UserRole.CUSTOMER || role == UserRole.ADMIN || role == UserRole.STAFF)) {
+            item {
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (role == UserRole.STAFF) "Raise On-Site Service Ticket" else "Raise Customer Service Ticket",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = customerName,
+                            onValueChange = { customerName = it },
+                            label = { Text("Customer Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("service_ticket_customer_name_input")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customerId,
+                                onValueChange = { customerId = it },
+                                label = { Text("Customer ID") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("service_ticket_customer_id_input")
+                            )
+                            OutlinedTextField(
+                                value = customerMobile,
+                                onValueChange = { customerMobile = it },
+                                label = { Text("Mobile Number") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("service_ticket_customer_mobile_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = customerEmail,
+                            onValueChange = { customerEmail = it },
+                            readOnly = role == UserRole.CUSTOMER && profile.email.isNotBlank(),
+                            label = { Text("Customer Email (for ticket confirmation)") },
+                            supportingText = {
+                                Text(
+                                    if (role == UserRole.CUSTOMER && profile.email.isNotBlank())
+                                        "Confirmation will be emailed to your registered account"
+                                    else
+                                        "Optional customer email for confirmation receipt"
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("service_ticket_customer_email_input")
+                        )
+                        OutlinedTextField(
+                            value = address,
+                            onValueChange = { address = it },
+                            label = { Text("Installation / Site Address") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("service_ticket_address_input")
+                        )
+
+                        Box {
+                            OutlinedButton(
+                                onClick = { categoryDropdownOpen = true },
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Category: ${selectedCategory.label}")
+                            }
+                            DropdownMenu(expanded = categoryDropdownOpen, onDismissRequest = { categoryDropdownOpen = false }) {
+                                CustomerServiceCategory.entries.forEach { cat ->
+                                    DropdownMenuItem(
+                                        text = { Text(cat.label) },
+                                        onClick = {
+                                            selectedCategory = cat
+                                            categoryDropdownOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = description,
+                            onValueChange = { description = it },
+                            label = { Text("Problem Description") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("service_ticket_description_input")
+                        )
+                        OutlinedTextField(
+                            value = preferredTime,
+                            onValueChange = { preferredTime = it },
+                            label = { Text("Preferred Appointment Time") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text(
+                            "Mandatory proof: 2 live CameraX photos (Gallery option disabled) + live GPS location.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NavyBlue,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { captureComplaintPhotoSlot = 1 },
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("complaint_camera_button")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (photoUri1.isBlank()) "Photo #1 *" else "Photo #1 ✓")
+                            }
+                            OutlinedButton(
+                                onClick = { captureComplaintPhotoSlot = 2 },
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("complaint_camera_button_2")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (photoUri2.isBlank()) "Photo #2 *" else "Photo #2 ✓")
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LocationCaptureButton(
+                                label = if (gpsCaptured) "GPS Captured ✓" else "Capture GPS *",
+                                onCaptured = { nLat, nLng, lbl ->
+                                    lat = nLat
+                                    lng = nLng
+                                    gpsCaptured = (nLat != 0.0 || nLng != 0.0)
+                                    if (address.isBlank()) address = lbl
+                                },
+                                onMessage = onFeedback,
+                                modifier = Modifier.weight(1f).testTag("complaint_gps_button")
+                            )
+                            Text(
+                                text = if (gpsCaptured) "${"%.4f".format(lat)}, ${"%.4f".format(lng)}" else "GPS Required *",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (gpsCaptured) IndianGreen else StatusRed
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = aiConsent, onCheckedChange = { aiConsent = it })
+                            Text(
+                                "I consent to $companyName automated AI confirmation & satisfaction calls (opt-out anytime via keypad 9).",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        val readyToSubmit = !isBusy &&
+                            address.trim().length >= 2 &&
+                            description.trim().length >= 3 &&
+                            photoUri1.isNotBlank() &&
+                            photoUri2.isNotBlank() &&
+                            gpsCaptured &&
+                            (lat != 0.0 || lng != 0.0)
+
+                        Button(
+                            onClick = {
+                                onCreateTicketWithEmail(
+                                    customerName.ifBlank { profile.name },
+                                    customerId.ifBlank {
+                                        if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
+                                    },
+                                    customerMobile,
+                                    address,
+                                    selectedCategory.label,
+                                    description,
+                                    photoUri1,
+                                    photoUri2,
+                                    lat,
+                                    lng,
+                                    preferredTime,
+                                    aiConsent,
+                                    customerEmail.trim()
+                                )
+                                description = ""
+                                photoUri1 = ""
+                                photoUri2 = ""
+                                lat = 0.0
+                                lng = 0.0
+                                gpsCaptured = false
+                                showCreate = false
+                            },
+                            enabled = readyToSubmit,
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("submit_service_ticket_button")
+                        ) {
+                            Text("Generate Ticket & Submit")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (serviceTickets.isEmpty()) {
+            item {
+                EmptyStateView(
+                    icon = Icons.Default.SupportAgent,
+                    title = "No Customer Service Tickets",
+                    subtitle = "Raise a complaint to generate a sequential HEN ticket available for staff pickup."
+                )
+            }
+        } else {
+            items(serviceTickets, key = { it.id }) { ticket ->
+                val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE")
+                val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
+                val hasPhotosOrSignature = attachedPhotos.isNotEmpty() || ticket.customerSignatureData.isNotBlank()
+                val canDownloadPdf = when {
+                    !hasPhotosOrSignature -> false
+                    role == UserRole.ADMIN || role == UserRole.STAFF -> true
+                    role == UserRole.CUSTOMER -> true
+                    else -> false
+                }
+
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(ticket.ticketNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyBlue)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (ticket.sourceChannel != "APK") {
+                                    StatusBadge(text = "VIA ${ticket.sourceChannel}")
+                                }
+                                StatusBadge(text = ticket.priority)
+                                StatusBadge(text = ticket.status)
+                            }
+                        }
+                        Text("${ticket.category} • ${ticket.customerName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
+                        Text("Address: ${ticket.address} • Slot: ${ticket.preferredAppointmentTime}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ticket.whatsappSenderPhone.isNotBlank()) {
+                            Text("WhatsApp Caller: ${ticket.whatsappSenderPhone}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.SemiBold)
+                        }
+                        val displayMailSender = ticket.senderEmail.ifBlank {
+                            if (ticket.sourceChannel == "EMAIL") ticket.customerEmail else ""
+                        }
+                        if (displayMailSender.isNotBlank() || ticket.emailSubject.isNotBlank()) {
+                            Surface(
+                                color = NavyBlue.copy(alpha = 0.07f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ticket_email_merge_info_${ticket.ticketNumber}")
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (displayMailSender.isNotBlank()) {
+                                        Text(
+                                            "Email Sender: $displayMailSender",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyBlue,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (ticket.emailSubject.isNotBlank()) {
+                                        Text(
+                                            "Mail Subject: ${ticket.emailSubject}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val displayMailSender = ticket.senderEmail.ifBlank {
+                            if (ticket.sourceChannel == "EMAIL") ticket.customerEmail else ""
+                        }
+                        if (displayMailSender.isNotBlank() || ticket.emailSubject.isNotBlank()) {
+                            Surface(
+                                color = NavyBlue.copy(alpha = 0.07f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ticket_email_merge_info_${ticket.ticketNumber}")
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (displayMailSender.isNotBlank()) {
+                                        Text(
+                                            "Email Sender: $displayMailSender",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyBlue,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (ticket.emailSubject.isNotBlank()) {
+                                        Text(
+                                            "Mail Subject: ${ticket.emailSubject}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (ticket.railwireTicketId.isNotBlank() || ticket.railwireSyncStatus != "NOT_CONNECTED") {
+                            Text(
+                                "RailWire Sync: ${ticket.railwireSyncStatus} ${if (ticket.railwireTicketId.isNotBlank()) "(${ticket.railwireTicketId})" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NavyBlue
+                            )
+                        }
+                        if (ticket.assignedStaffName.isNotBlank()) {
+                            val canTrackTech = role == UserRole.ADMIN && ticket.assignedStaffUid.isNotBlank()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = if (canTrackTech) {
+                                    Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable { onTrackEmployeeLocation(ticket.assignedStaffUid) }
+                                        .testTag("service_desk_track_tech_${ticket.ticketNumber}")
+                                } else Modifier
+                            ) {
+                                Text(
+                                    text = "Technician: ${ticket.assignedStaffName}" + if (canTrackTech) " (Tap to Track)" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (canTrackTech) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (canTrackTech) NavyBlue else IndianGreen
+                                )
+                                if (canTrackTech) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = "Track ${ticket.assignedStaffName} location",
+                                        tint = IndianGreen,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                        val dailyCount = ticket.dailyWorkPhotoUris.count { it.isNotBlank() }
+                        val afterCount = ticket.completionPhotoUris.ifEmpty {
+                            listOf(ticket.completionPhotoUri1, ticket.completionPhotoUri2).filter { it.isNotBlank() }
+                        }.size
+                        if (ticket.photoUri1.isNotBlank() || ticket.beforePhotoUri1.isNotBlank() || dailyCount > 0 || afterCount > 0) {
+                            Text(
+                                "Service Photos (${attachedPhotos.size}) — Complaint: ${listOf(ticket.photoUri1, ticket.photoUri2).count { it.isNotBlank() }}/2 | Before: ${listOf(ticket.beforePhotoUri1, ticket.beforePhotoUri2).count { it.isNotBlank() }} | Daily: $dailyCount | After: $afterCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NavyBlue
+                            )
+                        }
+                        if (ticket.dailyWorkLogs.isNotEmpty() || ticket.dailyWorkNotes.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SaffronContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("daily_work_logs_card_${ticket.ticketNumber}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Daily Work Progress (${ticket.dailyWorkLogs.size} updates • $dailyCount photo(s))",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OnSaffronContainer
+                                    )
+                                    ticket.dailyWorkLogs.takeLast(3).forEach { entry ->
+                                        Text(
+                                            text = "• $entry",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OnSaffronContainer
+                                        )
+                                    }
+                                    if (ticket.dailyWorkLogs.isEmpty() && ticket.dailyWorkNotes.isNotBlank()) {
+                                        Text(
+                                            text = ticket.dailyWorkNotes,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OnSaffronContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            "AI Call: ${if (ticket.aiCallConsent && !ticket.aiOptOut) ticket.aiConfirmationStatus else "OPTED OUT"} • Admin Approval: ${ticket.adminApprovalStatus}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (role == UserRole.STAFF && isPoolTicket) {
+                                    Button(
+                                        onClick = { onClaimTicket(ticket) },
+                                        enabled = !isBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("claim_ticket_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.PanToolAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Pick Up Ticket")
+                                    }
+                                }
+
+                                if (role == UserRole.ADMIN && staffMembers.isNotEmpty() && ticket.status != "CLOSED") {
+                                    Box {
+                                        OutlinedButton(
+                                            onClick = { assignMenuTicketId = ticket.id },
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        ) { Text("Assign Tech") }
+                                        DropdownMenu(
+                                            expanded = assignMenuTicketId == ticket.id,
+                                            onDismissRequest = { assignMenuTicketId = null }
+                                        ) {
+                                            staffMembers.forEach { staff ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${staff.name} (${staff.employeeId})") },
+                                                    onClick = {
+                                                        onAssignTicket(ticket, staff, "Within 45 mins")
+                                                        assignMenuTicketId = null
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if ((role == UserRole.STAFF || role == UserRole.ADMIN) &&
+                                    ticket.assignedStaffUid.isNotBlank() &&
+                                    ticket.status in listOf("ASSIGNED", "REOPENED", "URGENT") &&
+                                    !ticket.arrivalNotified
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onNotifyArrival(ticket) },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) { Text("Notify Arrival") }
+                                }
+
+                                if ((role == UserRole.STAFF || role == UserRole.ADMIN) &&
+                                    ticket.assignedStaffUid.isNotBlank() &&
+                                    ticket.status in listOf("ASSIGNED", "TECH_EN_ROUTE", "REOPENED", "URGENT")
+                                ) {
+                                    Button(
+                                        onClick = { startingTicket = ticket },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Before Photos & Start")
+                                    }
+                                }
+                            }
+
+                            if ((role == UserRole.STAFF || role == UserRole.ADMIN) &&
+                                ticket.assignedStaffUid.isNotBlank() &&
+                                ticket.status in listOf("ASSIGNED", "TECH_EN_ROUTE", "IN_PROGRESS", "PARTIALLY_COMPLETED", "REOPENED", "URGENT")
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    FilledTonalButton(
+                                        onClick = { dailyWorkTicket = ticket },
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("daily_work_upload_button_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Daily Photos / Partial")
+                                    }
+
+                                    if (ticket.status in listOf("IN_PROGRESS", "PARTIALLY_COMPLETED")) {
+                                        Button(
+                                            onClick = { completingTicket = ticket },
+                                            colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("after_photos_sign_button_${ticket.ticketNumber}")
+                                        ) { Text("After Photos + Sign") }
+                                    }
+                                }
+                            }
+
+                            if ((role == UserRole.STAFF || role == UserRole.ADMIN) && ticket.status != "CLOSED") {
+                                val waPhone = ticket.whatsappSenderPhone.ifBlank { ticket.customerMobile }
+                                OutlinedButton(
+                                    onClick = {
+                                        launchWhatsAppShareText(
+                                            context = context,
+                                            phone = waPhone,
+                                            message = buildWhatsAppTicketStatusUpdateMessage(companyName, ticket),
+                                            onError = onFeedback
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("send_wa_update_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp), tint = IndianGreen)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (waPhone.isNotBlank()) "Send WhatsApp Update ($waPhone)" else "Send Update on WhatsApp",
+                                        color = IndianGreen
+                                    )
+                                }
+                            }
+                        }
+
+                        if (role == UserRole.ADMIN && ticket.status in listOf("COMPLETED_PENDING_APPROVAL", "COMPLETED")) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        sharePdfOnApprove = true
+                                        reworkNote = ""
+                                        adminReviewTicket = ticket
+                                    },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Admin Approve / Rework") }
+                            }
+                        }
+
+                        if (role == UserRole.ADMIN && ticket.status != "CLOSED") {
+                            OutlinedButton(
+                                onClick = {
+                                    quickResolveNote = ""
+                                    quickResolveTarget = ticket
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("quick_resolve_ticket_${ticket.ticketNumber}")
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = IndianGreen)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Resolve Ticket")
+                            }
+                        }
+
+                        if (ticket.aiCallConsent && !ticket.aiOptOut && ticket.status != "CLOSED") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val nextStage = when {
+                                    ticket.status in listOf("COMPLETED", "COMPLETED_PENDING_APPROVAL") -> "SATISFACTION"
+                                    ticket.arrivalNotified -> "TECH_ARRIVAL"
+                                    else -> "CONFIRMATION"
+                                }
+                                FilledTonalButton(
+                                    onClick = { activeAiDialog = ticket to nextStage },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (nextStage == "SATISFACTION") "AI Satisfaction Call" else "AI Voice Call")
+                                }
+                            }
+                        }
+                        if (canDownloadPdf) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            ) {
+                                Button(
+                                    onClick = { viewingPdfTicket = ticket },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("view_closure_pdf_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("View PDF & Service Photos (${attachedPhotos.size})")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            exportTargetTicket = ticket
+                                            pdfLauncher.launch("${ticket.ticketNumber}_Closure_Report.pdf")
+                                        },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("download_closure_pdf_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Save PDF")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (role == UserRole.CUSTOMER) {
+                                                ServiceCompletionPdfExporter.openTicketPdfExternally(
+                                                    context = context,
+                                                    ticket = ticket,
+                                                    companyName = companyName
+                                                ).onFailure { onFeedback(it.message ?: "No PDF viewer app available.") }
+                                            } else {
+                                                ServiceCompletionPdfExporter.shareTicketPdfToCustomer(
+                                                    context = context,
+                                                    ticket = ticket,
+                                                    companyName = companyName,
+                                                    preferWhatsApp = true
+                                                ).onFailure { onFeedback(it.message ?: "Unable to share PDF.") }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("share_closure_pdf_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (role == UserRole.CUSTOMER) Icons.Default.OpenInNew else Icons.Default.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (role == UserRole.CUSTOMER) "Open PDF" else "Share PDF (WA)")
+                                    }
+                                }
+                            }
+                        }
+                        if (role == UserRole.ADMIN && ticket.status == "CLOSED") {
+                            OutlinedButton(
+                                onClick = { onAdminToggleSharePdf(ticket, !ticket.pdfSharedWithCustomer) },
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(if (ticket.pdfSharedWithCustomer) "Revoke Customer App PDF Access" else "Enable Customer PDF Access in App")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeforeWorkPhotoDialog(
+    ticket: CustomerServiceTicket,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onStartWork: (before1: String, before2: String) -> Unit
+) {
+    var before1 by remember { mutableStateOf(ticket.beforePhotoUri1) }
+    var before2 by remember { mutableStateOf(ticket.beforePhotoUri2) }
+    var captureSlot by remember { mutableStateOf<Int?>(null) }
+
+    captureSlot?.let { slot ->
+        CameraXPhotoCaptureDialog(
+            title = "Before-Work CameraX Photo #$slot",
+            subtitle = "Capture live site condition before repair starts. Gallery uploads are disabled.",
+            filePrefix = "before_${ticket.ticketNumber}_$slot",
+            onDismiss = { captureSlot = null },
+            onCaptured = { path ->
+                if (slot == 1) before1 = path else before2 = path
+                captureSlot = null
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Start Work: ${ticket.ticketNumber}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Capture live CameraX Before-Work site photo before starting repair.")
+                OutlinedButton(
+                    onClick = { captureSlot = 1 },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (before1.isBlank()) "Capture Before Photo #1 *" else "Before Photo #1 Captured ✓")
+                }
+                OutlinedButton(
+                    onClick = { captureSlot = 2 },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (before2.isBlank()) "Capture Before Photo #2 (Optional)" else "Before Photo #2 Captured ✓")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onStartWork(before1, before2) },
+                enabled = !isBusy && before1.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) { Text("Start Work") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun DailyWorkProgressDialog(
+    ticket: CustomerServiceTicket,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (workStatus: String, dailyNote: String, newPhotoUris: List<String>, sendWaAfter: Boolean) -> Unit,
+    onFeedback: (String) -> Unit
+) {
+    var selectedStatus by remember { mutableStateOf("PARTIALLY_COMPLETED") }
+    var dailyNote by remember { mutableStateOf("") }
+    var sendWaAfter by remember { mutableStateOf(false) }
+    val batchPhotos = remember { mutableStateListOf<String>() }
+    var captureDailyPhoto by remember { mutableStateOf(false) }
+    val existingCount = ticket.dailyWorkPhotoUris.count { it.isNotBlank() }
+    val remainingSlots = (30 - existingCount - batchPhotos.size).coerceAtLeast(0)
+
+    if (captureDailyPhoto) {
+        val nextIdx = existingCount + batchPhotos.size + 1
+        CameraXPhotoCaptureDialog(
+            title = "Daily Work CameraX Photo #$nextIdx",
+            subtitle = "Capture live daily progress proof for ongoing or partially completed work. Gallery disabled.",
+            filePrefix = "daily_${ticket.ticketNumber}_$nextIdx",
+            onDismiss = { captureDailyPhoto = false },
+            onCaptured = { path ->
+                if (batchPhotos.size < 6 && (existingCount + batchPhotos.size) < 30) {
+                    batchPhotos.add(path)
+                }
+                captureDailyPhoto = false
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Daily Work Progress (${ticket.ticketNumber})") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Set daily work status & upload live CameraX photos (${existingCount}/30 already saved).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("Work Status", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = selectedStatus == "PARTIALLY_COMPLETED",
+                        onClick = { selectedStatus = "PARTIALLY_COMPLETED" },
+                        label = { Text("Partially Completed") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("daily_work_status_partial_chip")
+                    )
+                    FilterChip(
+                        selected = selectedStatus == "IN_PROGRESS",
+                        onClick = { selectedStatus = "IN_PROGRESS" },
+                        label = { Text("In Progress") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("daily_work_status_in_progress_chip")
+                    )
+                }
+                OutlinedTextField(
+                    value = dailyNote,
+                    onValueChange = { dailyNote = it },
+                    label = { Text("Today's Work Summary / Pending Tasks") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("daily_work_note_input")
+                )
+                OutlinedButton(
+                    onClick = { captureDailyPhoto = true },
+                    enabled = batchPhotos.size < 6 && remainingSlots > 0,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("daily_work_camera_button")
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            remainingSlots <= 0 -> "30 Photo Limit Reached"
+                            batchPhotos.isEmpty() -> "Capture Daily Work Photo #1 *"
+                            batchPhotos.size < 6 -> "Add Daily Photo #${batchPhotos.size + 1} (${batchPhotos.size}/6 batch)"
+                            else -> "6 Batch Photos Ready ✓"
+                        }
+                    )
+                }
+                if (batchPhotos.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${batchPhotos.size} live photo(s) queued for upload",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IndianGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(onClick = { if (batchPhotos.isNotEmpty()) batchPhotos.removeAt(batchPhotos.lastIndex) }) {
+                            Text("Remove Last")
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Notify customer on WhatsApp after saving",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = sendWaAfter,
+                        onCheckedChange = { sendWaAfter = it },
+                        modifier = Modifier.testTag("daily_work_send_wa_toggle")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (batchPhotos.isEmpty()) {
+                        onFeedback("Capture at least 1 live CameraX daily work photo (gallery disabled).")
+                    } else {
+                        onSubmit(selectedStatus, dailyNote.trim(), batchPhotos.toList(), sendWaAfter)
+                    }
+                },
+                enabled = !isBusy && batchPhotos.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("submit_daily_work_button")
+            ) { Text("Save Daily Photos (${batchPhotos.size})") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun TicketCompletionDialog(
+    ticket: CustomerServiceTicket,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (notes: String, photoUris: List<String>, sig: String, sigPhotoUri: String) -> Unit,
+    onFeedback: (String) -> Unit
+) {
+    var notes by remember { mutableStateOf("") }
+    val afterPhotos = remember { mutableStateListOf<String>() }
+    var signatureData by remember { mutableStateOf("") }
+    var signaturePhotoUri by remember { mutableStateOf("") }
+    var showSigPad by remember { mutableStateOf(false) }
+    var captureNextPhoto by remember { mutableStateOf(false) }
+    var captureSigPhoto by remember { mutableStateOf(false) }
+
+    if (captureNextPhoto) {
+        val nextIndex = afterPhotos.size + 1
+        CameraXPhotoCaptureDialog(
+            title = "After-Work CameraX Photo #$nextIndex (2-10 Required)",
+            subtitle = "Capture live repaired installation/device verification photo. Gallery option is disabled.",
+            filePrefix = "after_${ticket.ticketNumber}_$nextIndex",
+            onDismiss = { captureNextPhoto = false },
+            onCaptured = { path ->
+                if (afterPhotos.size < 10) {
+                    afterPhotos.add(path)
+                }
+                captureNextPhoto = false
+            }
+        )
+    }
+
+    if (captureSigPhoto) {
+        CameraXPhotoCaptureDialog(
+            title = "Customer Signature Photo (CameraX)",
+            subtitle = "Capture live photo of customer / signed acknowledgement for PDF closure report.",
+            filePrefix = "sigphoto_${ticket.ticketNumber}",
+            onDismiss = { captureSigPhoto = false },
+            onCaptured = { path ->
+                signaturePhotoUri = path
+                captureSigPhoto = false
+            }
+        )
+    }
+
+    if (showSigPad) {
+        SignaturePadDialog(
+            customerName = ticket.customerName,
+            ticketNumber = ticket.ticketNumber,
+            onDismiss = { showSigPad = false },
+            onConfirmed = { data ->
+                signatureData = data
+                showSigPad = false
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Complete ${ticket.ticketNumber}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Work Completion Notes") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "After-Work CameraX Photos (${afterPhotos.size}/10 captured • min 2, max 10 • Gallery disabled)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (afterPhotos.size in 2..10) IndianGreen else StatusRed
+                )
+                OutlinedButton(
+                    onClick = { captureNextPhoto = true },
+                    enabled = afterPhotos.size < 10,
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            afterPhotos.isEmpty() -> "Capture After-Work Photo #1 * (2 min)"
+                            afterPhotos.size == 1 -> "Capture After-Work Photo #2 * (1/2 min)"
+                            afterPhotos.size < 10 -> "Add After-Work Photo #${afterPhotos.size + 1} (${afterPhotos.size}/10)"
+                            else -> "Maximum 10 Photos Captured ✓"
+                        }
+                    )
+                }
+                if (afterPhotos.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (afterPhotos.size >= 2) "${afterPhotos.size} live photo(s) ready"
+                            else "${afterPhotos.size}/2 minimum captured — take 1 more photo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (afterPhotos.size >= 2) IndianGreen else StatusRed
+                        )
+                        TextButton(onClick = { if (afterPhotos.isNotEmpty()) afterPhotos.removeAt(afterPhotos.lastIndex) }) {
+                            Text("Remove Last")
+                        }
+                    }
+                }
+                Button(
+                    onClick = { showSigPad = true },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(if (signatureData.isBlank()) "Capture Customer Signature *" else "Digital Signature Captured ✓")
+                }
+                OutlinedButton(
+                    onClick = { captureSigPhoto = true },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("capture_signature_photo_button")
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (signaturePhotoUri.isBlank()) "Attach Customer Signature Photo"
+                        else "Signature Photo Attached ✓"
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (notes.trim().length < 3 || afterPhotos.size !in 2..10 || signatureData.isBlank()) {
+                        onFeedback("Enter work notes, capture 2-10 After-Work CameraX photos (gallery disabled), and obtain customer signature.")
+                    } else {
+                        onSubmit(notes, afterPhotos.toList(), signatureData, signaturePhotoUri)
+                    }
+                },
+                enabled = !isBusy && notes.trim().length >= 3 && afterPhotos.size in 2..10 && signatureData.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) { Text("Submit for Admin Approval") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun CustomerServicePdfPreviewDialog(
+    ticket: CustomerServiceTicket,
+    companyName: String,
+    onSavePdf: () -> Unit,
+    onOpenExternalPdf: () -> Unit,
+    onSharePdf: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val photos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
+    val strokes = remember(ticket.customerSignatureData) {
+        ServiceCompletionPdfExporter.deserializeSignatureStrokes(ticket.customerSignatureData)
+    }
+
+    var pdfFile by remember(ticket.id) { mutableStateOf<File?>(null) }
+    var renderedPages by remember(ticket.id) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
+    var isLoadingPdf by remember(ticket.id) { mutableStateOf(true) }
+
+    LaunchedEffect(ticket.id, companyName) {
+        isLoadingPdf = true
+        val file = withContext(Dispatchers.IO) {
+            ServiceCompletionPdfExporter.exportTicketPdfToCache(context, ticket, companyName).getOrNull()
+        }
+        val pages = if (file != null) {
+            withContext(Dispatchers.IO) {
+                ServiceCompletionPdfExporter.renderPdfPagesToBitmaps(file)
+            }
+        } else {
+            emptyList()
+        }
+        pdfFile = file
+        renderedPages = pages
+        isLoadingPdf = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .heightIn(max = 760.dp)
+                .testTag("customer_pdf_preview_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(color = NavyBlue) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Service Closure PDF & Photos",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndianWhite
+                                )
+                                Text(
+                                    text = "${ticket.ticketNumber} • ${ticket.customerName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Saffron
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close PDF viewer", tint = IndianWhite)
+                            }
+                        }
+                        TricolourAccentBar(height = 3.dp)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // PDF generation status & rendered PDF pages (when PdfRenderer is supported on device)
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$companyName — Closure Report PDF",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                                StatusBadge(
+                                    text = when {
+                                        isLoadingPdf -> "BUILDING PDF"
+                                        pdfFile != null -> "${maxOf(1, renderedPages.size)} PAGE(S) PDF"
+                                        else -> "REPORT READY"
+                                    }
+                                )
+                            }
+                            Text(
+                                text = "Technician: ${ticket.assignedStaffName.ifBlank { "Assigned Tech" }} • Status: ${ticket.status}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Resolution: ${ticket.completionNotes.ifBlank { ticket.description }}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (pdfFile != null) {
+                                Text(
+                                    text = "PDF Ready: ${pdfFile?.name} (${((pdfFile?.length() ?: 0L) / 1024L).coerceAtLeast(1L)} KB)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IndianGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (renderedPages.isNotEmpty()) {
+                                renderedPages.forEachIndexed { idx, bmp ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "PDF Page ${idx + 1} of ${renderedPages.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyBlue,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Service Closure PDF Page ${idx + 1}",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Digital signature verification preview
+                    if (strokes.isNotEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Customer Digital Signature",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = IndianWhite,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(110.dp)
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                                        strokes.forEach { stroke ->
+                                            for (i in 0 until stroke.size - 1) {
+                                                val p1 = stroke[i]
+                                                val p2 = stroke[i + 1]
+                                                drawLine(
+                                                    color = NavyBlue,
+                                                    start = Offset(p1.first * size.width, p1.second * size.height),
+                                                    end = Offset(p2.first * size.width, p2.second * size.height),
+                                                    strokeWidth = 4f
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Service Photos Gallery (Complaint, Before-Work, After-Work, Signature Photo)
+                    Text(
+                        text = "Service Photos (${photos.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyBlue
+                    )
+                    if (photos.isEmpty()) {
+                        Text(
+                            text = "No service photos attached to this ticket yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        photos.forEachIndexed { idx, att ->
+                            val imageModel: Any = if (att.uriOrPath.startsWith("/")) {
+                                File(att.uriOrPath)
+                            } else {
+                                att.uriOrPath
+                            }
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pdf_viewer_service_photo_$idx")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = att.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyBlue
+                                        )
+                                        StatusBadge(text = att.stage)
+                                    }
+                                    AsyncImage(
+                                        model = imageModel,
+                                        contentDescription = att.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(190.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SurfaceVariantLight)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSavePdf,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Save PDF")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenExternalPdf,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Open App")
+                    }
+                    Button(
+                        onClick = onSharePdf,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Share")
+                    }
+                }
+            }
+        }
+    }
+}

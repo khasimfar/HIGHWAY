@@ -1,0 +1,6 @@
+{
+  "name": "Highway Eye",
+  "description": "Highway Eye Network Management System for field fiber operations, staff attendance, service tickets, and live admin oversight.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,86 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3",
+      "rules": "firestore.rules"
+    }
+  ],
+  "hosting": {
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/.well-known/assetlinks.json",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300"
+          }
+        ]
+      },
+      {
+        "source": "/apk/*.apk",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/vnd.android.package-archive"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/apk",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/barcode",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/bill",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/ticket",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/support",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/attendance",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/map",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/portal",
+        "destination": "/index.html"
+      },
+      {
+        "source": "/auth/email-link",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

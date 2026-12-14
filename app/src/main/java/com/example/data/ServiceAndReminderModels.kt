@@ -1,0 +1,323 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class ReminderType(
+    val hour: Int,
+    val minute: Int,
+    val timeLabel: String,
+    val title: String,
+    val message: String,
+    val deepLinkRoute: String
+) {
+    WAKE_UP_8AM(
+        hour = 8,
+        minute = 0,
+        timeLabel = "08:00 AM",
+        title = "Wake Up Alarm",
+        message = "Good morning! Wake up. Get ready for HIGHWAY EYE NETWORK office duty.",
+        deepLinkRoute = "REMINDERS"
+    ),
+    CHECK_IN_9AM(
+        hour = 9,
+        minute = 0,
+        timeLabel = "09:00 AM",
+        title = "Office Check-In",
+        message = "Your office duty starts at 9:00 AM. Please check in with selfie, GPS & bike odometer.",
+        deepLinkRoute = "ATTENDANCE"
+    ),
+    OFFICE_CALL_9AM(
+        hour = 9,
+        minute = 0,
+        timeLabel = "09:00 AM",
+        title = "Office Call Reminder",
+        message = "Are you coming to office today?",
+        deepLinkRoute = "REMINDERS"
+    ),
+    LUNCH_1PM(
+        hour = 13,
+        minute = 0,
+        timeLabel = "01:00 PM",
+        title = "Lunch Reminder",
+        message = "HIGHWAY EYE NETWORK: It is time for lunch. Please have your lunch.",
+        deepLinkRoute = "REMINDERS"
+    ),
+    CHECK_OUT_7PM(
+        hour = 19,
+        minute = 0,
+        timeLabel = "07:00 PM",
+        title = "Office Check-Out",
+        message = "Your duty time is completed. Please check out now with bike odometer & GPS.",
+        deepLinkRoute = "ATTENDANCE"
+    ),
+    HOME_ARRIVAL_9PM(
+        hour = 21,
+        minute = 0,
+        timeLabel = "09:00 PM",
+        title = "Home Arrival Check",
+        message = "Have you reached your home safely?",
+        deepLinkRoute = "REMINDERS"
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): ReminderType =
+            entries.firstOrNull { it.name == raw } ?: WAKE_UP_8AM
+    }
+}
+
+enum class CustomerServiceCategory(val label: String) {
+    INTERNET_NOT_WORKING("Internet not working"),
+    SLOW_INTERNET("Slow internet"),
+    ROUTER_PROBLEM("Router problem"),
+    CCTV_CAMERA_PROBLEM("CCTV camera problem"),
+    CCTV_INSTALLATION("CCTV installation"),
+    NETWORKING_PROBLEM("Networking problem"),
+    FIBER_CABLE_CUT("Fiber cable cut"),
+    FIBER_MAINTENANCE("Fiber maintenance"),
+    NEW_INTERNET_CONNECTION("New internet connection"),
+    OTHER_COMPLAINTS("Other complaints");
+
+    companion object {
+        fun fromLabel(label: String?): CustomerServiceCategory =
+            entries.firstOrNull { it.label.equals(label, ignoreCase = true) } ?: OTHER_COMPLAINTS
+    }
+}
+
+enum class SatisfactionOption(val code: Int, val label: String, val triggersReopen: Boolean) {
+    FULLY_SATISFIED(1, "1 - Fully satisfied", false),
+    PARTIALLY_SATISFIED(2, "2 - Partially satisfied", false),
+    NOT_SATISFIED(3, "3 - Not satisfied", true),
+    TECHNICIAN_REVISIT(4, "4 - Request technician revisit", true),
+    HUMAN_SUPPORT(5, "5 - Speak to human support", true);
+
+    companion object {
+        fun fromCode(code: Int): SatisfactionOption =
+            entries.firstOrNull { it.code == code } ?: NOT_SATISFIED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class EmployeeReminderRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val reminderType: String = ReminderType.WAKE_UP_8AM.name,
+    val hour: Int = 8,
+    val minute: Int = 0,
+    val enabled: Boolean = true,
+    val snoozeCount: Int = 0,
+    val lastAction: String = "SCHEDULED",
+    val lastActionAtMs: Long = 0L,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class EmployeeDailyStatus(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val dateKey: String = "",
+    val wakeUpStatus: String = "PENDING",
+    val wakeUpTimeMs: Long = 0L,
+    val officeCallResponse: String = "PENDING",
+    val officeCallNotes: String = "",
+    val lunchStartMs: Long = 0L,
+    val lunchEndMs: Long = 0L,
+    val lunchDurationMinutes: Int = 0,
+    val checkOutTimeMs: Long = 0L,
+    val liveTrackingActive: Boolean = false,
+    val homeArrivalStatus: String = "PENDING",
+    val homeArrivalTimeMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomerDirectoryEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val customerCode: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val address: String = "",
+    val planName: String = "Fiber Broadband",
+    val aiCallConsent: Boolean = true,
+    val aiOptOut: Boolean = false,
+    val preferredLanguage: String = "English / Hindi",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomerServiceTicket(
+    @DocumentId val id: String = "",
+    val ticketNumber: String = "",
+    val customerUid: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val customerMobile: String = "",
+    val customerEmail: String = "",
+    val address: String = "",
+    val category: String = CustomerServiceCategory.INTERNET_NOT_WORKING.label,
+    val description: String = "",
+    val photoUri1: String = "",
+    val photoUri2: String = "",
+    val beforePhotoUri1: String = "",
+    val beforePhotoUri2: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val preferredAppointmentTime: String = "Today 10:00 AM - 01:00 PM",
+    val assignedStaffUid: String = "",
+    val assignedStaffName: String = "",
+    val priority: String = "NORMAL",
+    val status: String = "AVAILABLE",
+    val aiCallConsent: Boolean = true,
+    val aiOptOut: Boolean = false,
+    val aiConfirmationStatus: String = "PENDING",
+    val arrivalNotified: Boolean = false,
+    val dailyWorkPhotoUris: List<String> = emptyList(),
+    val dailyWorkLogs: List<String> = emptyList(),
+    val dailyWorkNotes: String = "",
+    val completionNotes: String = "",
+    val completionPhotoUri1: String = "",
+    val completionPhotoUri2: String = "",
+    val completionPhotoUris: List<String> = emptyList(),
+    val customerSignatureData: String = "",
+    val customerSignaturePhotoUri: String = "",
+    val completedAtMs: Long = 0L,
+    val adminApprovalStatus: String = "PENDING",
+    val adminApprovedBy: String = "",
+    val pdfSharedWithCustomer: Boolean = false,
+    val reopenCount: Int = 0,
+    val railwireTicketId: String = "",
+    val railwireSyncStatus: String = "NOT_CONNECTED",
+    val railwireLastSyncMs: Long = 0L,
+    val railwireError: String = "",
+    val sourceChannel: String = "APK",
+    val whatsappSenderPhone: String = "",
+    val whatsappMessageId: String = "",
+    val senderEmail: String = "",
+    val emailSubject: String = "",
+    val emailMessageId: String = "",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TicketAssignment(
+    @DocumentId val id: String = "",
+    val ticketId: String = "",
+    val ticketNumber: String = "",
+    val staffUid: String = "",
+    val staffName: String = "",
+    val assignedByUid: String = "",
+    val etaLabel: String = "",
+    val status: String = "ASSIGNED",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AiCallLog(
+    @DocumentId val id: String = "",
+    val ticketId: String = "",
+    val ticketNumber: String = "",
+    val customerUid: String = "",
+    val customerName: String = "",
+    val phoneMasked: String = "",
+    val callStage: String = "CONFIRMATION",
+    val consentVerified: Boolean = true,
+    val optOutRequested: Boolean = false,
+    val dtmfChoice: String = "",
+    val outcome: String = "CONFIRMED",
+    val transcript: String = "",
+    val aiSummary: String = "",
+    val durationSec: Int = 0,
+    val retryCount: Int = 0,
+    val humanCallbackRequested: Boolean = false,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomerFeedback(
+    @DocumentId val id: String = "",
+    val ticketId: String = "",
+    val ticketNumber: String = "",
+    val customerUid: String = "",
+    val customerName: String = "",
+    val assignedStaffUid: String = "",
+    val assignedStaffName: String = "",
+    val ratingCode: Int = 1,
+    val ratingLabel: String = "",
+    val comments: String = "",
+    val reopenTriggered: Boolean = false,
+    val urgentEscalated: Boolean = false,
+    val callbackRequested: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TechnicianPerformance(
+    @DocumentId val id: String = "",
+    val staffUid: String = "",
+    val staffName: String = "",
+    val employeeId: String = "",
+    val completedTickets: Int = 0,
+    val satisfiedCount: Int = 0,
+    val partialCount: Int = 0,
+    val dissatisfiedCount: Int = 0,
+    val reopenCount: Int = 0,
+    val avgSatisfactionScore: Double = 0.0,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomerNotification(
+    @DocumentId val id: String = "",
+    val targetUid: String = "",
+    val targetRole: String = "CUSTOMER",
+    val ticketId: String = "",
+    val ticketNumber: String = "",
+    val title: String = "",
+    val message: String = "",
+    val type: String = "TICKET_NEW",
+    val read: Boolean = false,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class AdminAiDashboardMetrics(
+    val totalTickets: Int = 0,
+    val newTickets: Int = 0,
+    val assignedTickets: Int = 0,
+    val activeTickets: Int = 0,
+    val completedTickets: Int = 0,
+    val closedTickets: Int = 0,
+    val reopenedTickets: Int = 0,
+    val urgentTickets: Int = 0,
+    val satisfactionRatePercent: Int = 100,
+    val aiCallsCompleted: Int = 0,
+    val missedAiCalls: Int = 0,
+    val callbackRequests: Int = 0
+)

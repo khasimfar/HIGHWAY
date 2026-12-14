@@ -1,0 +1,922 @@
+package com.example.ui.dashboard
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.*
+import com.example.location.rememberLiveDutyGpsTelemetry
+import com.example.maps.NetworkConnectivityObserver
+import com.example.maps.OfflineMapRepository
+import com.example.reminders.ReminderAlarmReceiver
+import com.example.reminders.ReminderScheduler
+import com.example.reminders.ReminderSoundPlayer
+import com.example.ui.modules.*
+import com.example.ui.theme.IndianWhite
+import com.example.ui.theme.NavyBlue
+import com.example.ui.theme.Saffron
+import com.example.ui.theme.TricolourAccentBar
+import kotlinx.coroutines.launch
+
+private enum class MainTab(val label: String) {
+    OVERVIEW("Overview"),
+    MAP("Field Map"),
+    TICKETS("Tickets"),
+    ACCOUNT("Pass & Auth")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainAppScaffold(
+    viewModel: HighwayEyeViewModel,
+    smartViewModel: SmartOperationsViewModel,
+    billingIspViewModel: BillingAndIspViewModel,
+    initialDeepLinkRoute: String? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val activationState by viewModel.activationState.collectAsStateWithLifecycle()
+    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
+    val usersState by viewModel.allUsersState.collectAsStateWithLifecycle()
+    val registryState by viewModel.staffRegistryState.collectAsStateWithLifecycle()
+    val attendanceState by viewModel.attendanceState.collectAsStateWithLifecycle()
+    val ticketsState by viewModel.ticketsState.collectAsStateWithLifecycle()
+    val fiberCutsState by viewModel.fiberCutsState.collectAsStateWithLifecycle()
+    val inventoryState by viewModel.inventoryState.collectAsStateWithLifecycle()
+    val materialsState by viewModel.materialRequestsState.collectAsStateWithLifecycle()
+    val upiConfig by viewModel.upiConfigState.collectAsStateWithLifecycle()
+    val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
+    val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
+    val leavesState by viewModel.leavesState.collectAsStateWithLifecycle()
+    val feedback by viewModel.actionFeedback.collectAsStateWithLifecycle()
+    val smartFeedback by smartViewModel.feedback.collectAsStateWithLifecycle()
+    val billingFeedback by billingIspViewModel.feedback.collectAsStateWithLifecycle()
+    val notificationsState by smartViewModel.notificationsState.collectAsStateWithLifecycle()
+    val serviceTicketsState by smartViewModel.serviceTicketsState.collectAsStateWithLifecycle()
+    val smartBusy by smartViewModel.isBusy.collectAsStateWithLifecycle()
+    val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ReminderScheduler.scheduleAllEnabledReminders(context)
+        }
+    }
+
+    LaunchedEffect(profile) {
+        smartViewModel.bindProfile(profile)
+        billingIspViewModel.bindProfile(profile)
+        val active = profile
+        if (active != null && active.active && (active.userRole == UserRole.ADMIN || active.userRole == UserRole.STAFF)) {
+            ReminderScheduler.scheduleAllEnabledReminders(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    var notificationsPrimed by remember { mutableStateOf(false) }
+    val seenUnreadIds = remember { mutableStateListOf<String>() }
+    LaunchedEffect(notificationsState) {
+        val list = (notificationsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val unread = list.filter { !it.read }
+        val unreadIds = unread.map { it.id }
+        val nowSec = System.currentTimeMillis() / 1000L
+        val alertsToPush = if (!notificationsPrimed) {
+            seenUnreadIds.addAll(unreadIds)
+            notificationsPrimed = true
+            unread.filter { alert ->
+                val isCritical = alert.type == "SPEED_ALERT" || alert.type == "GPS_DISABLED_ALERT"
+                val createdSec = alert.createdAt?.seconds ?: 0L
+                isCritical && (createdSec == 0L || (nowSec - createdSec) <= 120L)
+            }
+        } else {
+            val newAlerts = unread.filter { it.id.isNotBlank() && it.id !in seenUnreadIds }
+            seenUnreadIds.addAll(newAlerts.map { it.id })
+            newAlerts
+        }
+        if (alertsToPush.isNotEmpty()) {
+            alertsToPush.take(3).forEachIndexed { idx, alert ->
+                val isSpeedAlert = alert.type == "SPEED_ALERT"
+                val isGpsDisabledAlert = alert.type == "GPS_DISABLED_ALERT"
+                val isAttendanceAlert = isSpeedAlert || isGpsDisabledAlert || alert.type == "ATTENDANCE_SITE_APPROVAL"
+                val isAlarm = isSpeedAlert || isGpsDisabledAlert ||
+                    alert.type == "ALARM_PUSH" ||
+                    alert.type.contains("ALARM", ignoreCase = true)
+                val isTicketAlert = !isAttendanceAlert && (
+                    alert.type.contains("TICKET", ignoreCase = true) ||
+                        alert.ticketId.isNotBlank() ||
+                        alert.ticketNumber.isNotBlank()
+                    )
+                val route = when {
+                    isAttendanceAlert -> "ATTENDANCE"
+                    alert.type.contains("REMINDER", ignoreCase = true) || isAlarm -> "REMINDERS"
+                    isTicketAlert -> "SERVICE_DESK"
+                    else -> "REMINDERS"
+                }
+                ReminderAlarmReceiver.showPushAlertNotification(
+                    context = context,
+                    notifId = 5100 + ((alert.id.hashCode() and 0x0FFF) + idx),
+                    title = alert.title.ifBlank { "Highway Eye Alert" },
+                    message = alert.message.ifBlank { "Check your Highway Eye workspace." },
+                    route = route,
+                    isAlarm = isAlarm,
+                    isTicketAlert = isTicketAlert,
+                    isSpeedAlert = isSpeedAlert
+                )
+            }
+        }
+    }
+
+    var ticketPoolPrimed by remember { mutableStateOf(false) }
+    val seenOpenPoolKeys = remember { mutableStateListOf<String>() }
+    LaunchedEffect(serviceTicketsState, ticketsState, profile) {
+        val active = profile ?: return@LaunchedEffect
+        if (!active.active || (active.userRole != UserRole.ADMIN && active.userRole != UserRole.STAFF)) {
+            return@LaunchedEffect
+        }
+        val svcList = (serviceTicketsState as? UiState.Success)?.data
+        val legList = (ticketsState as? UiState.Success)?.data
+        if (svcList == null && legList == null) return@LaunchedEffect
+
+        val currentPool = buildList {
+            svcList.orEmpty()
+                .filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE") }
+                .forEach { t ->
+                    add(
+                        Triple(
+                            "SVC_${t.id}",
+                            "New Ticket Raised: ${t.ticketNumber.ifBlank { t.category }}",
+                            "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }} — Tap to Self Assign"
+                        )
+                    )
+                }
+            legList.orEmpty()
+                .filter { it.employeeId.isBlank() && it.status == "PENDING" }
+                .forEach { t ->
+                    add(
+                        Triple(
+                            "LEG_${t.id}",
+                            "New Ticket Raised: ${t.title.ifBlank { t.category }}",
+                            "${t.customerName.ifBlank { "Customer" }} • ${t.locationLabel.ifBlank { t.category }} — Tap to Self Assign"
+                        )
+                    )
+                }
+        }
+
+        if (!ticketPoolPrimed) {
+            seenOpenPoolKeys.addAll(currentPool.map { it.first })
+            ticketPoolPrimed = true
+        } else {
+            val brandNew = currentPool.filter { it.first !in seenOpenPoolKeys }
+            if (brandNew.isNotEmpty()) {
+                seenOpenPoolKeys.addAll(brandNew.map { it.first })
+                val first = brandNew.first()
+                ReminderAlarmReceiver.showPushAlertNotification(
+                    context = context,
+                    notifId = 6100 + (first.first.hashCode() and 0x0FFF),
+                    title = first.second,
+                    message = first.third,
+                    route = if (first.first.startsWith("SVC_")) "SERVICE_DESK" else "TICKETS",
+                    isAlarm = false,
+                    isTicketAlert = true
+                )
+            }
+        }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(feedback) {
+        val msg = feedback
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearFeedback()
+        }
+    }
+    LaunchedEffect(smartFeedback) {
+        val msg = smartFeedback
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            smartViewModel.clearFeedback()
+        }
+    }
+    LaunchedEffect(billingFeedback) {
+        val msg = billingFeedback
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            billingIspViewModel.clearFeedback()
+        }
+    }
+
+    val performSignOut: () -> Unit = {
+        signOutUser(credentialManager = credentialManager, scope = scope)
+    }
+
+    when (val state = activationState) {
+        is UiState.Loading -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text("Activating Highway Eye session...", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+        is UiState.Error -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(shape = RoundedCornerShape(18.dp)) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Account Activation Error", style = MaterialTheme.typography.titleLarge)
+                            Text(state.message, style = MaterialTheme.typography.bodyMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { viewModel.activateProfile() }) { Text("Retry") }
+                                OutlinedButton(onClick = performSignOut) { Text("Logout") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is UiState.Success -> {
+            when (val result = state.data) {
+                is ProfileActivationResult.StaffAuthorizationRequired -> {
+                    val isGmail = result.email.endsWith("@gmail.com", ignoreCase = true)
+                    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.widthIn(max = 480.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text("Staff Authorization Required", style = MaterialTheme.typography.headlineSmall)
+                                    TricolourAccentBar()
+                                    Text(
+                                        text = stringResource(R.string.error_staff_not_authorized),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (!isGmail) {
+                                        Text(
+                                            text = "Only Admin-authorized @gmail.com IDs can log in as Staff.",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    Text(
+                                        text = "Signed in email: ${result.email}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Button(
+                                        onClick = { viewModel.activateProfile(UserRole.STAFF) },
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                    ) { Text("Check Staff Authorization Again") }
+                                    OutlinedButton(
+                                        onClick = { viewModel.activateProfile(UserRole.CUSTOMER) },
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                    ) { Text("Continue as Customer Instead") }
+                                    TextButton(
+                                        onClick = performSignOut,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                    ) { Text("Sign Out & Switch Account") }
+                                }
+                            }
+                        }
+                    }
+                }
+                is ProfileActivationResult.Deactivated -> {
+                    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(shape = RoundedCornerShape(20.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text("Account Deactivated", style = MaterialTheme.typography.headlineSmall)
+                                    Text(
+                                        "Your ${result.role} account is currently inactive. Please contact your Administrator.",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Button(onClick = performSignOut) { Text("Logout") }
+                                }
+                            }
+                        }
+                    }
+                }
+                is ProfileActivationResult.Activated -> {
+                    val activeProfile = profile ?: result.profile
+                    AuthenticatedWorkspace(
+                        profile = activeProfile,
+                        metrics = metrics,
+                        users = (usersState as? UiState.Success)?.data.orEmpty(),
+                        staffRegistry = (registryState as? UiState.Success)?.data.orEmpty(),
+                        attendance = (attendanceState as? UiState.Success)?.data.orEmpty(),
+                        tickets = (ticketsState as? UiState.Success)?.data.orEmpty(),
+                        fiberCuts = (fiberCutsState as? UiState.Success)?.data.orEmpty(),
+                        inventory = (inventoryState as? UiState.Success)?.data.orEmpty(),
+                        materials = (materialsState as? UiState.Success)?.data.orEmpty(),
+                        upiConfig = upiConfig,
+                        expenses = (expensesState as? UiState.Success)?.data.orEmpty(),
+                        payments = (paymentsState as? UiState.Success)?.data.orEmpty(),
+                        leaves = (leavesState as? UiState.Success)?.data.orEmpty(),
+                        isSubmitting = isSubmitting || smartBusy,
+                        snackbarHostState = snackbarHostState,
+                        viewModel = viewModel,
+                        smartViewModel = smartViewModel,
+                        billingIspViewModel = billingIspViewModel,
+                        initialDeepLinkRoute = initialDeepLinkRoute,
+                        onSignOut = performSignOut,
+                        onLocalFeedback = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedWorkspace(
+    profile: UserProfile,
+    metrics: DashboardMetrics,
+    users: List<UserProfile>,
+    staffRegistry: List<StaffRegistryEntry>,
+    attendance: List<AttendanceRecord>,
+    tickets: List<ServiceTicket>,
+    fiberCuts: List<FiberCutReport>,
+    inventory: List<InventoryItem>,
+    materials: List<MaterialRequest>,
+    upiConfig: UpiConfig,
+    expenses: List<ExpenseRecord>,
+    payments: List<PaymentRecord>,
+    leaves: List<LeaveRequest>,
+    isSubmitting: Boolean,
+    snackbarHostState: SnackbarHostState,
+    viewModel: HighwayEyeViewModel,
+    smartViewModel: SmartOperationsViewModel,
+    billingIspViewModel: BillingAndIspViewModel,
+    initialDeepLinkRoute: String?,
+    onSignOut: () -> Unit,
+    onLocalFeedback: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var currentTab by remember { mutableStateOf(MainTab.OVERVIEW) }
+    var activeModule by remember { mutableStateOf<AppModule?>(null) }
+    var focusedStaffUid by remember { mutableStateOf<String?>(null) }
+    var pendingQrTicketPrefill by remember { mutableStateOf<ScannedQrTicketData?>(null) }
+    val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
+    val mailSyncStatus by smartViewModel.mailSyncStatus.collectAsStateWithLifecycle()
+    val speedAlertPolicy by viewModel.speedAlertPolicyState.collectAsStateWithLifecycle()
+
+    val onTrackEmployeeLocation: (String) -> Unit = { uid ->
+        if (uid.isNotBlank()) {
+            focusedStaffUid = uid
+            activeModule = null
+            currentTab = MainTab.MAP
+        }
+    }
+
+    val navigateByRoute: (String) -> Unit = { routeKey ->
+        when (routeKey) {
+            "REMINDERS" -> activeModule = AppModule.REMINDERS
+            "ATTENDANCE" -> activeModule = AppModule.ATTENDANCE
+            "SERVICE_DESK" -> activeModule = AppModule.SERVICE_DESK
+            "TICKETS" -> activeModule = AppModule.TICKETS
+            "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
+            "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
+            "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
+            "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
+            "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
+            "QR_ACCESS" -> activeModule = AppModule.QR_ACCESS
+            "OFFLINE_MAPS" -> activeModule = AppModule.OFFLINE_MAPS
+            "MAP" -> {
+                activeModule = null
+                currentTab = MainTab.MAP
+            }
+        }
+    }
+
+    LaunchedEffect(initialDeepLinkRoute) {
+        if (!initialDeepLinkRoute.isNullOrBlank()) {
+            navigateByRoute(initialDeepLinkRoute)
+        }
+    }
+
+    BackHandler(enabled = activeModule != null) {
+        activeModule = null
+    }
+
+    val staffUsers = remember(users) { users.filter { it.role == "STAFF" && it.active } }
+    val customerUsers = remember(users) { users.filter { it.role == "CUSTOMER" } }
+
+    val activeMyShift = remember(attendance, profile.userId) {
+        attendance.firstOrNull { it.userId == profile.userId && it.status == "CHECKED_IN" }
+    }
+    val (liveTelemetry, requestLocationPerm) = rememberLiveDutyGpsTelemetry(
+        activeShift = activeMyShift,
+        speedAlertPolicy = speedAlertPolicy,
+        userRole = profile.role,
+        onPersistTelemetry = { shiftId, distKm, liveLat, liveLng, spd, maxSpd ->
+            viewModel.updateShiftTelemetry(shiftId, distKm, liveLat, liveLng, spd, maxSpd)
+        },
+        onOverspeedExceeded = { shift, spd, liveLat, liveLng, distKm, stepLabel, thresholdKmh ->
+            ReminderAlarmReceiver.showPushAlertNotification(
+                context = context,
+                notifId = 7300 + thresholdKmh,
+                title = "$stepLabel Overspeed: ${spd.toInt()} km/h",
+                message = "Speed ${spd.toInt()} km/h exceeded $thresholdKmh km/h limit! Slow down — Admin alerted.",
+                route = "ATTENDANCE",
+                isAlarm = true,
+                isSpeedAlert = true
+            )
+            viewModel.reportSpeedAlert(shift.id, spd, liveLat, liveLng, distKm, stepLabel, thresholdKmh)
+            onLocalFeedback("$stepLabel: ${spd.toInt()} km/h (> $thresholdKmh km/h). Admin alerted!")
+        },
+        onGpsDisabledWhileCheckedIn = { shift, reason ->
+            val lastLat = shift.liveLatitude.takeIf { it != 0.0 } ?: shift.checkInLat
+            val lastLng = shift.liveLongitude.takeIf { it != 0.0 } ?: shift.checkInLng
+            viewModel.reportGpsDisabledAlert(shift.id, reason, lastLat, lastLng)
+            onLocalFeedback("GPS Disabled! Admin has been notified.")
+        }
+    )
+    val staffLocations by viewModel.staffLocationsState.collectAsStateWithLifecycle()
+    val mapConfig by viewModel.mapConfigState.collectAsStateWithLifecycle()
+    val connectivityObserver = remember(context) { NetworkConnectivityObserver(context) }
+    val offlineMapRepo = remember(context, connectivityObserver) {
+        OfflineMapRepository(context = context, connectivityObserver = connectivityObserver)
+    }
+    DisposableEffect(connectivityObserver) {
+        onDispose { connectivityObserver.unregister() }
+    }
+    var notifiedShiftCompletionId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeMyShift?.id, activeMyShift?.checkInTimeMs) {
+        val shift = activeMyShift ?: return@LaunchedEffect
+        if (shift.checkInTimeMs <= 0L || notifiedShiftCompletionId == shift.id) return@LaunchedEffect
+        val remainingMs = (shift.checkInTimeMs + SHIFT_DURATION_MS) - System.currentTimeMillis()
+        if (remainingMs > 0L) {
+            kotlinx.coroutines.delay(remainingMs)
+        }
+        if (notifiedShiftCompletionId != shift.id) {
+            notifiedShiftCompletionId = shift.id
+            ReminderAlarmReceiver.showPushAlertNotification(
+                context = context,
+                notifId = 8100 + shift.id.hashCode(),
+                title = "10-Hour Shift Complete",
+                message = "${profile.name}, your 10-hour shift is complete. Please record your Check-Out in Attendance.",
+                route = "ATTENDANCE",
+                isAlarm = false
+            )
+            onLocalFeedback("10-hour shift complete! Ready for Attendance Check-Out.")
+        }
+    }
+    val notificationsState by smartViewModel.notificationsState.collectAsStateWithLifecycle()
+    val allNotifications = remember(notificationsState) {
+        (notificationsState as? UiState.Success)?.data.orEmpty()
+    }
+    val speedAlerts = remember(allNotifications) {
+        allNotifications.filter { it.type == "SPEED_ALERT" }
+    }
+    val gpsDisabledAlerts = remember(allNotifications) {
+        allNotifications.filter { it.type == "GPS_DISABLED_ALERT" }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = NavyBlue,
+                        titleContentColor = IndianWhite,
+                        navigationIconContentColor = IndianWhite,
+                        actionIconContentColor = Saffron
+                    ),
+                    navigationIcon = {
+                        if (activeModule != null) {
+                            IconButton(
+                                onClick = { activeModule = null },
+                                modifier = Modifier.testTag("back_from_module_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to overview"
+                                )
+                            }
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = activeModule?.title ?: stringResource(R.string.brand_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${profile.userRole.label} • ${profile.employeeId}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Saffron
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("topbar_logout_button")
+                        ) {
+                            Icon(Icons.Default.Logout, contentDescription = "Logout")
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!useRail && activeModule == null) {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            val icon = when (tab) {
+                                MainTab.OVERVIEW -> if (selected) Icons.Filled.Dashboard else Icons.Outlined.Dashboard
+                                MainTab.MAP -> if (selected) Icons.Filled.Map else Icons.Outlined.Map
+                                MainTab.TICKETS -> if (selected) Icons.Filled.ConfirmationNumber else Icons.Outlined.ConfirmationNumber
+                                MainTab.ACCOUNT -> if (selected) Icons.Filled.QrCode2 else Icons.Outlined.QrCode2
+                            }
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { paddingValues ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                if (useRail && activeModule == null) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            val icon = when (tab) {
+                                MainTab.OVERVIEW -> if (selected) Icons.Filled.Dashboard else Icons.Outlined.Dashboard
+                                MainTab.MAP -> if (selected) Icons.Filled.Map else Icons.Outlined.Map
+                                MainTab.TICKETS -> if (selected) Icons.Filled.ConfirmationNumber else Icons.Outlined.ConfirmationNumber
+                                MainTab.ACCOUNT -> if (selected) Icons.Filled.QrCode2 else Icons.Outlined.QrCode2
+                            }
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().widthIn(max = 840.dp)) {
+                        val module = activeModule
+                        val offices by smartViewModel.officesState.collectAsStateWithLifecycle()
+                        val serviceTicketsState by smartViewModel.serviceTicketsState.collectAsStateWithLifecycle()
+                        val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
+                        if (module != null) {
+                            when (module) {
+                                AppModule.BARCODE_MATERIALS,
+                                AppModule.BARCODE_BILLING,
+                                AppModule.WHATSAPP_BUSINESS_TICKET,
+                                AppModule.LOCAL_NETWORK,
+                                AppModule.REMINDERS,
+                                AppModule.SERVICE_DESK,
+                                AppModule.AI_DASHBOARD,
+                                AppModule.SALARY_PAYROLL,
+                                AppModule.COMPANY_OFFICES ->
+                                    SmartModuleRouter(
+                                        module = module,
+                                        profile = profile,
+                                        users = users,
+                                        attendance = attendance,
+                                        expenses = expenses,
+                                        smartViewModel = smartViewModel,
+                                        billingIspViewModel = billingIspViewModel,
+                                        onOpenModule = { activeModule = it },
+                                        onUpdateOwnWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                        onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                        onFeedback = onLocalFeedback,
+                                        prefillQrData = pendingQrTicketPrefill,
+                                        onClearPrefillQr = { pendingQrTicketPrefill = null }
+                                    )
+                                AppModule.EMPLOYEES -> StaffManagementScreen(
+                                    staffRegistry = staffRegistry,
+                                    users = users,
+                                    isSubmitting = isSubmitting,
+                                    onRegisterStaff = viewModel::registerStaff,
+                                    onToggleRegistryActive = viewModel::toggleStaffRegistryActive,
+                                    onToggleUserActive = viewModel::toggleUserActive,
+                                    onRemoveStaffInvite = viewModel::removeStaffInvite,
+                                    onRemoveUser = viewModel::removeEmployee,
+                                    onTrackEmployeeLocation = onTrackEmployeeLocation
+                                )
+                                AppModule.ATTENDANCE -> AttendanceScreen(
+                                    profile = profile,
+                                    records = attendance,
+                                    offices = offices,
+                                    assignedTickets = serviceTickets.filter {
+                                        profile.userRole == UserRole.ADMIN || it.assignedStaffUid == profile.userId
+                                    },
+                                    staffUsers = staffUsers,
+                                    leaves = leaves,
+                                    speedAlerts = speedAlerts,
+                                    gpsDisabledAlerts = gpsDisabledAlerts,
+                                    liveTelemetry = liveTelemetry,
+                                    speedAlertPolicy = speedAlertPolicy,
+                                    isSubmitting = isSubmitting,
+                                    onCheckIn = { lat, lng, addr, note, locType, siteId, dist, geoStatus, isMock, startOdo, gpsVerified ->
+                                        viewModel.checkIn(lat, lng, addr, note, locType, siteId, dist, geoStatus, isMock, startOdo, gpsVerified)
+                                        smartViewModel.notifyCheckInLiveTracking()
+                                    },
+                                    onCheckOut = { attId, lat, lng, addr, gpsKm, maxSpd ->
+                                        viewModel.checkOut(attId, lat, lng, addr, gpsKm, maxSpd)
+                                        smartViewModel.notifyCheckoutCompleted()
+                                    },
+                                    onAdminCorrectAttendance = viewModel::adminCorrectAttendance,
+                                    onApproveAttendance = viewModel::approveAttendance,
+                                    onAdminTakeStaffAttendance = viewModel::adminTakeStaffAttendance,
+                                    onSaveSpeedAlertPolicy = viewModel::saveSpeedAlertPolicy,
+                                    onToggleStaffSpeedAlert = viewModel::toggleStaffSpeedAlert,
+                                    onRequestLocationPermission = requestLocationPerm,
+                                    onMarkAlertRead = smartViewModel::markNotificationRead,
+                                    onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.TICKETS -> TicketsScreen(
+                                    profile = profile,
+                                    tickets = tickets,
+                                    staffMembers = staffUsers,
+                                    isSubmitting = isSubmitting,
+                                    onCreateTicket = viewModel::createTicket,
+                                    onUpdateStatus = viewModel::updateTicketStatus,
+                                    onUploadDailyWork = viewModel::uploadDailyTicketProgress,
+                                    onAssignTicket = viewModel::assignTicket,
+                                    onClaimTicket = viewModel::claimTicket,
+                                    onFeedback = onLocalFeedback,
+                                    companyName = companyConfig.companyName
+                                )
+                                AppModule.FIBER_CUTS -> FiberCutScreen(
+                                    reports = fiberCuts,
+                                    isSubmitting = isSubmitting,
+                                    onCreateFiberCut = viewModel::createFiberCut,
+                                    onMarkRestored = viewModel::markFiberCutRestored,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.INVENTORY -> InventoryModuleScreen(
+                                    items = inventory,
+                                    isSubmitting = isSubmitting,
+                                    onAddItem = viewModel::addInventoryItem,
+                                    onAdjustQty = viewModel::adjustInventoryQuantity,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.MATERIALS -> MaterialRequestsModuleScreen(
+                                    role = profile.userRole,
+                                    requests = materials,
+                                    isSubmitting = isSubmitting,
+                                    onCreate = viewModel::submitMaterialRequest,
+                                    onUpdateStatus = viewModel::updateMaterialRequestStatus,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.EXPENSES, AppModule.GOOGLE_PAY -> ExpenseWorkspaceScreen(
+                                    profile = profile,
+                                    expenses = expenses,
+                                    upiConfig = upiConfig,
+                                    isSubmitting = isSubmitting,
+                                    onSubmitExpense = viewModel::submitExpense,
+                                    onAttachEvidence = viewModel::attachExpenseEvidence,
+                                    onReviewExpense = viewModel::reviewExpense,
+                                    onSaveUpiConfig = viewModel::saveUpiConfig,
+                                    onFeedback = onLocalFeedback,
+                                    startInUpiLauncher = module == AppModule.GOOGLE_PAY
+                                )
+                                AppModule.PAYMENTS -> PaymentsModuleScreen(
+                                    role = profile.userRole,
+                                    payments = payments,
+                                    upiConfig = upiConfig,
+                                    isSubmitting = isSubmitting,
+                                    onCreatePayment = viewModel::submitPayment,
+                                    onUpdateStatus = viewModel::updatePaymentStatus,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.LEAVES -> LeavesModuleScreen(
+                                    role = profile.userRole,
+                                    leaves = leaves,
+                                    isSubmitting = isSubmitting,
+                                    onCreateLeave = viewModel::submitLeaveRequest,
+                                    onUpdateStatus = viewModel::updateLeaveStatus,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.QR_ACCESS -> QrAccessScreen(
+                                    profile = profile,
+                                    customers = customerUsers,
+                                    onVerifyCustomerQr = viewModel::verifyCustomerQr,
+                                    onSignOut = onSignOut,
+                                    onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                    companyName = companyConfig.companyName,
+                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                    onRaiseTicketFromQrPrefill = { data ->
+                                        pendingQrTicketPrefill = data
+                                        activeModule = AppModule.SERVICE_DESK
+                                    },
+                                    onNavigateRoute = navigateByRoute,
+                                    onFeedback = onLocalFeedback,
+                                    supportEmail = companyConfig.supportEmail,
+                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                                        smartViewModel.saveMailNotificationSettings(
+                                            supportEmail = newEmail,
+                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                                        )
+                                    } else null
+                                )
+                                AppModule.OFFLINE_MAPS -> OfflineMapsScreen(
+                                    isAdmin = profile.userRole == UserRole.ADMIN,
+                                    mapConfig = mapConfig,
+                                    offlineMapRepo = offlineMapRepo,
+                                    liveTelemetry = liveTelemetry,
+                                    onSaveMapConfig = viewModel::saveMapConfig,
+                                    onFeedback = onLocalFeedback
+                                )
+                                AppModule.DOMAIN_APK_ACCESS -> DomainAccessScreen(
+                                    profile = profile,
+                                    onNavigateRoute = navigateByRoute,
+                                    onFeedback = onLocalFeedback
+                                )
+                            }
+                        } else {
+                            when (currentTab) {
+                                MainTab.OVERVIEW -> OverviewScreen(
+                                    profile = profile,
+                                    metrics = metrics,
+                                    attendance = attendance,
+                                    tickets = tickets,
+                                    onOpenModule = { activeModule = it },
+                                    onOpenMap = { currentTab = MainTab.MAP },
+                                    serviceTickets = serviceTickets,
+                                    onClaimServiceTicket = smartViewModel::claimAvailableTicket,
+                                    onClaimLegacyTicket = viewModel::claimTicket,
+                                    isSubmitting = isSubmitting,
+                                    companyName = companyConfig.companyName,
+                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                    onRaiseTicketFromQrPrefill = { data ->
+                                        pendingQrTicketPrefill = data
+                                        activeModule = AppModule.SERVICE_DESK
+                                    },
+                                    liveTelemetry = liveTelemetry,
+                                    speedAlertPolicy = speedAlertPolicy,
+                                    gpsDisabledAlerts = gpsDisabledAlerts,
+                                    speedAlerts = speedAlerts,
+                                    onRequestLocationPermission = requestLocationPerm,
+                                    onMarkAlertRead = smartViewModel::markNotificationRead,
+                                    onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                    onNavigateRoute = navigateByRoute,
+                                    onFeedback = onLocalFeedback,
+                                    supportEmail = companyConfig.supportEmail,
+                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                                        smartViewModel.saveMailNotificationSettings(
+                                            supportEmail = newEmail,
+                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                                        )
+                                    } else null,
+                                    onSaveAdminMailSettings = if (profile.userRole == UserRole.ADMIN) smartViewModel::saveMailNotificationSettings else null,
+                                    lastMailSyncAtMs = mailSyncStatus.lastSyncedAtMs,
+                                    onSyncMailNow = smartViewModel::syncMailIdNow
+                                )
+                                MainTab.MAP -> FieldMapScreen(
+                                    fiberCuts = fiberCuts,
+                                    tickets = tickets,
+                                    attendance = attendance,
+                                    liveTelemetry = liveTelemetry,
+                                    currentUserId = profile.userId,
+                                    isAdmin = profile.userRole == UserRole.ADMIN,
+                                    staffLocations = staffLocations,
+                                    serviceTickets = serviceTickets,
+                                    offices = offices,
+                                    mapConfig = mapConfig,
+                                    offlineMapRepo = offlineMapRepo,
+                                    focusedStaffUid = focusedStaffUid,
+                                    staffUsers = staffUsers,
+                                    onFocusStaff = { focusedStaffUid = it },
+                                    onClearFocusedStaff = { focusedStaffUid = null },
+                                    onOpenOfflineMaps = { activeModule = AppModule.OFFLINE_MAPS },
+                                    onRequestLocationPermission = requestLocationPerm
+                                )
+                                MainTab.TICKETS -> TicketsScreen(
+                                    profile = profile,
+                                    tickets = tickets,
+                                    staffMembers = staffUsers,
+                                    isSubmitting = isSubmitting,
+                                    onCreateTicket = viewModel::createTicket,
+                                    onUpdateStatus = viewModel::updateTicketStatus,
+                                    onUploadDailyWork = viewModel::uploadDailyTicketProgress,
+                                    onAssignTicket = viewModel::assignTicket,
+                                    onClaimTicket = viewModel::claimTicket,
+                                    onFeedback = onLocalFeedback,
+                                    companyName = companyConfig.companyName
+                                )
+                                MainTab.ACCOUNT -> QrAccessScreen(
+                                    profile = profile,
+                                    customers = customerUsers,
+                                    onVerifyCustomerQr = viewModel::verifyCustomerQr,
+                                    onSignOut = onSignOut,
+                                    onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                    companyName = companyConfig.companyName,
+                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                    onRaiseTicketFromQrPrefill = { data ->
+                                        pendingQrTicketPrefill = data
+                                        activeModule = AppModule.SERVICE_DESK
+                                    },
+                                    onNavigateRoute = navigateByRoute,
+                                    onFeedback = onLocalFeedback,
+                                    supportEmail = companyConfig.supportEmail,
+                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                                        smartViewModel.saveMailNotificationSettings(
+                                            supportEmail = newEmail,
+                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                                        )
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,643 @@
+package com.example.ui.modules
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AttendanceRecord
+import com.example.data.CustomerServiceTicket
+import com.example.data.FiberCutReport
+import com.example.data.MapTileProviderConfig
+import com.example.data.OfficeLocationConfig
+import com.example.data.ServiceTicket
+import com.example.data.StaffLocationRecord
+import com.example.data.UserProfile
+import com.example.location.LiveDutyTelemetryUi
+import com.example.location.OVERSPEED_THRESHOLD_KMH
+import com.example.maps.EffectiveMapMode
+import com.example.maps.OfflineMapRepository
+import com.example.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class FocusedEmployeeMapTarget(
+    val userId: String,
+    val name: String,
+    val employeeId: String,
+    val lat: Double,
+    val lng: Double,
+    val speedKmh: Double,
+    val distanceKm: Double,
+    val trackingActive: Boolean,
+    val timestampLabel: String
+)
+
+@Composable
+fun FieldMapScreen(
+    fiberCuts: List<FiberCutReport>,
+    tickets: List<ServiceTicket>,
+    attendance: List<AttendanceRecord>,
+    liveTelemetry: LiveDutyTelemetryUi = LiveDutyTelemetryUi(),
+    currentUserId: String = "",
+    modifier: Modifier = Modifier,
+    isAdmin: Boolean = false,
+    staffLocations: List<StaffLocationRecord> = emptyList(),
+    serviceTickets: List<CustomerServiceTicket> = emptyList(),
+    offices: List<OfficeLocationConfig> = emptyList(),
+    mapConfig: MapTileProviderConfig = MapTileProviderConfig(),
+    offlineMapRepo: OfflineMapRepository? = null,
+    focusedStaffUid: String? = null,
+    staffUsers: List<UserProfile> = emptyList(),
+    onFocusStaff: (String) -> Unit = {},
+    onClearFocusedStaff: () -> Unit = {},
+    onOpenOfflineMaps: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var filter by remember { mutableStateOf("ALL") }
+    var oneShotLat by remember { mutableStateOf(0.0) }
+    var oneShotLng by remember { mutableStateOf(0.0) }
+    var gpsStatusNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(focusedStaffUid) {
+        if (!focusedStaffUid.isNullOrBlank() && filter !in listOf("ALL", "STAFF")) {
+            filter = "ALL"
+        }
+    }
+
+    val isOnline by (offlineMapRepo?.isOnline?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(true) })
+    val packs by (offlineMapRepo?.packs?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(emptyList()) })
+    val effectiveMode by (offlineMapRepo?.effectiveMapMode?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(EffectiveMapMode.ONLINE) })
+
+    val hasLocationPermission = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_COARSE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+
+    // When FieldMapScreen opens and live 15s duty telemetry isn't active (e.g., checked out / Admin view),
+    // obtain a local on-screen GPS fix for the MY_GPS marker ONLY without writing to Firebase.
+    LaunchedEffect(hasLocationPermission, liveTelemetry.hasGpsFix) {
+        if (hasLocationPermission && (!liveTelemetry.hasGpsFix || liveTelemetry.liveLatitude == 0.0)) {
+            fetchCurrentLocation(
+                context = context,
+                onResult = { lat, lng, _ ->
+                    oneShotLat = lat
+                    oneShotLng = lng
+                    gpsStatusNote = null
+                },
+                onError = { err -> gpsStatusNote = err }
+            )
+        }
+    }
+
+    val currentGpsLat = if (liveTelemetry.hasGpsFix && liveTelemetry.liveLatitude != 0.0) {
+        liveTelemetry.liveLatitude
+    } else oneShotLat
+    val currentGpsLng = if (liveTelemetry.hasGpsFix && liveTelemetry.liveLongitude != 0.0) {
+        liveTelemetry.liveLongitude
+    } else oneShotLng
+
+    val timeFmt = remember { SimpleDateFormat("dd MMM HH:mm:ss", Locale.US) }
+
+    val focusedTarget = remember(focusedStaffUid, staffLocations, attendance, staffUsers, liveTelemetry, currentUserId) {
+        val uid = focusedStaffUid?.takeIf { it.isNotBlank() } ?: return@remember null
+        val staffLoc = staffLocations.firstOrNull { it.userId == uid }
+        val latestAtt = attendance.filter { it.userId == uid }
+            .maxByOrNull { maxOf(it.lastTelemetryAtMs, it.checkOutTimeMs, it.checkInTimeMs) }
+        val user = staffUsers.firstOrNull { it.userId == uid }
+        val isSelf = uid == currentUserId
+
+        val lat = when {
+            isSelf && liveTelemetry.hasGpsFix && liveTelemetry.liveLatitude != 0.0 -> liveTelemetry.liveLatitude
+            staffLoc != null && staffLoc.latitude != 0.0 -> staffLoc.latitude
+            latestAtt != null && latestAtt.liveLatitude != 0.0 -> latestAtt.liveLatitude
+            latestAtt != null && latestAtt.checkInLat != 0.0 -> latestAtt.checkInLat
+            else -> 0.0
+        }
+        val lng = when {
+            isSelf && liveTelemetry.hasGpsFix && liveTelemetry.liveLongitude != 0.0 -> liveTelemetry.liveLongitude
+            staffLoc != null && staffLoc.longitude != 0.0 -> staffLoc.longitude
+            latestAtt != null && latestAtt.liveLongitude != 0.0 -> latestAtt.liveLongitude
+            latestAtt != null && latestAtt.checkInLng != 0.0 -> latestAtt.checkInLng
+            else -> 0.0
+        }
+        val spd = when {
+            isSelf && liveTelemetry.hasGpsFix -> liveTelemetry.currentSpeedKmh
+            staffLoc != null -> staffLoc.speedKmh
+            latestAtt != null -> latestAtt.lastSpeedKmh
+            else -> 0.0
+        }
+        val dist = staffLoc?.gpsDistanceKm ?: latestAtt?.gpsDistanceKm ?: 0.0
+        val tsMs = when {
+            isSelf && liveTelemetry.lastFixTimeMs > 0L -> liveTelemetry.lastFixTimeMs
+            staffLoc != null && staffLoc.timestampMs > 0L -> staffLoc.timestampMs
+            latestAtt != null -> maxOf(latestAtt.lastTelemetryAtMs, latestAtt.checkOutTimeMs, latestAtt.checkInTimeMs)
+            else -> 0L
+        }
+        FocusedEmployeeMapTarget(
+            userId = uid,
+            name = staffLoc?.employeeName?.ifBlank { null }
+                ?: latestAtt?.employeeName?.ifBlank { null }
+                ?: user?.name?.ifBlank { null }
+                ?: "Employee",
+            employeeId = staffLoc?.employeeId?.ifBlank { null }
+                ?: latestAtt?.employeeId?.ifBlank { null }
+                ?: user?.employeeId?.ifBlank { null }
+                ?: uid.take(6).uppercase(),
+            lat = lat,
+            lng = lng,
+            speedKmh = spd,
+            distanceKm = dist,
+            trackingActive = staffLoc?.trackingActive ?: (latestAtt?.status == "CHECKED_IN"),
+            timestampLabel = if (tsMs > 0L) timeFmt.format(Date(tsMs)) else "No GPS timestamp yet"
+        )
+    }
+
+    val effectiveCenterLat = focusedTarget?.lat?.takeIf { it != 0.0 } ?: currentGpsLat.takeIf { it != 0.0 }
+    val effectiveCenterLng = focusedTarget?.lng?.takeIf { it != 0.0 } ?: currentGpsLng.takeIf { it != 0.0 }
+    val effectiveStyleUrl = remember(isOnline, packs, mapConfig.styleUrl, effectiveCenterLat, effectiveCenterLng) {
+        offlineMapRepo?.resolveEffectiveStyleUrl(
+            configuredRemoteUrl = mapConfig.styleUrl,
+            targetLat = effectiveCenterLat,
+            targetLng = effectiveCenterLng
+        ) ?: mapConfig.styleUrl.ifBlank { MapTileProviderConfig.DEFAULT_OSM_STYLE_URL }
+    }
+
+    val allPins = remember(
+        fiberCuts,
+        tickets,
+        serviceTickets,
+        attendance,
+        staffLocations,
+        offices,
+        filter,
+        liveTelemetry,
+        currentGpsLat,
+        currentGpsLng,
+        currentUserId,
+        isAdmin
+    ) {
+        buildList {
+            // 1. Current device GPS position pin
+            if ((filter == "ALL" || filter == "GPS") && (currentGpsLat != 0.0 || currentGpsLng != 0.0)) {
+                val ts = if (liveTelemetry.lastFixTimeMs > 0L) timeFmt.format(Date(liveTelemetry.lastFixTimeMs)) else "Current Fix"
+                add(
+                    NetworkMapPin(
+                        id = "my_gps_position",
+                        title = "My Current GPS",
+                        subtitle = if (liveTelemetry.hasGpsFix) {
+                            "15s Active Tracking • ${"%.1f".format(Locale.US, liveTelemetry.currentSpeedKmh)} km/h • $ts"
+                        } else {
+                            "Local Device GPS • $ts"
+                        },
+                        lat = currentGpsLat,
+                        lng = currentGpsLng,
+                        isAlert = false,
+                        category = MapPinCategory.MY_GPS,
+                        timestampLabel = ts,
+                        trackingActive = liveTelemetry.hasGpsFix
+                    )
+                )
+            }
+
+            // 2. Staff locations (Admin sees up to 10+ staff records; Staff sees only their own record)
+            if (filter == "ALL" || filter == "STAFF") {
+                val permittedLocations = if (isAdmin) {
+                    staffLocations.take(10)
+                } else {
+                    staffLocations.filter { it.userId == currentUserId }
+                }
+                val coveredUids = mutableSetOf<String>()
+
+                permittedLocations.forEach { loc ->
+                    val isSelf = currentUserId.isNotBlank() && loc.userId == currentUserId
+                    val pinLat = if (isSelf && liveTelemetry.hasGpsFix && liveTelemetry.liveLatitude != 0.0) {
+                        liveTelemetry.liveLatitude
+                    } else loc.latitude
+                    val pinLng = if (isSelf && liveTelemetry.hasGpsFix && liveTelemetry.liveLongitude != 0.0) {
+                        liveTelemetry.liveLongitude
+                    } else loc.longitude
+                    val speed = if (isSelf && liveTelemetry.hasGpsFix) liveTelemetry.currentSpeedKmh else loc.speedKmh
+                    val tsMillis = if (isSelf && liveTelemetry.lastFixTimeMs > 0L) liveTelemetry.lastFixTimeMs else loc.timestampMs
+                    val tsLabel = if (tsMillis > 0L) timeFmt.format(Date(tsMillis)) else "No timestamp"
+                    val stateLabel = if (loc.trackingActive) "LIVE 15s" else "CHECKED OUT"
+                    val coordsDetail = buildString {
+                        if (loc.checkInLat != 0.0 || loc.checkInLng != 0.0) {
+                            append("In ${"%.4f".format(Locale.US, loc.checkInLat)},${"%.4f".format(Locale.US, loc.checkInLng)}")
+                        }
+                        if (loc.checkOutLat != 0.0 || loc.checkOutLng != 0.0) {
+                            if (isNotEmpty()) append(" • ")
+                            append("Out ${"%.4f".format(Locale.US, loc.checkOutLat)},${"%.4f".format(Locale.US, loc.checkOutLng)}")
+                        }
+                    }
+                    coveredUids += loc.userId
+                    add(
+                        NetworkMapPin(
+                            id = "staff_${loc.userId.ifBlank { loc.id }}",
+                            title = "${loc.employeeName.ifBlank { "Staff" }} (${loc.employeeId.ifBlank { "EMP" }})",
+                            subtitle = "$stateLabel • ${"%.1f".format(Locale.US, speed)} km/h • +${"%.2f".format(Locale.US, loc.gpsDistanceKm)} km • $tsLabel" +
+                                if (coordsDetail.isNotBlank()) " • $coordsDetail" else "",
+                            lat = pinLat,
+                            lng = pinLng,
+                            isAlert = speed > OVERSPEED_THRESHOLD_KMH,
+                            category = MapPinCategory.STAFF,
+                            timestampLabel = tsLabel,
+                            trackingActive = loc.trackingActive
+                        )
+                    )
+                }
+
+                // Fallback merge from checked-in (or focused) attendance records not yet in staff_locations
+                attendance.filter {
+                    (it.status == "CHECKED_IN" || it.userId == focusedStaffUid) &&
+                        it.userId !in coveredUids &&
+                        (isAdmin || it.userId == currentUserId)
+                }.take((10 - coveredUids.size).coerceAtLeast(1)).forEach { att ->
+                    val pinLat = att.liveLatitude.takeIf { it != 0.0 } ?: att.checkInLat
+                    val pinLng = att.liveLongitude.takeIf { it != 0.0 } ?: att.checkInLng
+                    val tsMillis = att.lastTelemetryAtMs.takeIf { it > 0L } ?: att.checkInTimeMs
+                    val tsLabel = if (tsMillis > 0L) timeFmt.format(Date(tsMillis)) else "Checked In"
+                    val totalOdo = att.startOdometerKm.toDouble() + att.gpsDistanceKm
+                    val speedAlert = att.maxSpeedKmh > OVERSPEED_THRESHOLD_KMH || att.lastSpeedKmh > OVERSPEED_THRESHOLD_KMH
+                    coveredUids += att.userId
+                    add(
+                        NetworkMapPin(
+                            id = "att_${att.userId}",
+                            title = "${att.employeeName} (${att.employeeId})",
+                            subtitle = "${if (att.status == "CHECKED_IN") "LIVE 15s" else att.status} • Odo ${"%.1f".format(Locale.US, totalOdo)} km • ${"%.1f".format(Locale.US, att.lastSpeedKmh)} km/h • $tsLabel",
+                            lat = pinLat,
+                            lng = pinLng,
+                            isAlert = speedAlert,
+                            category = MapPinCategory.STAFF,
+                            timestampLabel = tsLabel,
+                            trackingActive = att.status == "CHECKED_IN"
+                        )
+                    )
+                }
+            }
+
+            // 3. Customer complaint locations (new service tickets + legacy tickets)
+            if (filter == "ALL" || filter == "COMPLAINTS") {
+                serviceTickets.forEach { st ->
+                    add(
+                        NetworkMapPin(
+                            id = "svc_${st.id}",
+                            title = "Complaint ${st.ticketNumber.ifBlank { st.category }}: ${st.customerName.ifBlank { "Customer" }}",
+                            subtitle = "${st.status} • ${st.address.ifBlank { st.category }}" +
+                                if (st.assignedStaffName.isNotBlank()) " • Tech: ${st.assignedStaffName}" else "",
+                            lat = st.latitude,
+                            lng = st.longitude,
+                            isAlert = st.status !in listOf("CLOSED", "COMPLETED"),
+                            category = MapPinCategory.COMPLAINT
+                        )
+                    )
+                }
+                tickets.forEach { t ->
+                    add(
+                        NetworkMapPin(
+                            id = "ticket_${t.id}",
+                            title = "Ticket: ${t.title.ifBlank { t.category }}",
+                            subtitle = "${t.customerName.ifBlank { "Customer" }} • ${t.status}",
+                            lat = t.latitude,
+                            lng = t.longitude,
+                            isAlert = t.status != "COMPLETED",
+                            category = MapPinCategory.COMPLAINT
+                        )
+                    )
+                }
+            }
+
+            // 4. Technician service locations (Fiber cuts + dispatch offices)
+            if (filter == "ALL" || filter == "TECH") {
+                fiberCuts.forEach { cut ->
+                    add(
+                        NetworkMapPin(
+                            id = "cut_${cut.id}",
+                            title = "Tech Fiber Site: ${cut.routeSection}",
+                            subtitle = "${cut.technicianName.ifBlank { "Technician" }} • ${cut.cableType} • ${cut.coreColour} • ${cut.status}",
+                            lat = cut.latitude,
+                            lng = cut.longitude,
+                            isAlert = cut.status != "RESTORED",
+                            category = MapPinCategory.TECH_SERVICE
+                        )
+                    )
+                }
+                offices.filter { it.active }.forEach { office ->
+                    add(
+                        NetworkMapPin(
+                            id = "office_${office.officeKey}",
+                            title = "Service Hub: ${office.name}",
+                            subtitle = "${office.address} • ${office.radiusMeters.toInt()}m geofence",
+                            lat = office.latitude,
+                            lng = office.longitude,
+                            isAlert = false,
+                            category = MapPinCategory.OFFICE
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val validPins = remember(allPins) { allPins.filter { it.lat != 0.0 || it.lng != 0.0 } }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("field_map_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "OpenStreetMap Field Map",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${effectiveMode.label} • ${if (isAdmin) "All Staff (up to 10)" else "My Duty GPS"}, Complaints & Tech Sites",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onOpenOfflineMaps,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_offline_maps_button")
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Offline Maps (${packs.size})")
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!hasLocationPermission) {
+                    Button(
+                        onClick = onRequestLocationPermission,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("map_enable_gps_button")
+                    ) {
+                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Enable GPS")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            fetchCurrentLocation(
+                                context = context,
+                                onResult = { lat, lng, _ ->
+                                    oneShotLat = lat
+                                    oneShotLng = lng
+                                    gpsStatusNote = null
+                                },
+                                onError = { err -> gpsStatusNote = err }
+                            )
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("map_refresh_gps_button")
+                    ) {
+                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Refresh GPS")
+                    }
+                }
+                offlineMapRepo?.connectivityObserver?.let { obs ->
+                    val manual by obs.manualOfflineOverride.collectAsStateWithLifecycle()
+                    FilterChip(
+                        selected = manual == true,
+                        onClick = { obs.setManualOfflineOverride(if (manual == true) null else true) },
+                        label = { Text(if (manual == true) "Offline Mode ON" else "Test Offline") },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("field_map_toggle_offline")
+                    )
+                }
+            }
+            gpsStatusNote?.let { note ->
+                Spacer(Modifier.height(4.dp))
+                Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "ALL" to "All",
+                    "STAFF" to if (isAdmin) "Staff (${staffLocations.take(10).size})" else "My Status",
+                    "COMPLAINTS" to "Complaints",
+                    "TECH" to "Tech & Hubs",
+                    "GPS" to "My GPS"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = filter == key,
+                        onClick = { filter = key },
+                        label = { Text(label) },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("map_filter_${key.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        if (focusedTarget != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = NavyBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("focused_employee_tracking_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PersonPinCircle, contentDescription = null, tint = Saffron)
+                                Column {
+                                    Text(
+                                        text = "Tracking: ${focusedTarget.name} (${focusedTarget.employeeId})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IndianWhite
+                                    )
+                                    Text(
+                                        text = if (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0) {
+                                            "${"%.5f".format(Locale.US, focusedTarget.lat)}, ${"%.5f".format(Locale.US, focusedTarget.lng)} • ${"%.1f".format(Locale.US, focusedTarget.speedKmh)} km/h • +${"%.2f".format(Locale.US, focusedTarget.distanceKm)} km"
+                                        } else {
+                                            "No GPS fix recorded yet — Waiting for employee GPS"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Saffron
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = onClearFocusedStaff,
+                                modifier = Modifier.testTag("clear_focused_employee_button")
+                            ) {
+                                Text("Show All", color = IndianWhite)
+                            }
+                        }
+                        Text(
+                            text = "${if (focusedTarget.trackingActive) "LIVE ACTIVE SHIFT" else "LAST RECORDED GPS"} • Updated: ${focusedTarget.timestampLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IndianWhite.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            CorridorMapCard(
+                pins = validPins,
+                styleUrl = effectiveStyleUrl,
+                isOnline = isOnline,
+                hasOfflinePack = packs.any { it.completedResources > 0L },
+                attributionText = mapConfig.attributionText.ifBlank { "© OpenStreetMap contributors" },
+                centerLat = effectiveCenterLat,
+                centerLng = effectiveCenterLng,
+                initialZoom = if (focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0)) 15.0 else 11.0
+            )
+        }
+
+        if (validPins.isEmpty()) {
+            item {
+                EmptyStateView(
+                    icon = Icons.Default.LocationOn,
+                    title = "No GPS Telemetry Pins Yet",
+                    subtitle = "Enable GPS or capture coordinates while logging Attendance, Fiber Cuts, or Customer Complaints to see live pins."
+                )
+            }
+        } else {
+            items(validPins, key = { it.id }) { pin ->
+                val staffUidFromPin = when {
+                    pin.id.startsWith("staff_") -> pin.id.removePrefix("staff_")
+                    pin.id.startsWith("att_") -> pin.id.removePrefix("att_")
+                    else -> null
+                }
+                val isFocusedPin = staffUidFromPin != null && staffUidFromPin == focusedStaffUid
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isFocusedPin) NavyContainer else MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier
+                        .then(
+                            if (staffUidFromPin != null && isAdmin) {
+                                Modifier.clickable { onFocusStaff(staffUidFromPin) }
+                            } else Modifier
+                        )
+                        .testTag("map_pin_card_${pin.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val icon = when {
+                            pin.isAlert -> Icons.Default.Warning
+                            pin.category == MapPinCategory.MY_GPS -> Icons.Default.MyLocation
+                            pin.category == MapPinCategory.STAFF -> Icons.Default.PersonPinCircle
+                            pin.category == MapPinCategory.COMPLAINT -> Icons.Default.SupportAgent
+                            else -> Icons.Default.LocationOn
+                        }
+                        val tint = when {
+                            pin.isAlert -> Saffron
+                            pin.category == MapPinCategory.MY_GPS -> NavyBlue
+                            pin.category == MapPinCategory.STAFF -> IndianGreen
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = pin.category.label,
+                            tint = tint
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    pin.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StatusBadge(text = if (isFocusedPin) "TRACKING" else pin.category.label)
+                            }
+                            Text(
+                                pin.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${"%.5f".format(Locale.US, pin.lat)}, ${"%.5f".format(Locale.US, pin.lng)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

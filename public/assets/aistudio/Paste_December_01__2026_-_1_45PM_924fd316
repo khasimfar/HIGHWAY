@@ -1,0 +1,1060 @@
+# **Complete application development specification**
+
+
+
+Requirements confirmed
+
+Android + Web Admin
+
+
+
+Your project will be a synchronized business management system with three user roles:
+
+1. **Admin:** Complete control over tickets, employees, attendance, salary, invoices, estimates and approvals.
+2. **Employee:** Attendance, ticket pickup, site work, photographs, customer signatures and salary requests.
+3. **Customer:** Raise service tickets, track progress, view approved estimates and invoices, and sign completed work reports.
+
+The application will have one shared Firebase backend so that changes made by an employee, customer or admin synchronize across the system in real time.
+
+## **1. Recommended technology architecture**
+
+| Component             | Technology                |
+| --------------------- | ------------------------- |
+| Android application   | Flutter                   |
+| Admin web panel       | React / Next.js           |
+| Backend               | Firebase                  |
+| Database              | Cloud Firestore           |
+| Login and roles       | Firebase Authentication   |
+| Photo and PDF storage | Firebase Storage          |
+| Push notifications    | Firebase Cloud Messaging  |
+| Backend operations    | Firebase Cloud Functions  |
+| GPS attendance        | Android location services |
+| PDF documents         | PDF generation library    |
+| APK generation        | Flutter + Android Gradle  |
+
+**Important:** Google AI Studio will be used to generate and develop the application code. The Android APK will then be built and signed using the Android build toolchain. Firebase, rather than AI Studio itself, will handle production data synchronization.
+
+Google AI Studio currently supports native Android development using Kotlin and Jetpack Compose, as well as React-based web applications. I recommend using these native options rather than forcing both platforms into one project. Create two applications connected to the same Firebase project.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://ai.google.dev\&sz=32)
+
+Google AI+1
+
+
+
+# **2. Complete functional specification**
+
+## **A. Application screens**
+
+[Field Service Management and Maintenance | VIENNA Advantage](https://images.openai.com/static-rsc-4/RbTgKDYQKJYuHMO0zRsLcBuZkrbPl2OlmHb2fKBUXKO_JKkv9KDNhPZPfjTb--CSL_Ka6rKLJ7wBHDSReVo8dY-K8_dqeFOwpSHYa4R8r0msJMvFXwKQNpgHsbZjdfbnjI_w5O_277AFBO-pYo7lTrPjHrYZXAQgydiVEgmCaCk?purpose=inline)
+
+**Android application**
+
+- Login and registration
+- Role-based dashboard
+- Ticket management
+- Attendance and GPS
+- Camera and photo capture
+- Customer digital signature
+- Estimates and invoices
+- Salary and payment requests
+- Notifications
+- Profile and settings
+
+[Zaryz Solutions LLP](https://images.openai.com/static-rsc-4/756-QnpsKilWbNkakmFY5olzqNGr-5Bq1DEBOqSot_8xDb55BUwFtcSGK31tiq70pIZkEgHwIv0zcSJyClK3_6O1GfHjF3OWFelL6xvIVqMpH-d6Fwq8uF5m9gYpLXpCgzCGzr38i11eMJSuaGg6GY1VpMExhUtpgWts3dy2vtI?purpose=inline)
+
+**Admin web panel**
+
+- Business dashboard
+- Employee management
+- Customer management
+- Ticket monitoring and assignment
+- Live attendance monitoring
+- Two-office GPS configuration
+- Salary management
+- Payment approval
+- Estimation and invoice approval
+- PDF sharing
+- Reports and audit history
+
+## **B. Ticket workflow**
+
+1. **Customer raises ticket**
+
+   Customer enters issue details, location and contact information.
+2. **Automatic notifications**
+
+   Admin, all employees and the customer receive appropriate alerts.
+3. **Employee availability**
+
+   System displays employees currently checked in at either office or a customer site.
+4. **Self-pickup ticket**
+
+   Any eligible employee can claim an available ticket. Use a server-side transaction to prevent two employees claiming the same ticket.
+5. **Work begins**
+
+   Employee captures before-work photographs using the camera.
+6. **Work completion**
+
+   Employee captures after-work photographs and obtains the customer's digital signature.
+7. **Admin verification**
+
+   Admin reviews the work and approves closure.
+8. **PDF delivery**
+
+   Generate the signed work report. Only authorized admin accounts can share the PDF with the customer.
+
+Ticket statuses:
+
+`New → Available → Assigned → In Progress → Completed – Pending Admin Approval → Closed`
+
+Additional statuses: `On Hold`, `Cancelled`, `Reopened`.
+
+## **C. Attendance and GPS rules**
+
+Two office locations must be configured by the admin.
+
+| Attendance option | Required behavior                 |
+| ----------------- | --------------------------------- |
+| Office 1          | Validate GPS radius               |
+| Office 2          | Validate GPS radius               |
+| Customer Site     | Validate ticket/site location     |
+| Check-in          | Save time and coordinates         |
+| Check-out         | Save time and coordinates         |
+| Outside geofence  | Reject or require admin exception |
+
+Admin can configure each office's GPS coordinates and permitted radius, for example 100 metres.
+
+Employee must select Office 1, Office 2 or Customer Site before checking in.
+
+**Important:** Use location permission only for attendance and relevant ticket work. Do not continuously track employees in the background without an explicit business policy and appropriate consent.
+
+## **D. Salary calculation**
+
+Daily fixed salary formula:
+
+\\[ \text{Salary}=\text{Approved Working Days}\times\text{Daily Wage} \\]
+
+Example:
+
+| Description           | Amount  |
+| --------------------- | ------- |
+| Daily wage            | ₹700    |
+| Approved working days | 26      |
+| Monthly salary        | ₹18,200 |
+
+Admin can configure daily wages separately for every employee. Define paid leave, half-day, holidays, overtime and deductions as configurable payroll rules. Payment requests require admin approval.
+
+## **E. Document approval workflow**
+
+**Estimation**
+
+Approval required
+
+Employee/Admin creates estimate → Admin approves → PDF generated → Admin shares with customer.
+
+**Invoice**
+
+Approval required
+
+Employee/Admin creates invoice → Admin approves → PDF generated → Admin shares with customer.
+
+**Work completion report**
+
+Signature required
+
+Employee completes work → Customer signs → Admin verifies → PDF generated → Admin shares.
+
+# **3. Master Google AI Studio development prompt**
+
+Copy the following prompt into Google AI Studio Build mode. Start by selecting **Android**.
+
+# PROJECT: SMART FIELD SERVICE MANAGEMENT SYSTEM
+
+Build a complete, professional, production-oriented native Android application for a service business.
+
+Application name: Smart Service Management
+
+Platform: Native Android APK\
+Language: Kotlin\
+UI framework: Jetpack Compose\
+Architecture: MVVM with Repository pattern\
+Backend: Firebase\
+Database: Cloud Firestore\
+Authentication: Firebase Authentication\
+File storage: Firebase Storage\
+Push notifications: Firebase Cloud Messaging\
+Server operations: Firebase Cloud Functions
+
+IMPORTANT: This must be a fully functional application, not just a UI prototype. Every button, form, approval, workflow and database operation must work.
+
+## 1. USER ROLES
+
+Implement three roles:
+
+ADMIN:
+
+- Full application access.
+- Create and manage employees.
+- Create and manage customers.
+- View all tickets.
+- Approve and reject ticket completion.
+- Monitor employee attendance.
+- Configure two office GPS locations.
+- Configure daily employee salaries.
+- Approve employee payment requests.
+- Create and approve invoices and estimates.
+- Generate and share customer PDFs.
+- Manage notifications and reports.
+
+EMPLOYEE:
+
+- View personal dashboard.
+- Check in and check out.
+- Select Office 1, Office 2 or Customer Site.
+- View available tickets.
+- Pick up available tickets.
+- Update ticket progress.
+- Capture work photographs.
+- Obtain customer digital signatures.
+- Submit completed tickets.
+- View daily wage and salary history.
+- Request salary payments.
+- Create estimates and invoices subject to admin approval.
+
+CUSTOMER:
+
+- Register and log in.
+- Raise service tickets.
+- Upload issue photographs using the camera only.
+- Track ticket status.
+- View admin-approved estimates and invoices.
+- View shared completion reports.
+- Provide digital signature when work is completed.
+- Receive ticket notifications.
+
+Enforce permissions in Firebase Security Rules and server-side functions, not only in the UI.
+
+## 2. LOGIN AND SECURITY
+
+Implement:
+
+- Phone/email authentication.
+- Secure login and logout.
+- Admin-controlled employee registration.
+- Customer registration.
+- Role-based dashboards.
+- Password recovery.
+- Session management.
+- Account activation and suspension.
+- Server-verified role permissions.
+
+Never allow users to select or assign themselves an admin role.
+
+## 3. TICKET MANAGEMENT
+
+Create a ticket management module.
+
+Ticket fields:
+
+- Unique ticket number.
+- Customer ID.
+- Customer name.
+- Phone number.
+- Address.
+- GPS coordinates.
+- Problem title.
+- Problem description.
+- Priority.
+- Category.
+- Created timestamp.
+- Assigned employee.
+- Ticket status.
+- Before-work photographs.
+- After-work photographs.
+- Work description.
+- Customer signature.
+- Completion timestamp.
+- Admin approval status.
+
+Ticket workflow:\
+NEW → AVAILABLE → ASSIGNED → IN PROGRESS → COMPLETED_PENDING_APPROVAL → CLOSED.
+
+Also support:\
+ON_HOLD, CANCELLED and REOPENED.
+
+Customers can raise tickets.
+
+When a ticket is raised:
+
+- Notify all admins.
+- Notify all active employees.
+- Notify the relevant customer.
+- Show the ticket in the admin dashboard.
+- Show the ticket in the employee available-ticket list.
+
+Employees can self-pick available tickets only when eligible and checked in.
+
+Use a Firestore transaction or callable Cloud Function to guarantee that only one employee can claim a ticket.
+
+After pickup, remove the ticket from other employees' available lists.
+
+Employees cannot directly close tickets. Completion requires customer signature and admin approval.
+
+## 4. CAMERA-ONLY PHOTO CAPTURE
+
+Implement Android CameraX.
+
+Requirements:
+
+- Enable camera capture.
+- Do not implement gallery selection.
+- Do not implement image picker.
+- Do not allow users to upload existing gallery photographs.
+- Capture before-work photographs.
+- Capture after-work photographs.
+- Store captured images in Firebase Storage.
+- Associate photographs with ticket ID, employee ID, timestamp and capture stage.
+- Display captured photographs in the ticket history.
+
+Request only the necessary Android camera permission.
+
+Do not provide a gallery fallback.
+
+## 5. CUSTOMER DIGITAL SIGNATURE
+
+Create a signature canvas using Jetpack Compose.
+
+Customer must:
+
+- Sign using finger or stylus.
+- See the signature before submission.
+- Confirm that the work is completed.
+- Submit the signature.
+
+Save the signature image securely in Firebase Storage.
+
+Record:
+
+- Customer ID.
+- Ticket ID.
+- Signature timestamp.
+- Employee ID.
+- Ticket completion statement.
+- Signature storage reference.
+
+Do not allow employees to forge or substitute customer signatures.
+
+## 6. PDF COMPLETION REPORT
+
+Generate a professional PDF containing:
+
+- Company name and logo.
+- Ticket number.
+- Customer details.
+- Service location.
+- Employee details.
+- Work description.
+- Before-work photographs.
+- After-work photographs.
+- Customer signature.
+- Completion date and time.
+- Admin approval details.
+
+Only authorized admin users can distribute the final report to customers.
+
+Employees and customers must not receive unauthorized PDF-sharing privileges.
+
+Store PDFs in Firebase Storage with protected access.
+
+Use short-lived secure download links or an authenticated document-viewing mechanism.
+
+## 7. GPS ATTENDANCE AND TWO OFFICES
+
+Create an attendance module with two configurable office locations.
+
+Admin must be able to configure:
+
+- Office 1 name.
+- Office 1 latitude and longitude.
+- Office 1 geofence radius.
+- Office 2 name.
+- Office 2 latitude and longitude.
+- Office 2 geofence radius.
+
+Employee attendance workflow:
+
+1. Select Office 1, Office 2 or Customer Site.
+2. Request device location.
+3. Obtain current GPS coordinates.
+4. Validate the selected location against the configured geofence.
+5. Permit check-in only when validation succeeds.
+6. Record check-in timestamp and location.
+7. Record check-out timestamp and location.
+
+For Customer Site attendance, validate against the relevant ticket location and its configured permitted radius.
+
+Attendance records must include:
+
+- Employee ID.
+- Attendance date.
+- Location type.
+- Office or ticket ID.
+- Check-in time.
+- Check-out time.
+- GPS coordinates.
+- Geofence validation result.
+- Admin correction history.
+
+Do not continuously track employees outside attendance and authorized work activity.
+
+Use server-side validation wherever possible. Clearly flag mock-location or suspicious GPS results and provide an admin exception workflow.
+
+## 8. EMPLOYEE SALARY
+
+Implement daily fixed salary.
+
+Admin can configure each employee's daily wage.
+
+Formula:
+
+Salary = Approved Working Days × Employee Daily Wage.
+
+Implement:
+
+- Daily attendance calculation.
+- Monthly salary summaries.
+- Paid days.
+- Unpaid leave.
+- Half-day configuration.
+- Holidays.
+- Overtime configuration.
+- Deductions.
+- Salary adjustments.
+- Payment history.
+
+Employees can submit payment requests.
+
+Admin can approve or reject payment requests.
+
+Store approval history, payment reference and payment date.
+
+Prevent duplicate payments for the same approved salary period.
+
+## 9. ESTIMATION MANAGEMENT
+
+Create estimation module.
+
+Fields:
+
+- Estimate number.
+- Customer details.
+- Ticket reference.
+- Item description.
+- Quantity.
+- Unit price.
+- Labour charges.
+- Additional charges.
+- Discount.
+- Tax rate.
+- Grand total.
+- Terms and conditions.
+- Validity date.
+- Created by.
+- Approval status.
+
+Calculate totals automatically.
+
+Workflow:\
+DRAFT → PENDING_ADMIN_APPROVAL → APPROVED or REJECTED → SHARED_WITH_CUSTOMER.
+
+Only admin can approve and share estimates.
+
+Generate professional PDF estimates.
+
+## 10. INVOICE MANAGEMENT
+
+Create invoice module.
+
+Fields:
+
+- Invoice number.
+- Customer details.
+- Ticket reference.
+- Item descriptions.
+- Quantity.
+- Rate.
+- Labour charges.
+- Tax.
+- Discount.
+- Total.
+- Paid amount.
+- Balance.
+- Due date.
+- Payment status.
+
+Support:
+
+- Draft invoices.
+- Admin approval.
+- Approved invoices.
+- Shared invoices.
+- Partially paid invoices.
+- Paid invoices.
+- Overdue invoices.
+
+Only admin can approve and share invoices.
+
+Use configurable tax settings. Do not assume a tax rate.
+
+## 11. PUSH NOTIFICATIONS
+
+Implement Firebase Cloud Messaging.
+
+Send notifications for:
+
+- New ticket.
+- Ticket assigned.
+- Ticket picked up.
+- Work started.
+- Work completed.
+- Admin approval.
+- Ticket reopened.
+- Estimate created.
+- Estimate approved or rejected.
+- Invoice created.
+- Invoice approved.
+- Payment request.
+- Payment approved or rejected.
+- Attendance exceptions.
+
+Notify relevant admins, employees and customers according to their roles and permissions.
+
+Implement notification channels:
+
+- Tickets.
+- Attendance.
+- Payments.
+- Invoices.
+- Estimates.
+- General alerts.
+
+Enable sound and high-importance notification channels for important ticket alerts.
+
+Support notification tap navigation to the corresponding record.
+
+Do not promise alarms when Android or user settings have disabled notification permissions.
+
+## 12. FIREBASE DATABASE
+
+Create structured Firestore collections:
+
+users\
+employees\
+customers\
+offices\
+tickets\
+attendance\
+salary_settings\
+salary_records\
+payment_requests\
+estimates\
+invoices\
+notifications\
+company_settings\
+audit_logs\
+documents
+
+Use unique document IDs and server timestamps.
+
+Use real-time Firestore listeners for dashboards and ticket status.
+
+Enable offline persistence where appropriate.
+
+Synchronize pending offline changes when connectivity returns.
+
+Prevent duplicate ticket claims, duplicate payments and duplicate invoice approvals.
+
+## 13. ADMIN DASHBOARD
+
+Create an attractive dashboard with:
+
+- Total tickets.
+- New tickets.
+- In-progress tickets.
+- Completed tickets.
+- Pending admin approvals.
+- Employees currently checked in.
+- Office-wise attendance.
+- Customer-site attendance.
+- Pending salary requests.
+- Monthly salary total.
+- Pending estimates.
+- Pending invoices.
+- Payment summaries.
+
+Add search, filters, date selection and export options.
+
+## 14. USER INTERFACE
+
+Design a modern, professional business application.
+
+Use:
+
+- Material 3.
+- Professional blue and white theme.
+- Clean typography.
+- Responsive layouts.
+- Simple navigation.
+- Accessible forms.
+- Loading indicators.
+- Empty states.
+- Error messages.
+- Confirmation dialogs.
+- Clear status indicators.
+
+All screens must work on different Android screen sizes.
+
+## 15. AUDIT AND DATA PROTECTION
+
+Create an immutable audit history for important actions.
+
+Record:
+
+- User ID.
+- Role.
+- Action.
+- Record ID.
+- Timestamp.
+- Relevant changes.
+
+Apply Firebase Security Rules with least-privilege access.
+
+Use Firebase App Check.
+
+Never store secret API keys in the APK.
+
+Validate all critical financial and ticket operations on the server.
+
+Protect customer signatures, photographs, salary records and invoices.
+
+## 16. REQUIRED DELIVERABLES
+
+Generate:
+
+1. Complete Kotlin Android project.
+2. Jetpack Compose UI screens.
+3. MVVM architecture.
+4. Firebase configuration.
+5. Firestore database schema.
+6. Firestore Security Rules.
+7. Cloud Functions.
+8. Firebase Storage security rules.
+9. Firebase Cloud Messaging integration.
+10. CameraX implementation.
+11. GPS geofencing.
+12. PDF generation.
+13. Customer digital signature.
+14. Testing and error handling.
+15. Android APK build configuration.
+
+Do not generate a static demonstration.
+
+Do not use hardcoded fake data in production screens.
+
+Do not leave buttons non-functional.
+
+Build features in logical modules, verify compilation and fix errors before moving to the next module.
+
+Start by creating the complete project structure and authentication, then implement the ticket workflow, attendance, salary, documents, notifications and reports.
+
+Finally, build a debug APK for testing and prepare a signed release APK or Android App Bundle for distribution.
+
+# **4. Admin web panel development prompt**
+
+After generating the Android project, create a **new Google AI Studio Build project** and select Web.
+
+Use the following prompt:
+
+# PROJECT: SMART SERVICE MANAGEMENT – ADMIN WEB PANEL
+
+Build a complete responsive web-based admin panel for the Smart Service Management Android application.
+
+TECHNOLOGY:
+
+- React.
+- TypeScript.
+- Responsive web design.
+- Firebase Authentication.
+- Cloud Firestore.
+- Firebase Storage.
+- Firebase Cloud Functions.
+- Firebase Cloud Messaging.
+
+IMPORTANT:\
+Connect to the EXACT SAME Firebase project used by the Android application. Do not create a separate database.
+
+## ADMIN LOGIN
+
+- Secure admin login.
+- Role-based authorization.
+- Admin account management.
+- Session management.
+- Password recovery.
+- Never allow public registration to create admin accounts.
+
+## DASHBOARD
+
+Display:
+
+- Total tickets.
+- New tickets.
+- Available tickets.
+- Assigned tickets.
+- In-progress tickets.
+- Completed tickets.
+- Pending approvals.
+- Total customers.
+- Total employees.
+- Employees currently checked in.
+- Office 1 attendance.
+- Office 2 attendance.
+- Customer-site attendance.
+- Pending payment requests.
+- Monthly salary expenses.
+- Pending estimates.
+- Pending invoices.
+
+All dashboard information must update in real time.
+
+## EMPLOYEE MANAGEMENT
+
+- Create employees.
+- Edit employee profiles.
+- Activate/deactivate employees.
+- Assign daily salary.
+- View attendance.
+- View employee ticket history.
+- View payment history.
+- Approve employee payment requests.
+
+## CUSTOMER MANAGEMENT
+
+- Create and edit customer profiles.
+- View customer contact details.
+- View customer ticket history.
+- View estimates and invoices.
+- View completed work reports.
+
+## TICKET MANAGEMENT
+
+- View every ticket.
+- Search ticket number and customer.
+- Filter by employee, date, priority and status.
+- View ticket photographs.
+- View customer signatures.
+- Assign and reassign employees.
+- View employee pickup history.
+- Approve or reject completed tickets.
+- Reopen closed tickets with an audit reason.
+
+## ATTENDANCE MANAGEMENT
+
+Configure exactly two default office locations.
+
+For each office:
+
+- Name.
+- Address.
+- Latitude.
+- Longitude.
+- Geofence radius.
+- Active/inactive status.
+
+View employee check-ins and check-outs on a map.
+
+Filter by:
+
+- Employee.
+- Office.
+- Customer site.
+- Date.
+- Attendance status.
+
+Provide an authorized correction facility with mandatory reasons and audit records.
+
+## SALARY MANAGEMENT
+
+- Set individual daily wages.
+- Automatically calculate salary using approved attendance.
+- Configure paid and unpaid leave.
+- Configure half-day rules.
+- View monthly salary summaries.
+- View payment requests.
+- Approve/reject requests.
+- Record payment references.
+- Export salary reports.
+
+## ESTIMATES
+
+- Create estimates.
+- Edit draft estimates.
+- Add products and labour.
+- Calculate tax and totals.
+- Approve/reject estimates.
+- Generate PDF.
+- Share approved estimates with customers.
+
+## INVOICES
+
+- Create invoices.
+- Calculate totals automatically.
+- Record payments.
+- Track pending balances.
+- Approve/reject invoices.
+- Generate PDF invoices.
+- Share approved invoices with customers.
+
+## NOTIFICATIONS
+
+- View all notifications.
+- Send relevant announcements.
+- View delivery status.
+- Manage notification categories.
+- Send ticket alerts to employees and customers.
+
+## REPORTS
+
+Generate:
+
+- Daily ticket report.
+- Monthly ticket report.
+- Employee attendance report.
+- Office-wise attendance report.
+- Employee salary report.
+- Customer-wise ticket report.
+- Estimate report.
+- Invoice report.
+- Payment report.
+
+Support PDF and Excel export.
+
+## SECURITY
+
+- Admin-only access.
+- Role-based permission enforcement.
+- Firebase Security Rules.
+- Secure file access.
+- Server-side approval verification.
+- Audit logs for financial and administrative changes.
+
+## DESIGN
+
+Create a professional enterprise dashboard with:
+
+- Left navigation sidebar.
+- Top navigation bar.
+- Summary cards.
+- Tables with pagination.
+- Search and filters.
+- Charts.
+- Responsive mobile and desktop layouts.
+- Professional blue and white business theme.
+
+All operations must connect to Firebase and synchronize with the Android application in real time.
+
+Implement working functionality rather than static sample screens.
+
+Build and test all pages, database operations, approval workflows and permissions.
+
+# **5. Firebase database structure**
+
+Use this structure for both applications.
+
+**Firebase / Firestore**
+
+**users**
+
+Login, roles and permissions
+
+**employees**
+
+Employee profiles and daily wages
+
+**customers**
+
+Customer profiles
+
+**offices**
+
+Two office GPS configurations
+
+**tickets**
+
+Ticket records and assignment
+
+**attendance**
+
+Office and site check-in/out
+
+**salary_records**
+
+Daily and monthly calculations
+
+**payment_requests**
+
+Employee payment approvals
+
+**estimates**
+
+Estimate and approval records
+
+**invoices**
+
+Invoice and payment records
+
+**notifications**
+
+User notification history
+
+**documents**
+
+PDF and signature references
+
+**audit_logs**
+
+Administrative activity history
+
+## **6. Critical business rules**
+
+These rules should not be skipped during development.
+
+| Feature        | Mandatory rule                           |
+| -------------- | ---------------------------------------- |
+| Ticket pickup  | First successful server transaction wins |
+| Ticket closing | Customer signature + admin approval      |
+| Gallery        | No gallery picker or gallery upload      |
+| Photos         | Camera capture only                      |
+| Attendance     | GPS and geofence validation              |
+| Salary         | Daily wage × approved payable days       |
+| Payment        | Admin approval required                  |
+| Estimate       | Admin approval before sharing            |
+| Invoice        | Admin approval before sharing            |
+| Customer PDF   | Admin-controlled sharing                 |
+| Notifications  | Role-based push notifications            |
+| Data           | One shared Firebase backend              |
+
+**Security note:** Firestore Security Rules alone cannot establish that a phone's GPS coordinates are genuine. Add server-side validation, Android mock-location detection, and audit flags. GPS should be treated as evidence, not an absolute guarantee.
+
+# **7. How to build your application in Google AI Studio**
+
+1. **Open Google AI Studio**
+
+   [Open Google AI Studio Build](https://aistudio.google.com/apps?utm_source=chatgpt.com)
+2. **Create Android project**
+
+   Select Android, then paste the Android master prompt above. Allow Firebase integration when prompted.
+3. **Configure Firebase**
+
+   [Open Firebase Console](https://console.firebase.google.com/?utm_source=chatgpt.com)
+
+   Create or select one Firebase project. Enable Authentication, Firestore, Storage and Cloud Messaging.
+4. **Create admin web panel**
+
+   Start a separate Web project in AI Studio. Paste the admin panel prompt and connect it to the same Firebase project.
+5. **Deploy backend**
+
+   Deploy Cloud Functions, Firestore rules and Storage rules. Configure notification triggers and test role permissions.
+6. **Build Android APK**
+
+   Compile the Android project, resolve errors, create a signed release APK and retain a secure copy of the signing key.
+7. **Test and launch**
+
+   Install the APK on employee phones, test the admin panel and verify real-time synchronization.
+
+Official references:
+
+- [Google AI Studio Build documentation](https://ai.google.dev/gemini-api/docs/aistudio-build-mode?authuser=467\&utm_source=chatgpt.com)
+- [Firebase integration with AI Studio](https://firebase.google.com/docs/ai-assistance/ai-studio-integration?hl=en\&utm_source=chatgpt.com)
+- [Firestore offline synchronization](https://firebase.google.com/docs/firestore/manage-data/enable-offline?utm_source=chatgpt.com)
+- [Google's Android development announcement](https://developers.googleblog.com/build-full-stack-android-apps-with-gemini-in-google-ai-studio/?utm_source=chatgpt.com)
+
+**Technology correction:** For this Google AI Studio native Android workflow, use Kotlin and Jetpack Compose, not Flutter. The separate admin panel uses React.
+
+# **8. Final testing checklist**
+
+Before launching, verify these scenarios:
+
+**Application acceptance testing**
+
+0/18 passed
+
+Admin can log in and manage all modules
+
+Employee can check in at Office 1
+
+Employee can check in at Office 2
+
+Customer-site GPS validation works
+
+Gallery selection is unavailable
+
+Camera captures and uploads photographs
+
+Customer signature is saved correctly
+
+Only one employee can claim a ticket
+
+Admin receives new-ticket notification
+
+Employees receive new-ticket notification
+
+Daily salary calculates correctly
+
+Admin can approve payment requests
+
+Estimate and invoice approval works
+
+Customer receives approved PDF
+
+Unauthorized users cannot access private documents
+
+Android and web data synchronize correctly
+
+Offline changes synchronize when internet returns
+
+Release APK installs and runs correctly
+
+Reset checklist
+
+# **9. Three final business details**
+
+Before making the production-ready database and final app configuration, I need three details.
+
+**1. What is your company name?**
+
+**2. Office 1 address**
+
+**3. Office 2 address**
+
+**Currency**
+
+INR – Indian Rupee (₹)
+
+USD – US Dollar ($)
+
+Other – configurable
+
+**Application language**
+
+English
+
+English + Hindi
+
+English + Telugu
+
+English + Hindi + Telugu
+
+Save company configuration
+
+My recommendation: Build the Android application and admin web panel together as one business system, with one Firebase backend and strict admin approval controls. This will make ticket handling, employee attendance, salary and customer billing much easier to manage.
