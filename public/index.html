@@ -159,6 +159,61 @@
         </div>
       </div>
 
+      <div id="adminCustomerQrCard" class="card hidden">
+        <div class="section-head">
+          <div>
+            <h3>Customer Portal QR Codes — OTP Ticket Portal (Admin)</h3>
+            <p class="muted">Generate a unique QR code per customer opening <code>tickets.anamnetworks.com/customer.html</code> with Mobile OTP login. Regenerate or deactivate anytime.</p>
+          </div>
+          <span id="adminCustomerQrCountPill" class="pill">0 customers</span>
+        </div>
+        <form id="adminCustomerQrForm" class="support-form">
+          <div class="form-grid">
+            <div>
+              <label for="custQrNameInput">Customer Name *</label>
+              <input id="custQrNameInput" type="text" required placeholder="e.g. Anil Sharma" />
+            </div>
+            <div>
+              <label for="custQrMobileInput">Registered Mobile Number *</label>
+              <input id="custQrMobileInput" type="tel" required placeholder="10-digit mobile for OTP" />
+            </div>
+            <div>
+              <label for="custQrIdInput">Customer ID (optional)</label>
+              <input id="custQrIdInput" type="text" placeholder="Auto-generated if blank" />
+            </div>
+            <div>
+              <label for="custQrServiceIdInput">Service ID / Broadband ID</label>
+              <input id="custQrServiceIdInput" type="text" placeholder="e.g. BB-90881" />
+            </div>
+            <div>
+              <label for="custQrAddressInput">Service Address</label>
+              <input id="custQrAddressInput" type="text" placeholder="Flat / Street / Landmark" />
+            </div>
+            <div>
+              <label for="custQrEmailInput">Customer Email (optional)</label>
+              <input id="custQrEmailInput" type="email" placeholder="customer@example.com" />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button id="generateCustomerPortalQrBtn" class="btn btn-primary" type="submit">Generate Customer QR</button>
+            <button id="refreshCustomerQrListBtn" class="btn btn-outline" type="button">Refresh Customers</button>
+          </div>
+        </form>
+        <div id="adminCustQrPreviewBox" class="admin-cust-qr-preview hidden">
+          <canvas id="adminCustQrCanvas" width="180" height="180" aria-label="Customer Portal QR"></canvas>
+          <div style="flex:1 1 260px;">
+            <strong id="adminCustQrTitle">Customer QR Ready</strong>
+            <div id="adminCustQrMeta" class="muted" style="margin:4px 0 8px;"></div>
+            <div class="form-actions">
+              <button id="downloadCustQrPngBtn" class="btn btn-primary" type="button">Download QR PNG</button>
+              <button id="printCustQrBtn" class="btn btn-green" type="button">Print QR Card</button>
+              <a id="openCustQrPortalLink" class="btn btn-outline" href="/customer.html" target="_blank" rel="noopener">Open Portal</a>
+            </div>
+          </div>
+        </div>
+        <div id="adminCustomerQrList" class="stack-list" style="margin-top:12px;"></div>
+      </div>
+
       <div class="card">
         <div class="section-head">
           <div>

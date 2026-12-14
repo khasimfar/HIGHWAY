@@ -34,6 +34,14 @@ export {
   getTicketEmailNotificationStatus,
 } from "./ticketEmail";
 export { inboundEmailToServiceTicket } from "./inboundEmail";
+export {
+  manageCustomerQr,
+  verifyCustomerQrToken,
+  verifyCustomerQrPhoneChallenge,
+  claimCustomerQrSession,
+  submitCustomerPortalTicket,
+  getCustomerPortalTickets,
+} from "./customerPortal";
 
 /**
  * Triggered on new service_tickets document creation:
@@ -60,7 +68,7 @@ export const onServiceTicketCreated = onDocumentCreated(
       console.error("[onServiceTicketCreated] Email dispatch error:", emailErr);
     }
 
-    if ((data.status === "AVAILABLE" || data.status === "NEW") && !data.assignedStaffUid) {
+    if ((data.status === "AVAILABLE" || data.status === "NEW" || data.status === "OPEN") && !data.assignedStaffUid) {
       await db.collection("customer_notifications").add({
         targetUid: "STAFF_BROADCAST",
         targetRole: "STAFF",

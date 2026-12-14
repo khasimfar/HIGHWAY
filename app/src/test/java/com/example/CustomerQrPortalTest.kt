@@ -1,0 +1,143 @@
+package com.example
+
+import android.net.Uri
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.example.data.CustomerQrDirectoryItem
+import com.example.data.CustomerServiceCategory
+import com.example.data.DomainAppLinkRouter
+import com.example.data.UserProfile
+import com.example.ui.modules.QrAccessScreen
+import com.example.ui.theme.HighwayEyeTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class CustomerQrPortalTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `customer portal qr urls resolve to CUSTOMER_QR_PORTAL`() {
+        assertEquals(
+            "CUSTOMER_QR_PORTAL",
+            DomainAppLinkRouter.resolveRouteFromUri(
+                Uri.parse("https://tickets.anamnetworks.com/customer.html?qt=abc123")
+            )
+        )
+        assertEquals(
+            "CUSTOMER_QR_PORTAL",
+            DomainAppLinkRouter.resolveRouteFromUri(
+                Uri.parse("https://tickets.anamnetworks.com/customer?qt=abc123")
+            )
+        )
+        assertEquals(
+            "CUSTOMER_QR_PORTAL",
+            DomainAppLinkRouter.resolveRouteFromRawQr("https://tickets.anamnetworks.com/customer.html?qt=tok_999")
+        )
+        assertEquals(
+            "CUSTOMER_QR_PORTAL",
+            DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com/customer?qt=tok_999")
+        )
+    }
+
+    @Test
+    fun `all 7 customer portal complaint categories map cleanly`() {
+        assertEquals(CustomerServiceCategory.INTERNET_NOT_WORKING, CustomerServiceCategory.fromLabel("Internet Not Working"))
+        assertEquals(CustomerServiceCategory.SLOW_INTERNET, CustomerServiceCategory.fromLabel("Slow Internet"))
+        assertEquals(CustomerServiceCategory.FREQUENT_DISCONNECTION, CustomerServiceCategory.fromLabel("Frequent Disconnection"))
+        assertEquals(CustomerServiceCategory.ROUTER_PROBLEM, CustomerServiceCategory.fromLabel("Router Problem"))
+        assertEquals(CustomerServiceCategory.FIBER_CABLE_CUT, CustomerServiceCategory.fromLabel("Fiber Cable Damage"))
+        assertEquals(CustomerServiceCategory.WIFI_PROBLEM, CustomerServiceCategory.fromLabel("Wi-Fi Problem"))
+        assertEquals(CustomerServiceCategory.OTHER_COMPLAINTS, CustomerServiceCategory.fromLabel("Other"))
+    }
+
+    @Test
+    fun `qr access screen shows customer portal qr generator only for admin and submits details`() {
+        val admin = UserProfile(
+            id = "adm1",
+            userId = "adm1",
+            name = "Admin User",
+            role = "ADMIN",
+            employeeId = "ADM-01",
+            active = true
+        )
+        var capturedName = ""
+        var capturedMobile = ""
+        var capturedServiceId = ""
+
+        composeRule.setContent {
+            HighwayEyeTheme {
+                QrAccessScreen(
+                    profile = admin,
+                    customers = emptyList(),
+                    onVerifyCustomerQr = { Result.success(null) },
+                    onSignOut = {},
+                    customerQrDirectory = listOf(
+                        CustomerQrDirectoryItem(
+                            docId = "cust_1",
+                            customerId = "CUST-101",
+                            name = "Ramesh Kumar",
+                            maskedMobile = "+91 ******3210",
+                            serviceId = "BB-9001",
+                            qrStatus = "ACTIVE"
+                        )
+                    ),
+                    onGenerateCustomerPortalQr = { name, mobile, _, serviceId, _, _ ->
+                        capturedName = name
+                        capturedMobile = mobile
+                        capturedServiceId = serviceId
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_customer_qr_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_cust_qr_name_input").performScrollTo().performTextInput("Suresh Patel")
+        composeRule.onNodeWithTag("admin_cust_qr_mobile_input").performScrollTo().performTextInput("9876543210")
+        composeRule.onNodeWithTag("admin_cust_qr_service_id_input").performScrollTo().performTextInput("BB-555")
+        composeRule.onNodeWithTag("admin_cust_qr_generate_button").performScrollTo().performClick()
+
+        assertEquals("Suresh Patel", capturedName)
+        assertEquals("9876543210", capturedMobile)
+        assertEquals("BB-555", capturedServiceId)
+    }
+
+    @Test
+    fun `qr access screen hides admin customer portal qr card for customer and staff`() {
+        val customer = UserProfile(
+            id = "c1",
+            userId = "c1",
+            name = "Customer User",
+            role = "CUSTOMER",
+            employeeId = "CUST-01",
+            active = true
+        )
+
+        composeRule.setContent {
+            HighwayEyeTheme {
+                QrAccessScreen(
+                    profile = customer,
+                    customers = emptyList(),
+                    onVerifyCustomerQr = { Result.success(null) },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        assertTrue(composeRule.onAllNodesWithTag("admin_customer_qr_card").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("admin_cust_qr_generate_button").fetchSemanticsNodes().isEmpty())
+    }
+}

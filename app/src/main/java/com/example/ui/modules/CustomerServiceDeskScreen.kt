@@ -825,7 +825,7 @@ fun CustomerServiceDeskScreen(
             }
         } else {
             items(serviceTickets, key = { it.id }) { ticket ->
-                val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE")
+                val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE", "OPEN")
                 val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
                 val hasPhotosOrSignature = attachedPhotos.isNotEmpty() || ticket.customerSignatureData.isNotBlank()
                 val canDownloadPdf = when {
@@ -852,8 +852,14 @@ fun CustomerServiceDeskScreen(
                             }
                         }
                         Text("${ticket.category} • ${ticket.customerName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (ticket.serviceId.isNotBlank()) {
+                            Text("Service ID: ${ticket.serviceId}", style = MaterialTheme.typography.labelSmall, color = NavyBlue, fontWeight = FontWeight.Medium)
+                        }
                         Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
                         Text("Address: ${ticket.address} • Slot: ${ticket.preferredAppointmentTime}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ticket.resolutionRemarks.isNotBlank()) {
+                            Text("Resolution Remarks: ${ticket.resolutionRemarks}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.Medium)
+                        }
                         if (ticket.whatsappSenderPhone.isNotBlank()) {
                             Text("WhatsApp Caller: ${ticket.whatsappSenderPhone}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.SemiBold)
                         }

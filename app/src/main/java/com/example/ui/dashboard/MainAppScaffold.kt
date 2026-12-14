@@ -171,7 +171,7 @@ fun MainAppScaffold(
 
         val currentPool = buildList {
             svcList.orEmpty()
-                .filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE") }
+                .filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE", "OPEN") }
                 .forEach { t ->
                     add(
                         Triple(
@@ -777,30 +777,42 @@ private fun AuthenticatedWorkspace(
                                     onUpdateStatus = viewModel::updateLeaveStatus,
                                     onFeedback = onLocalFeedback
                                 )
-                                AppModule.QR_ACCESS -> QrAccessScreen(
-                                    profile = profile,
-                                    customers = customerUsers,
-                                    onVerifyCustomerQr = viewModel::verifyCustomerQr,
-                                    onSignOut = onSignOut,
-                                    onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
-                                    companyName = companyConfig.companyName,
-                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
-                                    onRaiseTicketFromQrPrefill = { data ->
-                                        pendingQrTicketPrefill = data
-                                        activeModule = AppModule.SERVICE_DESK
-                                    },
-                                    onNavigateRoute = navigateByRoute,
-                                    onFeedback = onLocalFeedback,
-                                    supportEmail = companyConfig.supportEmail,
-                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                                        smartViewModel.saveMailNotificationSettings(
-                                            supportEmail = newEmail,
-                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                                        )
-                                    } else null
-                                )
+                                AppModule.QR_ACCESS -> {
+                                    val custQrDir by smartViewModel.customerQrDirectory.collectAsStateWithLifecycle()
+                                    val genCustQr by smartViewModel.generatedCustomerPortalQr.collectAsStateWithLifecycle()
+                                    val custQrBusy by smartViewModel.isCustomerQrBusy.collectAsStateWithLifecycle()
+                                    QrAccessScreen(
+                                        profile = profile,
+                                        customers = customerUsers,
+                                        onVerifyCustomerQr = viewModel::verifyCustomerQr,
+                                        onSignOut = onSignOut,
+                                        onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                        companyName = companyConfig.companyName,
+                                        whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                        onRaiseTicketFromQrPrefill = { data ->
+                                            pendingQrTicketPrefill = data
+                                            activeModule = AppModule.SERVICE_DESK
+                                        },
+                                        onNavigateRoute = navigateByRoute,
+                                        onFeedback = onLocalFeedback,
+                                        supportEmail = companyConfig.supportEmail,
+                                        mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                        onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                                            smartViewModel.saveMailNotificationSettings(
+                                                supportEmail = newEmail,
+                                                mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                                customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                                            )
+                                        } else null,
+                                        customerQrDirectory = custQrDir,
+                                        generatedCustomerPortalQr = genCustQr,
+                                        isCustomerQrBusy = custQrBusy,
+                                        onRefreshCustomerQrDirectory = smartViewModel::refreshCustomerQrDirectory,
+                                        onGenerateCustomerPortalQr = smartViewModel::generateCustomerPortalQr,
+                                        onRegenerateCustomerPortalQr = smartViewModel::regenerateCustomerPortalQr,
+                                        onDeactivateCustomerPortalQr = smartViewModel::deactivateCustomerPortalQr
+                                    )
+                                }
                                 AppModule.OFFLINE_MAPS -> OfflineMapsScreen(
                                     isAdmin = profile.userRole == UserRole.ADMIN,
                                     mapConfig = mapConfig,
@@ -888,30 +900,42 @@ private fun AuthenticatedWorkspace(
                                     onFeedback = onLocalFeedback,
                                     companyName = companyConfig.companyName
                                 )
-                                MainTab.ACCOUNT -> QrAccessScreen(
-                                    profile = profile,
-                                    customers = customerUsers,
-                                    onVerifyCustomerQr = viewModel::verifyCustomerQr,
-                                    onSignOut = onSignOut,
-                                    onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
-                                    companyName = companyConfig.companyName,
-                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
-                                    onRaiseTicketFromQrPrefill = { data ->
-                                        pendingQrTicketPrefill = data
-                                        activeModule = AppModule.SERVICE_DESK
-                                    },
-                                    onNavigateRoute = navigateByRoute,
-                                    onFeedback = onLocalFeedback,
-                                    supportEmail = companyConfig.supportEmail,
-                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                                        smartViewModel.saveMailNotificationSettings(
-                                            supportEmail = newEmail,
-                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                                        )
-                                    } else null
-                                )
+                                MainTab.ACCOUNT -> {
+                                    val custQrDir by smartViewModel.customerQrDirectory.collectAsStateWithLifecycle()
+                                    val genCustQr by smartViewModel.generatedCustomerPortalQr.collectAsStateWithLifecycle()
+                                    val custQrBusy by smartViewModel.isCustomerQrBusy.collectAsStateWithLifecycle()
+                                    QrAccessScreen(
+                                        profile = profile,
+                                        customers = customerUsers,
+                                        onVerifyCustomerQr = viewModel::verifyCustomerQr,
+                                        onSignOut = onSignOut,
+                                        onUpdateWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                        companyName = companyConfig.companyName,
+                                        whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                        onRaiseTicketFromQrPrefill = { data ->
+                                            pendingQrTicketPrefill = data
+                                            activeModule = AppModule.SERVICE_DESK
+                                        },
+                                        onNavigateRoute = navigateByRoute,
+                                        onFeedback = onLocalFeedback,
+                                        supportEmail = companyConfig.supportEmail,
+                                        mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                        onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
+                                            smartViewModel.saveMailNotificationSettings(
+                                                supportEmail = newEmail,
+                                                mailTicketEnabled = companyConfig.mailTicketEnabled,
+                                                customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
+                                            )
+                                        } else null,
+                                        customerQrDirectory = custQrDir,
+                                        generatedCustomerPortalQr = genCustQr,
+                                        isCustomerQrBusy = custQrBusy,
+                                        onRefreshCustomerQrDirectory = smartViewModel::refreshCustomerQrDirectory,
+                                        onGenerateCustomerPortalQr = smartViewModel::generateCustomerPortalQr,
+                                        onRegenerateCustomerPortalQr = smartViewModel::regenerateCustomerPortalQr,
+                                        onDeactivateCustomerPortalQr = smartViewModel::deactivateCustomerPortalQr
+                                    )
+                                }
                             }
                         }
                     }

@@ -264,7 +264,7 @@ fun OverviewScreen(
     }
 
     val unassignedService = remember(serviceTickets) {
-        serviceTickets.filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE") }
+        serviceTickets.filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE", "OPEN") }
     }
     val unassignedLegacy = remember(tickets) {
         tickets.filter { it.employeeId.isBlank() && it.status == "PENDING" }

@@ -58,6 +58,15 @@ class SmartOperationsViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _customerQrDirectory = MutableStateFlow<List<CustomerQrDirectoryItem>>(emptyList())
+    val customerQrDirectory: StateFlow<List<CustomerQrDirectoryItem>> = _customerQrDirectory.asStateFlow()
+
+    private val _generatedCustomerPortalQr = MutableStateFlow<CustomerPortalQrResult?>(null)
+    val generatedCustomerPortalQr: StateFlow<CustomerPortalQrResult?> = _generatedCustomerPortalQr.asStateFlow()
+
+    private val _isCustomerQrBusy = MutableStateFlow(false)
+    val isCustomerQrBusy: StateFlow<Boolean> = _isCustomerQrBusy.asStateFlow()
+
     private val _aiAssistantState = MutableStateFlow<UiState<AiVoiceDecision>>(UiState.Success(
         AiVoiceDecision(
             assistantReply = "",
@@ -279,7 +288,7 @@ class SmartOperationsViewModel(
         val satPercent = if (feedbacks.isEmpty()) 100 else ((satisfiedOrPartial * 100f) / feedbacks.size).toInt()
         AdminAiDashboardMetrics(
             totalTickets = tickets.size,
-            newTickets = tickets.count { it.status == "NEW" || it.status == "AVAILABLE" },
+            newTickets = tickets.count { it.status == "NEW" || it.status == "AVAILABLE" || it.status == "OPEN" },
             assignedTickets = tickets.count { it.status == "ASSIGNED" || it.status == "TECH_EN_ROUTE" },
             activeTickets = tickets.count { it.status in listOf("ASSIGNED", "TECH_EN_ROUTE", "IN_PROGRESS", "PARTIALLY_COMPLETED", "REOPENED", "URGENT", "COMPLETED_PENDING_APPROVAL") },
             completedTickets = tickets.count { it.status == "COMPLETED" || it.status == "COMPLETED_PENDING_APPROVAL" },
@@ -813,6 +822,79 @@ class SmartOperationsViewModel(
 
     fun stopSpeaking() {
         aiEngine.stopSpeaking()
+    }
+
+    fun refreshCustomerQrDirectory() {
+        val active = _activeProfile.value ?: return
+        if (active.userRole != UserRole.ADMIN || !active.active) return
+        viewModelScope.launch {
+            _isCustomerQrBusy.value = true
+            serviceRepo.listCustomerQrDirectory()
+                .onSuccess { list -> _customerQrDirectory.value = list }
+                .onFailure { err -> _feedback.value = unwrapFirestoreMessage(err, "Unable to load customer QR list.") }
+            _isCustomerQrBusy.value = false
+        }
+    }
+
+    fun generateCustomerPortalQr(
+        name: String,
+        mobile: String,
+        customerId: String,
+        serviceId: String,
+        address: String,
+        email: String
+    ) {
+        viewModelScope.launch {
+            _isCustomerQrBusy.value = true
+            serviceRepo.generateCustomerPortalQr(
+                name = name,
+                mobile = mobile,
+                customerId = customerId,
+                serviceId = serviceId,
+                address = address,
+                email = email
+            )
+                .onSuccess { res ->
+                    _generatedCustomerPortalQr.value = res
+                    _feedback.value = "Customer QR generated for ${res.name} (${res.customerId})."
+                    serviceRepo.listCustomerQrDirectory().onSuccess { _customerQrDirectory.value = it }
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Failed to generate Customer QR.")
+                }
+            _isCustomerQrBusy.value = false
+        }
+    }
+
+    fun regenerateCustomerPortalQr(customerDocId: String) {
+        viewModelScope.launch {
+            _isCustomerQrBusy.value = true
+            serviceRepo.regenerateCustomerPortalQr(customerDocId)
+                .onSuccess { res ->
+                    _generatedCustomerPortalQr.value = res
+                    _feedback.value = "Regenerated QR for ${res.name}. Previous QR invalidated."
+                    serviceRepo.listCustomerQrDirectory().onSuccess { _customerQrDirectory.value = it }
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Failed to regenerate Customer QR.")
+                }
+            _isCustomerQrBusy.value = false
+        }
+    }
+
+    fun deactivateCustomerPortalQr(customerDocId: String) {
+        viewModelScope.launch {
+            _isCustomerQrBusy.value = true
+            serviceRepo.deactivateCustomerPortalQr(customerDocId)
+                .onSuccess {
+                    _feedback.value = "Customer QR deactivated."
+                    serviceRepo.listCustomerQrDirectory().onSuccess { _customerQrDirectory.value = it }
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Failed to deactivate Customer QR.")
+                }
+            _isCustomerQrBusy.value = false
+        }
     }
 
     override fun onCleared() {

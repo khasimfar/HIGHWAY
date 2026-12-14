@@ -22,6 +22,7 @@ import {
   runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
@@ -41,6 +42,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
+const functions = getFunctions(app, "us-central1");
+const manageCustomerQrFn = httpsCallable(functions, "manageCustomerQr");
 const googleProvider = new GoogleAuthProvider();
 
 const state = {
@@ -56,6 +59,8 @@ const state = {
   invoices: [],
   cart: [],
   companyConfig: null,
+  customerQrDirectory: [],
+  activeCustomerQr: null,
   unsubs: [],
   map: null,
   mapLayerGroup: null
@@ -339,6 +344,7 @@ function subscribeLiveData(profile) {
       state.invoices = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderAll();
     }, handleErr("gst_documents")));
+    refreshAdminCustomerQrDirectory();
   } else if (role === "STAFF") {
     state.unsubs.push(onSnapshot(query(collection(db, "attendance"), where("userId", "==", uid)), (snap) => {
       state.attendance = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -579,8 +585,141 @@ function renderAdminMailSettings() {
   }
 }
 
+async function refreshAdminCustomerQrDirectory() {
+  if (!state.profile || (state.profile.role || "").toUpperCase() !== "ADMIN") return;
+  try {
+    const res = await manageCustomerQrFn({ action: "LIST_CUSTOMERS" });
+    state.customerQrDirectory = Array.isArray(res.data?.customers) ? res.data.customers : [];
+    renderAdminCustomerQrDirectory();
+  } catch (err) {
+    console.warn("Customer QR directory load skipped:", err?.message || err);
+  }
+}
+
+function showAdminCustomerQrPreview(data) {
+  state.activeCustomerQr = data;
+  const box = $("adminCustQrPreviewBox");
+  const canvas = $("adminCustQrCanvas");
+  const title = $("adminCustQrTitle");
+  const meta = $("adminCustQrMeta");
+  const openLink = $("openCustQrPortalLink");
+  if (!box || !canvas || !data?.qrUrl) return;
+  box.classList.remove("hidden");
+  if (title) title.textContent = `${data.name} (${data.customerId})`;
+  if (meta) {
+    meta.textContent = `Mobile: ${data.maskedMobile || data.mobile || ""} • Service ID: ${data.serviceId || "N/A"} • Status: ACTIVE`;
+  }
+  if (openLink) openLink.href = data.qrUrl;
+  QRCode.toCanvas(canvas, data.qrUrl, { width: 180, margin: 1 }, () => {});
+}
+
+function printActiveCustomerQrCard() {
+  const data = state.activeCustomerQr;
+  const canvas = $("adminCustQrCanvas");
+  if (!data || !canvas) return;
+  const imgUrl = canvas.toDataURL("image/png");
+  const win = window.open("", "_blank", "width=520,height=680");
+  if (!win) {
+    showBanner("Allow popups to print the Customer QR Card.");
+    return;
+  }
+  const docHtml = win.document;
+  docHtml.open();
+  docHtml.write(`<!doctype html><html><head><title>Customer Support QR - ${data.customerId}</title></head><body></body></html>`);
+  docHtml.close();
+
+  const card = docHtml.createElement("div");
+  card.style.cssText = "font-family:sans-serif;max-width:360px;margin:24px auto;padding:20px;border:2px solid #142c50;border-radius:16px;text-align:center;";
+  const h2 = docHtml.createElement("h2");
+  h2.textContent = "HIGHWAY EYE NETWORK";
+  h2.style.cssText = "margin:0 0 4px;color:#142c50;";
+  const sub = docHtml.createElement("p");
+  sub.textContent = "Scan QR & verify Mobile OTP to raise or track service tickets";
+  sub.style.cssText = "margin:0 0 14px;color:#4a5568;font-size:13px;";
+  const img = docHtml.createElement("img");
+  img.src = imgUrl;
+  img.style.cssText = "width:210px;height:210px;border:1px solid #d8e1ef;border-radius:12px;";
+  const cust = docHtml.createElement("h3");
+  cust.textContent = data.name || "Customer";
+  cust.style.cssText = "margin:12px 0 4px;color:#142c50;";
+  const details = docHtml.createElement("p");
+  details.textContent = `Customer ID: ${data.customerId} • Service ID: ${data.serviceId || "N/A"}`;
+  details.style.cssText = "margin:0 0 6px;font-size:13px;color:#162033;";
+  const portalHint = docHtml.createElement("p");
+  portalHint.textContent = "tickets.anamnetworks.com";
+  portalHint.style.cssText = "margin:0;font-weight:700;color:#138808;font-size:13px;";
+
+  card.append(h2, sub, img, cust, details, portalHint);
+  docHtml.body.append(card);
+  setTimeout(() => win.print(), 250);
+}
+
+function renderAdminCustomerQrDirectory() {
+  const isAdmin = (state.profile?.role || "").toUpperCase() === "ADMIN";
+  const card = $("adminCustomerQrCard");
+  if (card) card.classList.toggle("hidden", !isAdmin);
+  if (!isAdmin) return;
+
+  const pill = $("adminCustomerQrCountPill");
+  if (pill) pill.textContent = `${state.customerQrDirectory.length} customers`;
+
+  const list = $("adminCustomerQrList");
+  if (!list) return;
+  list.replaceChildren();
+
+  if (state.customerQrDirectory.length === 0) {
+    list.append(el("p", "muted", "No registered QR customers yet. Add a customer above to generate their unique QR."));
+    return;
+  }
+
+  for (const c of state.customerQrDirectory.slice(0, 40)) {
+    const row = el("div", "list-row");
+    const left = el("div");
+    left.append(
+      el("strong", "", `${c.name} (${c.customerId})`),
+      el("div", "muted", `Mobile: ${c.maskedMobile || c.mobile || "N/A"} • Service ID: ${c.serviceId || "N/A"} • ${c.address || ""}`)
+    );
+    const right = el("div", "form-actions");
+    const isActive = c.qrStatus === "ACTIVE";
+    right.append(el("span", `pill ${isActive ? "pill-green" : "pill-red"}`, `QR ${c.qrStatus || "NONE"}`));
+
+    const regenBtn = el("button", "btn btn-outline", isActive ? "Regenerate QR" : "Activate QR");
+    regenBtn.type = "button";
+    regenBtn.addEventListener("click", async () => {
+      try {
+        const res = await manageCustomerQrFn({ action: "REGENERATE_QR", customerDocId: c.docId });
+        showAdminCustomerQrPreview({ ...res.data, serviceId: c.serviceId });
+        showBanner(`Generated new QR for ${c.name}. Prior QR invalidated.`);
+        refreshAdminCustomerQrDirectory();
+      } catch (err) {
+        showBanner(err?.message || "Failed to regenerate QR.");
+      }
+    });
+    right.append(regenBtn);
+
+    if (isActive) {
+      const revokeBtn = el("button", "btn btn-outline", "Deactivate");
+      revokeBtn.type = "button";
+      revokeBtn.addEventListener("click", async () => {
+        try {
+          await manageCustomerQrFn({ action: "DEACTIVATE_QR", customerDocId: c.docId });
+          showBanner(`Deactivated QR for ${c.name}.`);
+          refreshAdminCustomerQrDirectory();
+        } catch (err) {
+          showBanner(err?.message || "Failed to deactivate QR.");
+        }
+      });
+      right.append(revokeBtn);
+    }
+
+    row.append(left, right);
+    list.append(row);
+  }
+}
+
 function renderTickets() {
   renderAdminMailSettings();
+  renderAdminCustomerQrDirectory();
   const list = $("ticketsList");
   const pill = $("ticketsCountPill");
   if (!list || !pill) return;
@@ -618,6 +757,7 @@ function renderTickets() {
     const row = el("div", "list-row");
     const left = el("div");
     const mobilePart = t.customerMobile ? ` • ${t.customerMobile}` : "";
+    const servicePart = t.serviceId ? ` • Service ID: ${t.serviceId}` : "";
     const channelPart = t.sourceChannel && t.sourceChannel !== "APK" ? ` • VIA ${t.sourceChannel}` : "";
     const mailSender = t.senderEmail || (t.sourceChannel === "EMAIL" ? t.customerEmail : "");
     const mailMeta = mailSender || t.emailSubject
@@ -628,12 +768,13 @@ function renderTickets() {
     const dailySummary = dailyPhotos > 0 || dailyLogs.length > 0
       ? ` • Daily Photos: ${dailyPhotos}${dailyLogs.length ? ` (${dailyLogs[dailyLogs.length - 1]})` : ""}`
       : "";
+    const remarksPart = t.resolutionRemarks ? ` • Remarks: ${t.resolutionRemarks}` : "";
     left.append(
-      el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${mailMeta}${dailySummary}`)
+      el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${mailMeta}${dailySummary}${remarksPart}`)
     );
     const right = el("div", "form-actions");
-    const statusClass = t.status === "CLOSED" ? "pill-green" : "pill-amber";
+    const statusClass = t.status === "CLOSED" ? "pill-green" : (t.status === "OPEN" ? "pill-open" : "pill-amber");
     right.append(el("span", `pill ${statusClass}`, String(t.status || "NEW").replaceAll("_", " ")));
 
     if (role === "ADMIN" || role === "STAFF") {
@@ -1028,6 +1169,59 @@ function bindEvents() {
   };
   $("generateWebMailQrBtn")?.addEventListener("click", openMailQrInHeader);
   $("showCustomerMailQrBtn")?.addEventListener("click", openMailQrInHeader);
+
+  $("refreshCustomerQrListBtn")?.addEventListener("click", refreshAdminCustomerQrDirectory);
+  $("adminCustomerQrForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.profile || (state.profile.role || "").toUpperCase() !== "ADMIN") {
+      showBanner("Only Admin can generate Customer QRs.");
+      return;
+    }
+    const name = $("custQrNameInput")?.value.trim() || "";
+    const mobile = $("custQrMobileInput")?.value.trim() || "";
+    const customerId = $("custQrIdInput")?.value.trim() || "";
+    const serviceId = $("custQrServiceIdInput")?.value.trim() || "";
+    const address = $("custQrAddressInput")?.value.trim() || "";
+    const email = ($("custQrEmailInput")?.value || "").trim().toLowerCase();
+    const btn = $("generateCustomerPortalQrBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Generating...";
+    }
+    try {
+      const res = await manageCustomerQrFn({
+        action: "UPSERT_AND_GENERATE_QR",
+        name,
+        mobile,
+        customerId,
+        serviceId,
+        address,
+        email
+      });
+      showAdminCustomerQrPreview(res.data);
+      $("adminCustomerQrForm")?.reset();
+      showBanner(`Generated unique Customer Portal QR for ${res.data?.name || name}.`);
+      refreshAdminCustomerQrDirectory();
+    } catch (err) {
+      showBanner(err?.message || "Failed to generate Customer QR.");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Generate Customer QR";
+      }
+    }
+  });
+  $("downloadCustQrPngBtn")?.addEventListener("click", () => {
+    const canvas = $("adminCustQrCanvas");
+    const data = state.activeCustomerQr;
+    if (!canvas || !data) return;
+    const link = document.createElement("a");
+    link.download = `customer-qr-${String(data.customerId || "pass").replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    showBanner(`Downloaded Customer QR PNG for ${data.name}.`);
+  });
+  $("printCustQrBtn")?.addEventListener("click", printActiveCustomerQrCard);
 
   $("fitMapBtn")?.addEventListener("click", () => renderMapMarkers());
 

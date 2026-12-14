@@ -69,6 +69,10 @@
         "destination": "/index.html"
       },
       {
+        "source": "/customer",
+        "destination": "/customer.html"
+      },
+      {
         "source": "/auth/email-link",
         "destination": "/index.html"
       }

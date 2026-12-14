@@ -72,18 +72,24 @@ enum class ReminderType(
 enum class CustomerServiceCategory(val label: String) {
     INTERNET_NOT_WORKING("Internet not working"),
     SLOW_INTERNET("Slow internet"),
+    FREQUENT_DISCONNECTION("Frequent Disconnection"),
     ROUTER_PROBLEM("Router problem"),
     CCTV_CAMERA_PROBLEM("CCTV camera problem"),
     CCTV_INSTALLATION("CCTV installation"),
     NETWORKING_PROBLEM("Networking problem"),
     FIBER_CABLE_CUT("Fiber cable cut"),
     FIBER_MAINTENANCE("Fiber maintenance"),
+    WIFI_PROBLEM("Wi-Fi Problem"),
     NEW_INTERNET_CONNECTION("New internet connection"),
     OTHER_COMPLAINTS("Other complaints");
 
     companion object {
-        fun fromLabel(label: String?): CustomerServiceCategory =
-            entries.firstOrNull { it.label.equals(label, ignoreCase = true) } ?: OTHER_COMPLAINTS
+        fun fromLabel(label: String?): CustomerServiceCategory {
+            val clean = label?.trim().orEmpty()
+            if (clean.equals("Fiber Cable Damage", ignoreCase = true)) return FIBER_CABLE_CUT
+            if (clean.equals("Other", ignoreCase = true)) return OTHER_COMPLAINTS
+            return entries.firstOrNull { it.label.equals(clean, ignoreCase = true) } ?: OTHER_COMPLAINTS
+        }
     }
 }
 
@@ -148,16 +154,45 @@ data class CustomerDirectoryEntry(
     @DocumentId val id: String = "",
     val userId: String = "",
     val customerCode: String = "",
+    val customerId: String = "",
     val name: String = "",
     val phone: String = "",
+    val mobile: String = "",
+    val serviceId: String = "",
+    val email: String = "",
     val address: String = "",
     val planName: String = "Fiber Broadband",
     val aiCallConsent: Boolean = true,
     val aiOptOut: Boolean = false,
     val preferredLanguage: String = "English / Hindi",
+    val qrStatus: String = "NONE",
+    val qrUpdatedAtMs: Long = 0L,
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class CustomerQrDirectoryItem(
+    val docId: String = "",
+    val customerId: String = "",
+    val name: String = "",
+    val mobile: String = "",
+    val maskedMobile: String = "",
+    val serviceId: String = "",
+    val address: String = "",
+    val email: String = "",
+    val qrStatus: String = "NONE",
+    val qrUpdatedAtMs: Long = 0L
+)
+
+data class CustomerPortalQrResult(
+    val customerDocId: String = "",
+    val customerId: String = "",
+    val name: String = "",
+    val maskedMobile: String = "",
+    val serviceId: String = "",
+    val qrStatus: String = "ACTIVE",
+    val qrUrl: String = ""
 )
 
 @Keep
@@ -170,11 +205,13 @@ data class CustomerServiceTicket(
     val customerName: String = "",
     val customerMobile: String = "",
     val customerEmail: String = "",
+    val serviceId: String = "",
     val address: String = "",
     val category: String = CustomerServiceCategory.INTERNET_NOT_WORKING.label,
     val description: String = "",
     val photoUri1: String = "",
     val photoUri2: String = "",
+    val photoUrls: List<String> = emptyList(),
     val beforePhotoUri1: String = "",
     val beforePhotoUri2: String = "",
     val latitude: Double = 0.0,
@@ -184,6 +221,7 @@ data class CustomerServiceTicket(
     val assignedStaffName: String = "",
     val priority: String = "NORMAL",
     val status: String = "AVAILABLE",
+    val resolutionRemarks: String = "",
     val aiCallConsent: Boolean = true,
     val aiOptOut: Boolean = false,
     val aiConfirmationStatus: String = "PENDING",

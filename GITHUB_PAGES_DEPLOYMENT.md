@@ -4,7 +4,8 @@
 - **Static Web Frontend (`public/`)**: Hosted on **GitHub Pages** from branch `main` at **`https://tickets.anamnetworks.com`**.
   - `public/CNAME` -> `tickets.anamnetworks.com`
   - `public/.nojekyll` -> Ensures `public/.well-known/assetlinks.json` is served publicly for Android App Links verification.
-  - `public/404.html` -> SPA fallback for `/support`, `/ticket`, `/apk`, `/barcode`, `/bill`, `/attendance`, `/map`, and `/auth/email-link`.
+  - `public/customer.html` -> Separate Customer-only QR + Mobile OTP Ticket Raising & Status Portal (`https://tickets.anamnetworks.com/customer.html?qt=<token>`).
+  - `public/404.html` -> SPA fallback for `/support`, `/ticket`, `/customer`, `/apk`, `/barcode`, `/bill`, `/attendance`, `/map`, and `/auth/email-link`.
 - **Backend & Database**: Hosted on **Firebase** project `gen-lang-client-0087227699` (Firestore database `ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3`, Firebase Authentication, and Cloud Functions v2 in `functions/`).
 
 ---
@@ -17,9 +18,10 @@
 2. **GitHub Repository Settings -> Pages**:
    - **Source**: **GitHub Actions** (uses `.github/workflows/static.yml` targeting `main` and uploading `./public`).
    - **Custom domain**: `tickets.anamnetworks.com` (enable **Enforce HTTPS** once DNS propagates and TLS certificate issues).
-3. **Firebase Authentication Authorized Domains**:
-   - Open **Firebase Console -> Project `gen-lang-client-0087227699` -> Authentication -> Settings -> Authorized domains**.
-   - Add **`tickets.anamnetworks.com`** (and `www.anamnetworks.com` if used) so Google Sign-In and Passwordless Mail Login succeed in production.
+3. **Firebase Authentication & App Check**:
+   - Open **Firebase Console -> Project `gen-lang-client-0087227699` -> Authentication -> Settings -> Authorized domains** and add **`tickets.anamnetworks.com`** (and `www.anamnetworks.com`).
+   - Under **Authentication -> Sign-in method**, enable **Phone** authentication (required for Customer QR OTP login).
+   - *(Optional Production Hardening)* Register your Web App Check reCAPTCHA v3/Enterprise site key in `public/customer.html` (`<meta name="firebase-appcheck-site-key" content="...">`) and set `ENFORCE_APP_CHECK=true` in `functions/.env`.
 
 ---
 

@@ -3229,3 +3229,169 @@ test("Email notification security: customerEmail cannot be spoofed and email_not
     })
   );
 });
+
+test("Customer QR Portal security: isolates customer records, blocks qrTokenHash writes, allows OPEN ticket pickup", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: STAFF_EMAIL, email_verified: true })
+    .firestore();
+  const cust1Db = testEnv
+    .authenticatedContext(CUSTOMER_UID, { phone_number: "+919876543210" })
+    .firestore();
+  const cust2Db = testEnv
+    .authenticatedContext("other_phone_cust_uid", { phone_number: "+919999900000" })
+    .firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set({
+      userId: STAFF_UID,
+      name: "Ravi Kumar",
+      email: STAFF_EMAIL,
+      phone: "9876543210",
+      role: "STAFF",
+      active: true,
+      employeeId: "EMP-101",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("customers").doc("cust_qr_1").set({
+      userId: CUSTOMER_UID,
+      customerCode: "HEN-CUST-1001",
+      customerId: "HEN-CUST-1001",
+      name: "Anil Sharma",
+      phone: "+919876543210",
+      mobile: "+919876543210",
+      serviceId: "BB-90881",
+      email: CUSTOMER_EMAIL,
+      address: "Plot 22 NH-44",
+      planName: "Fiber 100 Mbps",
+      aiCallConsent: true,
+      aiOptOut: false,
+      preferredLanguage: "English / Hindi",
+      qrTokenHash: "a".repeat(64),
+      qrStatus: "ACTIVE",
+      qrUpdatedAtMs: 1796100000000,
+      qrIssuedBy: ADMIN_UID,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Customer 1 can read own record, Customer 2 cannot read Customer 1
+  await assertSucceeds(cust1Db.collection("customers").doc("cust_qr_1").get());
+  await assertFails(cust2Db.collection("customers").doc("cust_qr_1").get());
+
+  // Non-admin cannot modify qrTokenHash or qrStatus
+  await assertFails(
+    cust1Db.collection("customers").doc("cust_qr_1").update({
+      qrStatus: "REVOKED",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    staffDb.collection("customers").doc("cust_qr_2").set({
+      userId: "cust_2",
+      customerCode: "C-2",
+      name: "Test",
+      phone: "9876500000",
+      address: "Road 1",
+      planName: "Fiber",
+      aiCallConsent: true,
+      aiOptOut: false,
+      preferredLanguage: "English",
+      qrTokenHash: "b".repeat(64),
+      qrStatus: "ACTIVE",
+      createdBy: STAFF_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Server creates OPEN Customer QR Portal ticket
+  await assertSucceeds(
+    cust1Db.collection("service_tickets").doc("tkt_qr_open_1").set({
+      ticketNumber: "HEN-2026-00980",
+      customerUid: CUSTOMER_UID,
+      customerId: "HEN-CUST-1001",
+      customerName: "Anil Sharma",
+      customerMobile: "+919876543210",
+      serviceId: "BB-90881",
+      address: "Plot 22 NH-44",
+      category: "Internet Not Working",
+      description: "Red LOS blinking on ONT router",
+      photoUri1: "",
+      photoUri2: "",
+      photoUrls: ["portal_photo/photo_1"],
+      latitude: 0,
+      longitude: 0,
+      preferredAppointmentTime: "As soon as possible",
+      assignedStaffUid: "",
+      assignedStaffName: "",
+      priority: "NORMAL",
+      status: "OPEN",
+      resolutionRemarks: "",
+      aiCallConsent: true,
+      aiOptOut: false,
+      aiConfirmationStatus: "PENDING",
+      arrivalNotified: false,
+      completionNotes: "",
+      completionPhotoUri1: "",
+      completionPhotoUri2: "",
+      customerSignatureData: "",
+      completedAtMs: 0,
+      reopenCount: 0,
+      sourceChannel: "CUSTOMER_QR_PORTAL",
+      createdBy: CUSTOMER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Customer 2 cannot view Customer 1's ticket
+  await assertFails(cust2Db.collection("service_tickets").doc("tkt_qr_open_1").get());
+
+  // Customer 1 cannot assign staff or alter status to ASSIGNED / IN_PROGRESS / COMPLETED
+  await assertFails(
+    cust1Db.collection("service_tickets").doc("tkt_qr_open_1").update({
+      status: "ASSIGNED",
+      assignedStaffUid: STAFF_UID,
+      assignedStaffName: "Ravi Kumar",
+      updatedAt: ts,
+    })
+  );
+
+  // Active staff can list unassigned OPEN pool and self-pickup to ASSIGNED
+  await assertSucceeds(
+    staffDb.collection("service_tickets")
+      .where("assignedStaffUid", "==", "")
+      .where("status", "in", ["NEW", "AVAILABLE", "OPEN"])
+      .get()
+  );
+  await assertSucceeds(
+    staffDb.collection("service_tickets").doc("tkt_qr_open_1").update({
+      assignedStaffUid: STAFF_UID,
+      assignedStaffName: "Ravi Kumar",
+      status: "ASSIGNED",
+      updatedAt: ts,
+    })
+  );
+
+  // Admin can update resolutionRemarks / CLOSE
+  await assertSucceeds(
+    adminDb.collection("service_tickets").doc("tkt_qr_open_1").update({
+      status: "CLOSED",
+      resolutionRemarks: "Fiber splice restored at DP box",
+      updatedAt: ts,
+    })
+  );
+
+  // qr_rate_limits is server-only
+  await assertFails(adminDb.collection("qr_rate_limits").doc("rl_1").get());
+  await assertFails(cust1Db.collection("qr_rate_limits").doc("rl_1").set({ count: 1 }));
+});
+

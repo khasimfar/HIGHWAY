@@ -187,10 +187,10 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
-               'customerEmail', 'address', 'category', 'description', 'photoUri1', 'photoUri2',
+               'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
                'beforePhotoUri1', 'beforePhotoUri2',
                'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
-               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
+               'assignedStaffName', 'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
                'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
                'completionNotes',
                'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
@@ -208,15 +208,19 @@ service cloud.firestore {
              data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
              data.customerMobile is string && data.customerMobile.size() <= 24 &&
              (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
+             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
              data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
              data.category in [
                'Internet not working', 'Slow internet', 'Router problem',
                'CCTV camera problem', 'CCTV installation', 'Networking problem',
-               'Fiber cable cut', 'Fiber maintenance', 'New internet connection', 'Other complaints'
+               'Fiber cable cut', 'Fiber maintenance', 'New internet connection', 'Other complaints',
+               'Internet Not Working', 'Slow Internet', 'Frequent Disconnection',
+               'Router Problem', 'Fiber Cable Damage', 'Wi-Fi Problem', 'Other'
              ] &&
              data.description is string && data.description.size() >= 3 && data.description.size() <= 1200 &&
              data.photoUri1 is string && data.photoUri1.size() <= 500 &&
              data.photoUri2 is string && data.photoUri2.size() <= 500 &&
+             (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
              (!('beforePhotoUri1' in data) || (data.beforePhotoUri1 is string && data.beforePhotoUri1.size() <= 500)) &&
              (!('beforePhotoUri2' in data) || (data.beforePhotoUri2 is string && data.beforePhotoUri2.size() <= 500)) &&
              data.latitude is number && data.longitude is number &&
@@ -225,9 +229,10 @@ service cloud.firestore {
              data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
              data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
-               'NEW', 'AVAILABLE', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
+               'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
                'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
+             (!('resolutionRemarks' in data) || (data.resolutionRemarks is string && data.resolutionRemarks.size() <= 1000)) &&
              data.aiCallConsent is bool &&
              data.aiOptOut is bool &&
              data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
@@ -250,7 +255,7 @@ service cloud.firestore {
              (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
              (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
              (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL'])) &&
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
              (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
              (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
              (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
@@ -264,10 +269,10 @@ service cloud.firestore {
     function isValidServiceTicketUpdate(data) {
       return data.keys().hasOnly([
                'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
-               'customerEmail', 'address', 'category', 'description', 'photoUri1', 'photoUri2',
+               'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
                'beforePhotoUri1', 'beforePhotoUri2',
                'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
-               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
+               'assignedStaffName', 'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
                'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
                'completionNotes',
                'completionPhotoUri1', 'completionPhotoUri2', 'completionPhotoUris',
@@ -279,13 +284,16 @@ service cloud.firestore {
                'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
+             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
+             (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
              data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
              data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
              data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
-               'NEW', 'AVAILABLE', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
+               'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
                'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
+             (!('resolutionRemarks' in data) || (data.resolutionRemarks is string && data.resolutionRemarks.size() <= 1000)) &&
              data.aiCallConsent is bool &&
              data.aiOptOut is bool &&
              data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
@@ -310,7 +318,7 @@ service cloud.firestore {
              (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
              (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
              (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL'])) &&
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
              (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
              (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
              (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
@@ -388,16 +396,29 @@ service cloud.firestore {
 
     function isValidCustomerEntry(data) {
       return data.keys().hasAll(['userId', 'customerCode', 'name', 'phone', 'address', 'planName', 'aiCallConsent', 'aiOptOut', 'preferredLanguage', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'customerCode', 'name', 'phone', 'address', 'planName', 'aiCallConsent', 'aiOptOut', 'preferredLanguage', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'userId', 'customerCode', 'customerId', 'name', 'phone', 'mobile', 'serviceId', 'email',
+               'address', 'planName', 'aiCallConsent', 'aiOptOut', 'preferredLanguage',
+               'qrTokenHash', 'qrStatus', 'qrUpdatedAtMs', 'qrIssuedBy',
+               'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.customerCode is string && data.customerCode.size() <= 40 &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 60)) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.phone is string && data.phone.size() <= 24 &&
+             (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 24)) &&
+             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
              data.address is string && data.address.size() <= 250 &&
              data.planName is string && data.planName.size() <= 80 &&
              data.aiCallConsent is bool &&
              data.aiOptOut is bool &&
              data.preferredLanguage is string && data.preferredLanguage.size() <= 30 &&
+             (!('qrTokenHash' in data) || (data.qrTokenHash is string && data.qrTokenHash.size() <= 128)) &&
+             (!('qrStatus' in data) || (data.qrStatus in ['ACTIVE', 'REVOKED', 'NONE'])) &&
+             (!('qrUpdatedAtMs' in data) || (data.qrUpdatedAtMs is int && data.qrUpdatedAtMs >= 0)) &&
+             (!('qrIssuedBy' in data) || (data.qrIssuedBy is string && data.qrIssuedBy.size() <= 128)) &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -1629,8 +1650,10 @@ service cloud.firestore {
                        incoming().createdBy == request.auth.uid &&
                        hasValidTimestampsOnCreate(incoming()) && (
                          isAdmin() ||
-                         isActiveStaffOrAdmin() ||
-                         incoming().userId == request.auth.uid
+                         ((!('qrTokenHash' in incoming()) && !('qrStatus' in incoming()) && !('qrIssuedBy' in incoming())) && (
+                           isActiveStaffOrAdmin() ||
+                           incoming().userId == request.auth.uid
+                         ))
                        );
 
       allow update: if isSignedIn() &&
@@ -1640,8 +1663,10 @@ service cloud.firestore {
                        incoming().createdBy == existing().createdBy &&
                        hasValidTimestampsOnUpdate(incoming(), existing()) && (
                          isAdmin() ||
-                         existing().userId == request.auth.uid ||
-                         existing().createdBy == request.auth.uid
+                         ((!incoming().diff(existing()).affectedKeys().hasAny(['qrTokenHash', 'qrStatus', 'qrUpdatedAtMs', 'qrIssuedBy', 'customerId', 'serviceId'])) && (
+                           existing().userId == request.auth.uid ||
+                           existing().createdBy == request.auth.uid
+                         ))
                        );
 
       allow delete: if isAdmin() && isValidId(customerId);
@@ -1702,7 +1727,7 @@ service cloud.firestore {
         existing().createdBy == request.auth.uid ||
         (isVerifiedEmail() && existing().customerEmail == userEmailLower()) ||
         existing().assignedStaffUid == request.auth.uid ||
-        (isActiveStaffOrAdmin() && existing().assignedStaffUid == '' && existing().status in ['NEW', 'AVAILABLE'])
+        (isActiveStaffOrAdmin() && existing().assignedStaffUid == '' && existing().status in ['NEW', 'AVAILABLE', 'OPEN'])
       );
       allow list: if isBootstrappedAdmin() || (
         isSignedIn() && (
@@ -1710,7 +1735,7 @@ service cloud.firestore {
           resource.data.createdBy == request.auth.uid ||
           (isVerifiedEmail() && resource.data.customerEmail == userEmailLower()) ||
           resource.data.assignedStaffUid == request.auth.uid ||
-          (isActiveStaffOrAdmin() && resource.data.assignedStaffUid == '' && resource.data.status in ['NEW', 'AVAILABLE'])
+          (isActiveStaffOrAdmin() && resource.data.assignedStaffUid == '' && resource.data.status in ['NEW', 'AVAILABLE', 'OPEN'])
         )
       );
 
@@ -1724,7 +1749,7 @@ service cloud.firestore {
                          isAdmin() ||
                          (incoming().customerUid == request.auth.uid &&
                           incoming().assignedStaffUid == '' &&
-                          incoming().status in ['NEW', 'AVAILABLE'] &&
+                          incoming().status in ['NEW', 'AVAILABLE', 'OPEN'] &&
                           (!('pdfSharedWithCustomer' in incoming()) || incoming().pdfSharedWithCustomer == false) &&
                           (!('railwireTicketId' in incoming()) || incoming().railwireTicketId == '') &&
                           (!('railwireSyncStatus' in incoming()) || incoming().railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE']) &&
@@ -1741,7 +1766,7 @@ service cloud.firestore {
                        isValidServiceTicketUpdate(incoming()) && (
                          isAdmin() ||
                          (existing().assignedStaffUid == '' &&
-                          existing().status in ['NEW', 'AVAILABLE'] &&
+                          existing().status in ['NEW', 'AVAILABLE', 'OPEN'] &&
                           incoming().assignedStaffUid == request.auth.uid &&
                           incoming().status == 'ASSIGNED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffUid', 'assignedStaffName', 'status', 'updatedAt']) &&
@@ -1752,7 +1777,7 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'status', 'arrivalNotified', 'beforePhotoUri1', 'beforePhotoUri2',
                             'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
-                            'completionNotes', 'completionPhotoUri1', 'completionPhotoUri2',
+                            'completionNotes', 'resolutionRemarks', 'completionPhotoUri1', 'completionPhotoUri2',
                             'completionPhotoUris', 'customerSignatureData', 'customerSignaturePhotoUri',
                             'completedAtMs', 'adminApprovalStatus', 'updatedAt'
                           ])) ||
@@ -1767,6 +1792,15 @@ service cloud.firestore {
                        );
 
       allow delete: if isAdmin() && isValidId(ticketId);
+
+      match /portal_photos/{photoId} {
+        allow get, list: if isSignedIn() && isValidId(photoId) && (
+          isAdmin() ||
+          isActiveStaffOrAdmin() ||
+          resource.data.customerUid == request.auth.uid
+        );
+        allow create, update, delete: if false;
+      }
     }
 
     match /ticket_assignments/{assignmentId} {
@@ -2511,6 +2545,10 @@ service cloud.firestore {
     match /email_notifications/{jobId} {
       allow get, list: if isAdmin();
       allow create, update, delete: if false;
+    }
+
+    match /qr_rate_limits/{limitId} {
+      allow read, write: if false;
     }
   }
 }

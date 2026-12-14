@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CustomerPortalQrResult
+import com.example.data.CustomerQrDirectoryItem
 import com.example.data.CustomerServiceCategory
 import com.example.data.DomainAppLinkRouter
 import com.example.data.UserProfile
@@ -54,7 +56,14 @@ fun QrAccessScreen(
     onFeedback: (String) -> Unit = {},
     supportEmail: String = "admin@anamnetworks.com",
     mailTicketEnabled: Boolean = true,
-    onSaveAdminSupportEmail: ((String) -> Unit)? = null
+    onSaveAdminSupportEmail: ((String) -> Unit)? = null,
+    customerQrDirectory: List<CustomerQrDirectoryItem> = emptyList(),
+    generatedCustomerPortalQr: CustomerPortalQrResult? = null,
+    isCustomerQrBusy: Boolean = false,
+    onRefreshCustomerQrDirectory: () -> Unit = {},
+    onGenerateCustomerPortalQr: (name: String, mobile: String, customerId: String, serviceId: String, address: String, email: String) -> Unit = { _, _, _, _, _, _ -> },
+    onRegenerateCustomerPortalQr: (customerDocId: String) -> Unit = {},
+    onDeactivateCustomerPortalQr: (customerDocId: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,6 +126,11 @@ fun QrAccessScreen(
                 showLiveQrScanner = false
                 scanInput = raw
                 val domainRoute = DomainAppLinkRouter.resolveRouteFromRawQr(raw)
+                if (domainRoute == "CUSTOMER_QR_PORTAL") {
+                    onFeedback("Opening Customer OTP Ticket Portal...")
+                    DomainAppLinkRouter.openUrlInBrowser(context, raw)
+                    return@CameraXQrScannerDialog
+                }
                 if (domainRoute != null) {
                     onFeedback("Opening ${raw.trim()}")
                     onNavigateRoute(domainRoute)
@@ -435,6 +449,213 @@ fun QrAccessScreen(
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Scan QR")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (profile.userRole == UserRole.ADMIN) {
+            LaunchedEffect(Unit) {
+                onRefreshCustomerQrDirectory()
+            }
+            var custNameInput by remember { mutableStateOf("") }
+            var custMobileInput by remember { mutableStateOf("") }
+            var custIdInput by remember { mutableStateOf("") }
+            var custServiceIdInput by remember { mutableStateOf("") }
+            var custAddressInput by remember { mutableStateOf("") }
+            var custEmailInput by remember { mutableStateOf("") }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().testTag("admin_customer_qr_card")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Customer Portal QR (OTP Login)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyBlue
+                        )
+                        StatusBadge(text = "${customerQrDirectory.size} Customers")
+                    }
+                    Text(
+                        "Generate a unique hashed QR pass opening tickets.anamnetworks.com/customer.html with Mobile OTP verification.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = custNameInput,
+                        onValueChange = { custNameInput = it },
+                        label = { Text("Customer Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_cust_qr_name_input")
+                    )
+                    OutlinedTextField(
+                        value = custMobileInput,
+                        onValueChange = { custMobileInput = it },
+                        label = { Text("Registered Mobile (for OTP) *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_cust_qr_mobile_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = custIdInput,
+                            onValueChange = { custIdInput = it },
+                            label = { Text("Customer ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = custServiceIdInput,
+                            onValueChange = { custServiceIdInput = it },
+                            label = { Text("Service / Broadband ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("admin_cust_qr_service_id_input")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = custAddressInput,
+                        onValueChange = { custAddressInput = it },
+                        label = { Text("Service Address") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = custEmailInput,
+                        onValueChange = { custEmailInput = it },
+                        label = { Text("Customer Email (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (custNameInput.trim().length < 2 || custMobileInput.count { it.isDigit() } < 10) {
+                                onFeedback("Enter customer name and valid 10-digit mobile number.")
+                            } else {
+                                onGenerateCustomerPortalQr(
+                                    custNameInput,
+                                    custMobileInput,
+                                    custIdInput,
+                                    custServiceIdInput,
+                                    custAddressInput,
+                                    custEmailInput
+                                )
+                            }
+                        },
+                        enabled = !isCustomerQrBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("admin_cust_qr_generate_button")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isCustomerQrBusy) "Generating QR..." else "Generate Customer Portal QR")
+                    }
+
+                    generatedCustomerPortalQr?.takeIf { it.qrUrl.isNotBlank() }?.let { qr ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "${qr.name} (${qr.customerId}) • ${qr.maskedMobile}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = IndianGreen
+                            )
+                            QrCodeImage(content = qr.qrUrl, sizeDp = 180.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        DomainAppLinkRouter.exportDomainQrPngToCache(
+                                            context = context,
+                                            url = qr.qrUrl,
+                                            title = "HIGHWAY EYE • ${qr.name}"
+                                        ).onSuccess { png ->
+                                            DomainAppLinkRouter.shareFileViaChooser(
+                                                context = context,
+                                                file = png,
+                                                mimeType = "image/png",
+                                                subject = "Customer Portal QR - ${qr.name} (${qr.customerId})"
+                                            )
+                                        }.onFailure { onFeedback(it.message ?: "Unable to export PNG.") }
+                                    },
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("admin_cust_qr_share_button")
+                                ) {
+                                    Text("Share PNG")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        DomainAppLinkRouter.exportDomainQrPdfPoster(
+                                            context = context,
+                                            url = qr.qrUrl,
+                                            title = "HIGHWAY EYE • ${qr.name} (${qr.customerId})"
+                                        ).onSuccess { pdf ->
+                                            DomainAppLinkRouter.shareFileViaChooser(
+                                                context = context,
+                                                file = pdf,
+                                                mimeType = "application/pdf",
+                                                subject = "Print Customer QR Poster - ${qr.name}"
+                                            )
+                                        }.onFailure { onFeedback(it.message ?: "Unable to export PDF.") }
+                                    },
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("admin_cust_qr_pdf_button")
+                                ) {
+                                    Text("Print PDF")
+                                }
+                            }
+                        }
+                    }
+
+                    customerQrDirectory.take(10).forEach { cust ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "${cust.name} (${cust.customerId})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Mobile: ${cust.maskedMobile.ifBlank { cust.mobile }} • Service ID: ${cust.serviceId.ifBlank { "N/A" }} • QR: ${cust.qrStatus}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { onRegenerateCustomerPortalQr(cust.docId) },
+                                        enabled = !isCustomerQrBusy,
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
+                                    ) {
+                                        Text(if (cust.qrStatus == "ACTIVE") "Regenerate" else "Activate")
+                                    }
+                                    if (cust.qrStatus == "ACTIVE") {
+                                        OutlinedButton(
+                                            onClick = { onDeactivateCustomerPortalQr(cust.docId) },
+                                            enabled = !isCustomerQrBusy,
+                                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
+                                        ) {
+                                            Text("Deactivate")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

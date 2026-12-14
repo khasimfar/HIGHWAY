@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Highway Eye Network — Customer Support Portal</title>
+  <meta name="description" content="Highway Eye Network Customer QR Login and Service Ticket Portal" />
+  <meta name="firebase-appcheck-site-key" content="" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="customer-portal-body">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-wrap">
+        <div class="brand-badge">HE</div>
+        <div>
+          <div class="brand-title">HIGHWAY EYE NETWORK</div>
+          <div class="brand-sub">Customer Support &amp; Service Ticket Portal</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="customerHeaderPill" class="pill pill-muted">QR Verification</span>
+        <button id="customerLogoutBtn" class="btn btn-outline hidden" type="button">Logout</button>
+      </div>
+    </div>
+    <div class="tricolour-bar"></div>
+  </header>
+
+  <main class="container customer-container">
+    <div id="portalBanner" class="banner hidden" role="status"></div>
+
+    <!-- Step 1: QR Token & Mobile OTP Verification -->
+    <section id="qrAuthCard" class="card customer-auth-card">
+      <div class="customer-auth-header">
+        <span class="eyebrow">Secure Customer QR Login</span>
+        <h1>Customer Service Ticket Portal</h1>
+        <p id="qrVerifyStatusText" class="muted">Verifying your Customer QR pass...</p>
+      </div>
+
+      <div id="missingQrTokenBox" class="hidden portal-subcard">
+        <p class="muted">
+          Scan the unique QR code provided by Highway Eye Network, or paste your Customer QR code / link below to verify with Mobile OTP.
+        </p>
+        <div class="search-row">
+          <input id="manualQrInput" type="text" placeholder="Paste QR URL or token..." autocomplete="off" />
+          <button id="verifyManualQrBtn" class="btn btn-primary" type="button">Verify QR</button>
+        </div>
+      </div>
+
+      <div id="phoneChallengeBox" class="hidden portal-subcard">
+        <div class="customer-identity-chip">
+          <div>
+            <div class="muted" style="font-size:12px;">Customer Account</div>
+            <strong id="maskedCustomerNameText">Registered Customer</strong>
+          </div>
+          <div>
+            <div class="muted" style="font-size:12px;">Registered Mobile</div>
+            <strong id="maskedMobileText">+91 ******</strong>
+          </div>
+        </div>
+
+        <label for="customerMobileInput">Confirm Your Registered Mobile Number to Receive OTP</label>
+        <div class="search-row" style="margin-top:6px;">
+          <input id="customerMobileInput" type="tel" inputmode="tel" placeholder="Enter 10-digit registered mobile number" autocomplete="tel" />
+          <button id="sendOtpBtn" class="btn btn-green" type="button">Send OTP</button>
+        </div>
+        <div id="recaptcha-container" style="margin-top:8px;"></div>
+      </div>
+
+      <div id="otpVerifyBox" class="hidden portal-subcard">
+        <label for="otpCodeInput">Enter 6-Digit SMS OTP</label>
+        <p id="otpSentHint" class="muted" style="margin:4px 0 8px;">OTP sent to your registered mobile number.</p>
+        <div class="search-row">
+          <input id="otpCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" autocomplete="one-time-code" />
+          <button id="verifyOtpBtn" class="btn btn-primary" type="button">Verify OTP &amp; Login</button>
+        </div>
+        <div class="form-actions" style="margin-top:8px;">
+          <button id="resendOtpBtn" class="btn btn-outline" type="button">Resend OTP</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 2: Customer-Only Dashboard (Raise New Ticket / My Ticket Status / Logout) -->
+    <section id="customerPortalDashboard" class="hidden">
+      <section class="card customer-welcome-card">
+        <div>
+          <span class="eyebrow">Verified Customer Session</span>
+          <h2 id="custDashName" style="margin:6px 0 2px;">Customer</h2>
+          <p id="custDashMeta" class="muted" style="margin:0;">Customer ID • Registered Mobile</p>
+        </div>
+        <div class="customer-nav-actions">
+          <button id="tabBtnRaiseTicket" class="tab active" type="button">Raise New Ticket</button>
+          <button id="tabBtnMyTickets" class="tab" type="button">My Ticket Status</button>
+          <button id="dashLogoutBtn" class="btn btn-outline" type="button">Logout</button>
+        </div>
+      </section>
+
+      <!-- Raise New Ticket Section -->
+      <section id="panelRaiseTicket" class="card">
+        <div class="section-head">
+          <div>
+            <h3>Raise New Service Ticket</h3>
+            <p class="muted">Report broadband, fiber, router, or Wi-Fi issues directly to Highway Eye support.</p>
+          </div>
+          <span class="pill pill-green">OPEN TICKET</span>
+        </div>
+
+        <div id="ticketSuccessCard" class="ticket-success-box hidden">
+          <strong id="ticketSuccessTitle">Service Ticket Registered</strong>
+          <p id="ticketSuccessBody" style="margin:6px 0 10px;"></p>
+          <div class="form-actions">
+            <button id="viewMyTicketsAfterSubmitBtn" class="btn btn-green" type="button">View My Ticket Status</button>
+          </div>
+        </div>
+
+        <form id="portalTicketForm" class="support-form">
+          <div class="form-grid">
+            <div>
+              <label for="portalCustName">Customer Name</label>
+              <input id="portalCustName" type="text" readonly />
+            </div>
+            <div>
+              <label for="portalCustId">Customer ID</label>
+              <input id="portalCustId" type="text" readonly />
+            </div>
+            <div>
+              <label for="portalCustMobile">Registered Mobile Number</label>
+              <input id="portalCustMobile" type="tel" readonly />
+            </div>
+            <div>
+              <label for="portalServiceId">Service ID / Broadband ID</label>
+              <input id="portalServiceId" type="text" placeholder="Enter Service / Broadband ID" />
+            </div>
+            <div>
+              <label for="portalCategory">Complaint Category</label>
+              <select id="portalCategory" required>
+                <option value="Internet Not Working">Internet Not Working</option>
+                <option value="Slow Internet">Slow Internet</option>
+                <option value="Frequent Disconnection">Frequent Disconnection</option>
+                <option value="Router Problem">Router Problem</option>
+                <option value="Fiber Cable Damage">Fiber Cable Damage</option>
+                <option value="Wi-Fi Problem">Wi-Fi Problem</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label for="portalAddress">Address</label>
+              <input id="portalAddress" type="text" required placeholder="Service installation address" />
+            </div>
+          </div>
+
+          <div>
+            <label for="portalDescription">Complaint Description</label>
+            <textarea id="portalDescription" rows="3" required placeholder="Describe your broadband or router problem (e.g. red LOS light blinking, slow speed)..."></textarea>
+          </div>
+
+          <div>
+            <label for="portalPhotosInput">Optional Photo Upload (Up to 2 photos of router / cable)</label>
+            <input id="portalPhotosInput" type="file" accept="image/*" multiple />
+            <div id="portalPhotoPreviewGrid" class="photo-preview-grid"></div>
+          </div>
+
+          <div class="form-actions">
+            <button id="submitPortalTicketBtn" class="btn btn-primary" type="submit">Submit Ticket</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- My Ticket Status Section -->
+      <section id="panelMyTickets" class="card hidden">
+        <div class="section-head">
+          <div>
+            <h3>My Ticket Status</h3>
+            <p class="muted">Track your submitted complaints, assigned technician, and resolution remarks.</p>
+          </div>
+          <div class="form-actions">
+            <span id="myTicketsCountPill" class="pill">0 tickets</span>
+            <button id="refreshMyTicketsBtn" class="btn btn-outline" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="myTicketsList" class="stack-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Read-Only Ticket Details Modal -->
+  <div id="ticketDetailModal" class="portal-modal hidden" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="portal-modal-card">
+      <div class="section-head">
+        <h3 id="detailModalTitle" style="margin:0;">Ticket Details</h3>
+        <button id="closeDetailModalBtn" class="btn btn-outline" type="button">Close</button>
+      </div>
+      <div id="ticketDetailBody" class="stack-list"></div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <span>© 2026 Highway Eye Network • Customer Support Portal • tickets.anamnetworks.com</span>
+    <span>Support: admin@anamnetworks.com</span>
+  </footer>
+
+  <script type="module" src="/customer.js"></script>
+</body>
+</html>

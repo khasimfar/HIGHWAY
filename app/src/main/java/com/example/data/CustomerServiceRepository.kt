@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.google.firebase.Firebase
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -9,6 +10,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -16,6 +18,10 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Calendar
 import java.util.Locale
 
@@ -60,7 +66,7 @@ class CustomerServiceRepository(
                     .guardErrors(uid, OperationType.LIST, "service_tickets")
                 val poolFlow = db.collection("service_tickets")
                     .whereEqualTo("assignedStaffUid", "")
-                    .whereIn("status", listOf("NEW", "AVAILABLE"))
+                    .whereIn("status", listOf("NEW", "AVAILABLE", "OPEN"))
                     .snapshots()
                     .map { snap ->
                         snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -591,7 +597,7 @@ class CustomerServiceRepository(
                 }
                 val currentAssignee = snap.getString("assignedStaffUid") ?: ""
                 val currentStatus = snap.getString("status") ?: ""
-                if (currentAssignee.isNotBlank() || currentStatus !in listOf("NEW", "AVAILABLE")) {
+                if (currentAssignee.isNotBlank() || currentStatus !in listOf("NEW", "AVAILABLE", "OPEN")) {
                     throw IllegalStateException("This ticket has already been claimed by another technician.")
                 }
                 tx.update(
@@ -1259,5 +1265,129 @@ class CustomerServiceRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    private suspend fun callManageCustomerQr(dataPayload: JSONObject): JSONObject {
+        val currentUser = auth.currentUser ?: throw IllegalStateException("Admin sign-in is required.")
+        val idToken = currentUser.getIdToken(false).await().token
+            ?: throw IllegalStateException("Unable to read Firebase Auth token.")
+        val appCheckToken = runCatching {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
+        }.getOrNull().orEmpty()
+
+        return withContext(Dispatchers.IO) {
+            val endpoint = URL("https://us-central1-gen-lang-client-0087227699.cloudfunctions.net/manageCustomerQr")
+            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15000
+                readTimeout = 20000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer $idToken")
+                if (appCheckToken.isNotBlank()) {
+                    setRequestProperty("X-Firebase-AppCheck", appCheckToken)
+                }
+            }
+            try {
+                val body = JSONObject().put("data", dataPayload).toString()
+                conn.outputStream.use { os ->
+                    os.write(body.toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val rawResp = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val parsed = runCatching { JSONObject(rawResp) }.getOrNull()
+                if (code !in 200..299 || parsed?.has("error") == true) {
+                    val errMsg = parsed?.optJSONObject("error")?.optString("message")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Customer QR service error ($code)."
+                    throw IllegalStateException(errMsg)
+                }
+                parsed?.optJSONObject("result") ?: parsed?.optJSONObject("data") ?: JSONObject()
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun listCustomerQrDirectory(): Result<List<CustomerQrDirectoryItem>> = runCatching {
+        val result = callManageCustomerQr(JSONObject().put("action", "LIST_CUSTOMERS"))
+        val arr = result.optJSONArray("customers")
+        buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        CustomerQrDirectoryItem(
+                            docId = o.optString("docId"),
+                            customerId = o.optString("customerId"),
+                            name = o.optString("name"),
+                            mobile = o.optString("mobile"),
+                            maskedMobile = o.optString("maskedMobile"),
+                            serviceId = o.optString("serviceId"),
+                            address = o.optString("address"),
+                            email = o.optString("email"),
+                            qrStatus = o.optString("qrStatus", "NONE"),
+                            qrUpdatedAtMs = o.optLong("qrUpdatedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun generateCustomerPortalQr(
+        name: String,
+        mobile: String,
+        customerId: String = "",
+        serviceId: String = "",
+        address: String = "",
+        email: String = "",
+        customerDocId: String = ""
+    ): Result<CustomerPortalQrResult> = runCatching {
+        val payload = JSONObject()
+            .put("action", "UPSERT_AND_GENERATE_QR")
+            .put("name", name.trim())
+            .put("mobile", mobile.trim())
+            .put("customerId", customerId.trim())
+            .put("serviceId", serviceId.trim())
+            .put("address", address.trim())
+            .put("email", email.trim())
+            .put("customerDocId", customerDocId.trim())
+        val result = callManageCustomerQr(payload)
+        CustomerPortalQrResult(
+            customerDocId = result.optString("customerDocId"),
+            customerId = result.optString("customerId"),
+            name = result.optString("name"),
+            maskedMobile = result.optString("maskedMobile"),
+            serviceId = result.optString("serviceId"),
+            qrStatus = result.optString("qrStatus", "ACTIVE"),
+            qrUrl = result.optString("qrUrl")
+        )
+    }
+
+    suspend fun regenerateCustomerPortalQr(customerDocId: String): Result<CustomerPortalQrResult> = runCatching {
+        val result = callManageCustomerQr(
+            JSONObject()
+                .put("action", "REGENERATE_QR")
+                .put("customerDocId", customerDocId)
+        )
+        CustomerPortalQrResult(
+            customerDocId = result.optString("customerDocId"),
+            customerId = result.optString("customerId"),
+            name = result.optString("name"),
+            maskedMobile = result.optString("maskedMobile"),
+            qrStatus = result.optString("qrStatus", "ACTIVE"),
+            qrUrl = result.optString("qrUrl")
+        )
+    }
+
+    suspend fun deactivateCustomerPortalQr(customerDocId: String): Result<Unit> = runCatching {
+        callManageCustomerQr(
+            JSONObject()
+                .put("action", "DEACTIVATE_QR")
+                .put("customerDocId", customerDocId)
+        )
+        Unit
     }
 }
