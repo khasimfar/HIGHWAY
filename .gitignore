@@ -17,3 +17,10 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+functions/.env
+functions/.env.*
+!functions/.env.example
+functions/lib/
+functions/node_modules/
+node_modules/
+

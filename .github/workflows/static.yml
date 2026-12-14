@@ -31,6 +31,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Validate production site & Android App Links
+        run: |
+          test -f public/index.html
+          test -f public/404.html
+          test -f public/styles.css
+          test -f public/app.js
+          test -f public/.nojekyll
+          test -f public/CNAME
+          grep -qx "tickets.anamnetworks.com" public/CNAME
+          node --check public/app.js
+          node -e 'JSON.parse(require("fs").readFileSync("public/.well-known/assetlinks.json", "utf8"))'
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

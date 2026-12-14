@@ -16,7 +16,7 @@ Create `functions/.env` (never commit secrets here—only non-secret config):
 EMAIL_PROVIDER=resend
 EMAIL_FROM=support@anamnetworks.com
 EMAIL_FROM_NAME=Highway Eye Network
-EMAIL_SUPPORT_URL=https://www.anamnetworks.com/support
+EMAIL_SUPPORT_URL=https://tickets.anamnetworks.com
 EMAIL_SUPPORT_PHONE=+91-XXXXXXXXXX
 ```
 
@@ -65,7 +65,7 @@ firebase deploy --only functions
    ```
 3. **End-to-End Staging / Live Test**:
    - After deploying Functions with `EMAIL_API_KEY` set and sender domain verified, submit a test ticket from:
-     - **Website**: `https://www.anamnetworks.com/support`
+     - **Website**: `https://tickets.anamnetworks.com`
      - **Android APK**: Service Tickets & AI Calls screen -> New Complaint
    - Verify:
      - Generated Ticket ID (`HEN-YYYY-...`) displays immediately in the UI.
