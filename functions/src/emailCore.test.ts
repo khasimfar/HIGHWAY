@@ -348,3 +348,10 @@ test("Admin-configured supportEmail and mailTicketEnabled policy control recipie
   assert.equal(updatedOutcome.customerAttempted, false);
   assert.deepEqual(sentTo, ["noc-alerts@anamnetworks.com"]);
 });
+
+test("Email templates default to https://tickets.anamnetworks.com public portal URL", () => {
+  const adminMail = buildAdminTicketEmail("doc_pub", { ticketNumber: "HEN-9010" }, "user@example.com");
+  const custMail = buildCustomerConfirmationEmail("doc_pub", { ticketNumber: "HEN-9010" }, "user@example.com");
+  assert.match(adminMail.text, /https:\/\/tickets\.anamnetworks\.com/);
+  assert.match(custMail.text, /https:\/\/tickets\.anamnetworks\.com/);
+});

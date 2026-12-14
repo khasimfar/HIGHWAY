@@ -26,6 +26,7 @@ import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const PRIMARY_ADMIN_EMAIL = "admin@anamnetworks.com";
+const PUBLIC_TICKETS_URL = "https://tickets.anamnetworks.com";
 const DOMAIN_PORTAL_URL = "https://www.anamnetworks.com/apk";
 
 const firebaseConfig = {
@@ -79,12 +80,16 @@ function showBanner(msg) {
 }
 
 function resolveTabFromPath() {
+  const host = (window.location.hostname || "").toLowerCase();
   const path = window.location.pathname.toLowerCase();
   if (path.includes("barcode") || path.includes("material")) return "barcode";
   if (path.includes("bill") || path.includes("invoice")) return "billing";
   if (path.includes("ticket") || path.includes("service") || path.includes("support")) return "tickets";
   if (path.includes("attendance") || path.includes("duty")) return "attendance";
   if (path.includes("map")) return "map";
+  if (host === "tickets.anamnetworks.com" && (path === "/" || path === "/index.html" || path === "")) {
+    return "tickets";
+  }
   return "overview";
 }
 
@@ -245,7 +250,7 @@ async function checkApkStatus() {
       notice.textContent = "Website active. Place built APK at public/apk/highway-eye.apk before hosting deploy to enable direct browser download.";
     }
   } catch {
-    notice.textContent = "Domain portal ready (https://www.anamnetworks.com/apk).";
+    notice.textContent = `Domain portal ready (${PUBLIC_TICKETS_URL}).`;
   }
 }
 
@@ -899,8 +904,11 @@ function bindEvents() {
       btn.textContent = "Sending...";
     }
     try {
+      const originBase = (window.location.hostname || "").toLowerCase().includes("anamnetworks.com")
+        ? window.location.origin
+        : PUBLIC_TICKETS_URL;
       await sendSignInLinkToEmail(auth, cleanEmail, {
-        url: "https://www.anamnetworks.com/auth/email-link",
+        url: `${originBase}/auth/email-link`,
         handleCodeInApp: true
       });
       window.localStorage.setItem("highwayEyeEmailForSignIn", cleanEmail);
@@ -1333,7 +1341,7 @@ function bindEvents() {
             : `Ticket Raised! ID: ${ticketNo} • Notification email queued for ${adminMail}.`;
         }
       }
-      showBanner(`Ticket ${ticketNo} raised on www.anamnetworks.com.`);
+      showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com.`);
     } catch (err) {
       if (statusDiv) {
         statusDiv.classList.add("error");
@@ -1497,12 +1505,13 @@ async function init() {
   switchTab(initialTab, false);
 
   const qrSelect = $("qrRouteSelect");
+  const curHost = (window.location.hostname || "").toLowerCase();
   const curPath = window.location.pathname.toLowerCase();
-  const initialQrUrl = curPath.includes("support")
-    ? "https://www.anamnetworks.com/support"
+  const initialQrUrl = (curHost === "tickets.anamnetworks.com" || curPath.includes("support") || curPath.includes("ticket"))
+    ? PUBLIC_TICKETS_URL
     : (initialTab !== "overview" && TAB_PATHS[initialTab])
       ? `https://www.anamnetworks.com${TAB_PATHS[initialTab]}`
-      : DOMAIN_PORTAL_URL;
+      : PUBLIC_TICKETS_URL;
   if (qrSelect) qrSelect.value = initialQrUrl;
   renderPortalQr(initialQrUrl);
 

@@ -37,6 +37,10 @@ class DomainAppLinkTest {
     fun `domain and highwayeye uris resolve to expected in-app routes`() {
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com")))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/apk")))
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com")))
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/support")))
+        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/apk")))
+        assertEquals("EMAIL_LINK_AUTH", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/auth/email-link?mode=signIn&oobCode=oob-1")))
         assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/barcode")))
         assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://anamnetworks.com/bill")))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/ticket")))
@@ -70,6 +74,7 @@ class DomainAppLinkTest {
         val (assetFile, htmlFile) = DomainAppLinkRouter.exportDomainWebBundleToCache(context).getOrThrow()
         assertTrue(assetFile.exists() && assetFile.readText().contains(context.packageName))
         assertTrue(htmlFile.exists() && htmlFile.readText().contains("www.anamnetworks.com"))
+        assertTrue(htmlFile.readText().contains("https://tickets.anamnetworks.com"))
         assertTrue(htmlFile.readText().contains(DomainAppLinkRouter.APK_DOWNLOAD_URL))
     }
 
@@ -96,6 +101,7 @@ class DomainAppLinkTest {
         }
 
         composeRule.onNodeWithText("www.anamnetworks.com").assertIsDisplayed()
+        composeRule.onNodeWithTag("qr_target_chip_tickets_public").performScrollTo().performClick()
         composeRule.onNodeWithTag("qr_target_chip_bill").performScrollTo().performClick()
         composeRule.onNodeWithTag("selected_domain_qr_url").assertIsDisplayed()
         composeRule.onNodeWithTag("share_domain_qr_png_button").performScrollTo().assertIsDisplayed()
@@ -111,6 +117,8 @@ class DomainAppLinkTest {
     fun `raw qr payloads resolve domain routes even without https scheme and export qr png and pdf`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com"))
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("https://tickets.anamnetworks.com"))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com"))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/apk"))
         assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/barcode"))

@@ -561,10 +561,23 @@ fun AuthScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(
-                                onClick = { showDomainQrDialog = false },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) { Text("Close") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        DomainAppLinkRouter.openUrlInBrowser(
+                                            context,
+                                            DomainAppLinkRouter.PUBLIC_TICKETS_URL
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("auth_open_public_tickets_url_button")
+                                ) { Text("tickets.anamnetworks.com") }
+                                TextButton(
+                                    onClick = { showDomainQrDialog = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Close") }
+                            }
                         }
                     )
                 }

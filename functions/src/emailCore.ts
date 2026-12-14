@@ -208,7 +208,7 @@ export function buildAdminTicketEmail(
     `Ticket Creation Date & Time: ${createdTimeStr}`,
     `Current Ticket Status: ${statusStr}`,
     "",
-    "Manage ticket: https://www.anamnetworks.com/ticket",
+    "Manage ticket: https://tickets.anamnetworks.com",
   ].join("\n");
 
   const html = `
@@ -232,7 +232,7 @@ export function buildAdminTicketEmail(
         <tr><td style="padding:8px 0;font-weight:bold;">Current Status</td><td style="padding:8px 0;"><strong>${escapeHtml(statusStr)}</strong></td></tr>
       </table>
       <p style="margin-top:18px;font-size:13px;color:#4a5568;">
-        Open live operations portal: <a href="https://www.anamnetworks.com/ticket">https://www.anamnetworks.com/ticket</a>
+        Open live operations portal: <a href="https://tickets.anamnetworks.com">https://tickets.anamnetworks.com</a>
       </p>
     </div>
   </div>`.trim();
@@ -249,7 +249,7 @@ export function buildCustomerConfirmationEmail(
   ticketId: string,
   ticketData: TicketEmailPayload,
   customerEmail: string,
-  supportUrl = "https://www.anamnetworks.com/support",
+  supportUrl = "https://tickets.anamnetworks.com",
   supportPhone = "",
   supportEmail = ADMIN_NOTIFICATION_EMAIL
 ): RenderedEmail {
@@ -265,7 +265,7 @@ export function buildCustomerConfirmationEmail(
     rawDescription.length > 260 ? `${rawDescription.slice(0, 257)}...` : rawDescription;
   const registeredTimeStr = formatIstDateTime(ticketData.createdAtMs);
   const statusStr = String(ticketData.status || "NEW").replace(/_/g, " ").trim();
-  const cleanSupportUrl = supportUrl || "https://www.anamnetworks.com/support";
+  const cleanSupportUrl = supportUrl || "https://tickets.anamnetworks.com";
   const supportPhoneLine = supportPhone.trim() ? `Support Phone: ${supportPhone.trim()}\n` : "";
   const supportPhoneHtml = supportPhone.trim()
     ? `<div><strong>Support Phone:</strong> ${escapeHtml(supportPhone.trim())}</div>`

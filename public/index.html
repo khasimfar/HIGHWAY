@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Highway Eye Network — www.anamnetworks.com</title>
-  <meta name="description" content="Highway Eye Network field operations, barcode material tracking, GST billing, live OpenStreetMap staff tracking, and Android APK portal." />
+  <title>Highway Eye Network — tickets.anamnetworks.com</title>
+  <meta name="description" content="Highway Eye Network field operations, public ticket portal (tickets.anamnetworks.com), barcode material tracking, GST billing, live OpenStreetMap staff tracking, and Android APK portal." />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -15,7 +15,7 @@
         <div class="brand-badge">HE</div>
         <div>
           <div class="brand-title">HIGHWAY EYE NETWORK</div>
-          <div class="brand-sub">www.anamnetworks.com • Admin &amp; Field Operations</div>
+          <div class="brand-sub">tickets.anamnetworks.com • www.anamnetworks.com • Admin &amp; Field Operations</div>
         </div>
       </div>
       <div class="topbar-actions">
@@ -44,6 +44,7 @@
       </div>
       <div class="hero-qr">
         <select id="qrRouteSelect" class="qr-select" aria-label="Select QR Target URL">
+          <option value="https://tickets.anamnetworks.com">Public Tickets URL (tickets.anamnetworks.com)</option>
           <option value="https://www.anamnetworks.com/apk">APK &amp; Portal (/apk)</option>
           <option value="https://www.anamnetworks.com">Home (www.anamnetworks.com)</option>
           <option value="https://www.anamnetworks.com/barcode">Barcode &amp; Material (/barcode)</option>
@@ -54,8 +55,8 @@
           <option value="https://www.anamnetworks.com/attendance">Attendance (/attendance)</option>
           <option value="https://www.anamnetworks.com/map">Live OSM Map (/map)</option>
         </select>
-        <canvas id="portalQrCanvas" width="164" height="164" aria-label="QR Code for www.anamnetworks.com"></canvas>
-        <div id="qrCaptionUrl" class="qr-caption">https://www.anamnetworks.com/apk</div>
+        <canvas id="portalQrCanvas" width="164" height="164" aria-label="QR Code for tickets.anamnetworks.com"></canvas>
+        <div id="qrCaptionUrl" class="qr-caption">https://tickets.anamnetworks.com</div>
         <button id="downloadPortalQrBtn" class="btn btn-outline btn-sm" type="button">Download QR PNG</button>
       </div>
     </section>
@@ -92,9 +93,10 @@
     <section id="tab-overview" class="tab-panel">
       <div class="grid-metrics" id="overviewMetrics"></div>
       <div class="card">
-        <h3>Verified Android App Links (<code>www.anamnetworks.com</code>)</h3>
+        <h3>Verified Android App Links (<code>tickets.anamnetworks.com</code> &amp; <code>www.anamnetworks.com</code>)</h3>
         <p class="muted">Links hosted on your domain open directly inside the installed Android APK or route inside this web portal:</p>
         <div class="link-grid">
+          <a class="route-pill" href="https://tickets.anamnetworks.com"><code>https://tickets.anamnetworks.com</code> — Public Ticket Portal</a>
           <button class="route-pill" data-nav="barcode" type="button"><code>/barcode</code> — Barcode &amp; Employee Material</button>
           <button class="route-pill" data-nav="billing" type="button"><code>/bill</code> — Barcode GST Billing</button>
           <button class="route-pill" data-nav="tickets" type="button"><code>/ticket</code> &amp; <code>/support</code> — Raise Support Ticket</button>
@@ -161,7 +163,7 @@
         <div class="section-head">
           <div>
             <h3>Anam Networks Support — Raise Ticket</h3>
-            <p class="muted">Syncs live with Highway Eye Android App via <code>www.anamnetworks.com/support</code></p>
+            <p class="muted">Public URL: <code>https://tickets.anamnetworks.com</code> • Syncs live with Highway Eye Android App</p>
           </div>
           <span id="ticketsCountPill" class="pill">0 tickets</span>
         </div>
@@ -304,7 +306,7 @@
   </main>
 
   <footer class="footer">
-    <span>© 2026 Highway Eye Network • www.anamnetworks.com • Admin: admin@anamnetworks.com</span>
+    <span>© 2026 Highway Eye Network • https://tickets.anamnetworks.com • Admin: admin@anamnetworks.com</span>
     <span>© OpenStreetMap contributors</span>
   </footer>
 

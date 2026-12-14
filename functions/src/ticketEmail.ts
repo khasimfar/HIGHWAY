@@ -34,7 +34,7 @@ function loadProviderConfig(apiKeyValue: string): EmailProviderConfig {
     fromEmail: process.env.EMAIL_FROM || "support@anamnetworks.com",
     fromName: process.env.EMAIL_FROM_NAME || "Highway Eye Network",
     apiEndpoint: process.env.EMAIL_API_ENDPOINT || "",
-    supportUrl: process.env.EMAIL_SUPPORT_URL || "https://www.anamnetworks.com/support",
+    supportUrl: process.env.EMAIL_SUPPORT_URL || "https://tickets.anamnetworks.com",
     supportPhone: process.env.EMAIL_SUPPORT_PHONE || "",
   };
 }

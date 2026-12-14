@@ -26,9 +26,11 @@ import java.util.Locale
 object DomainAppLinkRouter {
 
     const val PRIMARY_DOMAIN = "www.anamnetworks.com"
+    const val TICKETS_DOMAIN = "tickets.anamnetworks.com"
     const val ROOT_DOMAIN = "anamnetworks.com"
     const val ADMIN_DOMAIN = "anamnetwork.online"
     const val PRIMARY_HTTPS_URL = "https://www.anamnetworks.com"
+    const val PUBLIC_TICKETS_URL = "https://tickets.anamnetworks.com"
     const val APK_PORTAL_URL = "https://www.anamnetworks.com/apk"
     const val APK_DOWNLOAD_URL = "https://www.anamnetworks.com/apk/highway-eye.apk"
     const val ASSET_LINKS_URL = "https://www.anamnetworks.com/.well-known/assetlinks.json"
@@ -47,7 +49,8 @@ object DomainAppLinkRouter {
         val lower = trimmed.lowercase(Locale.US)
         val normalized = when {
             lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("highwayeye://") -> trimmed
-            lower.startsWith("$PRIMARY_DOMAIN") ||
+            lower.startsWith(PRIMARY_DOMAIN) ||
+                lower.startsWith(TICKETS_DOMAIN) ||
                 lower.startsWith(ROOT_DOMAIN) ||
                 lower.startsWith(ADMIN_DOMAIN) ||
                 lower.startsWith("www.$ADMIN_DOMAIN") -> "https://$trimmed"
@@ -63,6 +66,7 @@ object DomainAppLinkRouter {
 
         val isSupportedDomain = host in setOf(
             PRIMARY_DOMAIN,
+            TICKETS_DOMAIN,
             ROOT_DOMAIN,
             ADMIN_DOMAIN,
             "www.$ADMIN_DOMAIN"
@@ -88,6 +92,7 @@ object DomainAppLinkRouter {
         if (moduleParam.isNotBlank()) return moduleParam
 
         return when {
+            segment.isBlank() && host == TICKETS_DOMAIN -> "SERVICE_DESK"
             segment.isBlank() || segment == "app" || segment == "apk" || segment == "download" || segment == "portal" ->
                 "DOMAIN_APK_ACCESS"
             segment.contains("barcode") || segment.contains("material") -> "BARCODE_MATERIALS"
@@ -353,6 +358,7 @@ object DomainAppLinkRouter {
                 <p>Official Portal &amp; Android APK Access — <strong>www.anamnetworks.com</strong></p>
                 <div class="bar"></div>
                 <a class="btn primary" href="$APK_DOWNLOAD_URL" download>Download Highway Eye APK</a>
+                <a class="btn green" href="$PUBLIC_TICKETS_URL">Public Tickets Portal (tickets.anamnetworks.com)</a>
                 <a class="btn green" href="intent://app#Intent;scheme=highwayeye;package=$packageName;end">Open Installed App</a>
                 <p style="font-size:13px;color:#5a6270;margin-top:18px;">
                   Quick links once installed: /barcode • /bill • /ticket • /attendance • /map

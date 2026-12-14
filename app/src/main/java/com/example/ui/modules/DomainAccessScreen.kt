@@ -34,6 +34,7 @@ private data class DomainRouteShortcut(
 )
 
 private val DOMAIN_ROUTE_SHORTCUTS = listOf(
+    DomainRouteShortcut("Public Ticket", "Public Ticket URL (tickets.anamnetworks.com)", DomainAppLinkRouter.PUBLIC_TICKETS_URL, "SERVICE_DESK", "tickets_public"),
     DomainRouteShortcut("APK Portal", "APK & Web Portal", "https://www.anamnetworks.com/apk", "DOMAIN_APK_ACCESS", "apk"),
     DomainRouteShortcut("Home", "Main Domain Home", "https://www.anamnetworks.com", "DOMAIN_APK_ACCESS", "home"),
     DomainRouteShortcut("Barcode", "Barcode & Employee Material", "https://www.anamnetworks.com/barcode", "BARCODE_MATERIALS", "barcode"),
@@ -68,8 +69,8 @@ fun DomainAccessScreen(
 
     if (showAccessQrScanner) {
         CameraXQrScannerDialog(
-            title = "Scan www.anamnetworks.com QR",
-            subtitle = "Point camera at any www.anamnetworks.com or highwayeye:// QR code to open that module directly.",
+            title = "Scan Anam Networks QR",
+            subtitle = "Point camera at any tickets.anamnetworks.com, www.anamnetworks.com, or highwayeye:// QR code to open directly.",
             onDismiss = { showAccessQrScanner = false },
             onScanned = { raw ->
                 showAccessQrScanner = false
@@ -78,7 +79,7 @@ fun DomainAccessScreen(
                     onFeedback("Opening ${raw.trim()}")
                     onNavigateRoute(route)
                 } else {
-                    onFeedback("Scanned code is not a www.anamnetworks.com link: $raw")
+                    onFeedback("Scanned code is not a supported Anam Networks link: $raw")
                 }
             }
         )
@@ -335,7 +336,7 @@ fun DomainAccessScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Supported hosts: www.anamnetworks.com, anamnetworks.com, anamnetwork.online & highwayeye://",
+                        "Supported hosts: tickets.anamnetworks.com, www.anamnetworks.com, anamnetworks.com, anamnetwork.online & highwayeye://",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
