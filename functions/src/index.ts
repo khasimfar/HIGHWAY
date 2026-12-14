@@ -34,7 +34,6 @@ export {
   getTicketEmailNotificationStatus,
 } from "./ticketEmail";
 export { inboundEmailToServiceTicket } from "./inboundEmail";
-export { inboundEmailToServiceTicket } from "./inboundEmail";
 
 /**
  * Triggered on new service_tickets document creation:

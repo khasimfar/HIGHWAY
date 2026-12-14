@@ -84,12 +84,6 @@ object DomainAppLinkRouter {
             return "EMAIL_LINK_AUTH"
         }
 
-        val modeParam = uri.getQueryParameter("mode").orEmpty()
-        val oobCodeParam = uri.getQueryParameter("oobCode").orEmpty()
-        if (segment == "auth" || (modeParam.equals("signIn", ignoreCase = true) && oobCodeParam.isNotBlank())) {
-            return "EMAIL_LINK_AUTH"
-        }
-
         val moduleParam = uri.getQueryParameter("module")?.uppercase(Locale.US).orEmpty()
         if (moduleParam.isNotBlank()) return moduleParam
 

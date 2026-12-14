@@ -887,36 +887,6 @@ fun CustomerServiceDeskScreen(
                                 }
                             }
                         }
-                        val displayMailSender = ticket.senderEmail.ifBlank {
-                            if (ticket.sourceChannel == "EMAIL") ticket.customerEmail else ""
-                        }
-                        if (displayMailSender.isNotBlank() || ticket.emailSubject.isNotBlank()) {
-                            Surface(
-                                color = NavyBlue.copy(alpha = 0.07f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ticket_email_merge_info_${ticket.ticketNumber}")
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    if (displayMailSender.isNotBlank()) {
-                                        Text(
-                                            "Email Sender: $displayMailSender",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NavyBlue,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    if (ticket.emailSubject.isNotBlank()) {
-                                        Text(
-                                            "Mail Subject: ${ticket.emailSubject}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
                         if (ticket.railwireTicketId.isNotBlank() || ticket.railwireSyncStatus != "NOT_CONNECTED") {
                             Text(
                                 "RailWire Sync: ${ticket.railwireSyncStatus} ${if (ticket.railwireTicketId.isNotBlank()) "(${ticket.railwireTicketId})" else ""}",
