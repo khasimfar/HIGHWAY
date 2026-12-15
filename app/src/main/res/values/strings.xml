@@ -3,10 +3,6 @@
     <string name="brand_title">HIGHWAY EYE</string>
     <string name="brand_subtitle">NETWORK MANAGEMENT SYSTEM</string>
     <string name="sign_in_with_google">Sign in with Google</string>
-    <string name="mail_login_title">Or Sign in with Mail ID (No Password)</string>
-    <string name="mail_login_email_label">Registered Email ID</string>
-    <string name="send_mail_login_link">Send Mail Login Link</string>
-    <string name="complete_mail_login">Complete Mail Login</string>
     <string name="sign_out">Logout</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_map">Field Map</string>

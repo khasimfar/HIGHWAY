@@ -62,6 +62,37 @@ export function buildCustomerPortalQrUrl(
   return `${cleanBase}?qt=${encodeURIComponent(rawToken.trim())}`;
 }
 
+export function buildCustomerStatusCheckQrUrl(
+  rawToken?: string,
+  ticketId?: string,
+  baseUrl: string = CUSTOMER_PORTAL_BASE_URL
+): string {
+  const cleanBase = String(baseUrl || CUSTOMER_PORTAL_BASE_URL).trim().replace(/\/+$/, "");
+  const params = new URLSearchParams();
+  const cleanToken = String(rawToken || "").trim();
+  const cleanTicketId = String(ticketId || "").trim();
+  if (cleanToken) params.set("qt", cleanToken);
+  params.set("view", "status");
+  if (cleanTicketId) params.set("tid", cleanTicketId);
+  return `${cleanBase}?${params.toString()}`;
+}
+
+export function buildPhoneLookupCandidates(raw: unknown): string[] {
+  const normalized = normalizeIndianPhone(raw);
+  const digits = String(raw || "").replace(/[^\d]/g, "");
+  const candidates = new Set<string>();
+  if (normalized) candidates.add(normalized);
+  if (digits.length >= 10) {
+    const last10 = digits.slice(-10);
+    candidates.add(last10);
+    candidates.add(`+91${last10}`);
+    candidates.add(`91${last10}`);
+  }
+  const rawTrimmed = String(raw || "").trim();
+  if (rawTrimmed) candidates.add(rawTrimmed);
+  return [...candidates].slice(0, 8);
+}
+
 export function normalizeIndianPhone(raw: unknown): string {
   const digits = String(raw || "").replace(/[^\d]/g, "");
   if (!digits) return "";
@@ -229,6 +260,35 @@ export function sanitizePhotoDataUrls(rawUploads: unknown): Array<{ mimeType: st
       mimeType: match[1].toLowerCase(),
       dataUrl: rawStr,
     });
+  }
+  return valid;
+}
+
+export function sanitizeStoragePhotoUrls(
+  rawUrls: unknown,
+  allowedBucketHost: string = "gen-lang-client-0087227699"
+): string[] {
+  if (!Array.isArray(rawUrls)) return [];
+  const valid: string[] = [];
+  for (const item of rawUrls) {
+    if (valid.length >= 2) break;
+    const rawStr = typeof item === "string"
+      ? item.trim()
+      : String((item as { photoURL?: unknown; url?: unknown })?.photoURL || (item as { url?: unknown })?.url || "").trim();
+    if (!rawStr || rawStr.length > 1200) continue;
+    try {
+      const parsed = new URL(rawStr);
+      const host = parsed.hostname.toLowerCase();
+      const isValidStorageHost =
+        host === "firebasestorage.googleapis.com" ||
+        host === "storage.googleapis.com";
+      if (parsed.protocol !== "https:" || !isValidStorageHost) continue;
+      if (allowedBucketHost && !rawStr.includes(allowedBucketHost)) continue;
+      if (!rawStr.includes("complaint_photos")) continue;
+      valid.push(rawStr);
+    } catch {
+      continue;
+    }
   }
   return valid;
 }

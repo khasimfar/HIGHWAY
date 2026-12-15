@@ -6,12 +6,6 @@ import { defineSecret } from "firebase-functions/params";
 import { DATABASE_ID } from "./railwireSync";
 import { notifyAllStaffTicketOutbox, notifyTicketClaimedOutbox } from "./whatsappCloud";
 
-import {
-  emailApiKey,
-  dispatchTicketRegistrationEmails,
-  retryDueTicketEmailNotifications,
-} from "./ticketEmail";
-
 admin.initializeApp();
 
 const voiceProviderApiKey = defineSecret("VOICE_PROVIDER_API_KEY");
@@ -30,14 +24,10 @@ export {
   onGstDocumentFinalized,
 } from "./whatsappCloud";
 export {
-  retryTicketEmailNotification,
-  getTicketEmailNotificationStatus,
-} from "./ticketEmail";
-export { inboundEmailToServiceTicket } from "./inboundEmail";
-export {
   manageCustomerQr,
   verifyCustomerQrToken,
   verifyCustomerQrPhoneChallenge,
+  verifyCustomerPhoneLookup,
   claimCustomerQrSession,
   submitCustomerPortalTicket,
   getCustomerPortalTickets,
@@ -52,21 +42,13 @@ export const onServiceTicketCreated = onDocumentCreated(
   {
     document: "service_tickets/{ticketId}",
     database: DATABASE_ID,
-    secrets: [voiceProviderApiKey, voiceProviderEndpoint, emailApiKey],
+    secrets: [voiceProviderApiKey, voiceProviderEndpoint],
   },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;
 
     const db = getDb();
-
-    // Send idempotent Admin (admin@anamnetworks.com) & Customer confirmation emails.
-    // Staff emails remain disabled. Failures do not block downstream ticket workflows.
-    try {
-      await dispatchTicketRegistrationEmails(db, event.params.ticketId, data as Record<string, unknown>);
-    } catch (emailErr) {
-      console.error("[onServiceTicketCreated] Email dispatch error:", emailErr);
-    }
 
     if ((data.status === "AVAILABLE" || data.status === "NEW" || data.status === "OPEN") && !data.assignedStaffUid) {
       await db.collection("customer_notifications").add({
@@ -323,7 +305,6 @@ export const railwireAnpSyncJob = onSchedule(
   {
     schedule: "every 5 minutes",
     timeZone: "Asia/Kolkata",
-    secrets: [emailApiKey],
   },
   async () => {
     const db = getDb();
@@ -364,13 +345,6 @@ export const railwireAnpSyncJob = onSchedule(
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       }
-    }
-
-    // Retry due ticket email notifications whose backoff window has elapsed
-    try {
-      await retryDueTicketEmailNotifications(db);
-    } catch (emailRetryErr) {
-      console.error("[railwireAnpSyncJob] Ticket email retry error:", emailRetryErr);
     }
 
     await db.collection("app_settings").doc("railwire_sync_status").set(

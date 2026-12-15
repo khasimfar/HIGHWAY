@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Highway Eye Network — Customer Support Portal</title>
-  <meta name="description" content="Highway Eye Network Customer QR Login and Service Ticket Portal" />
+  <title>Highway Eye Network — Customer Web Ticket &amp; Status Portal</title>
+  <meta name="description" content="Highway Eye Network Customer Web Ticket and Ticket Status Check QR Portal" />
   <meta name="firebase-appcheck-site-key" content="" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -15,11 +15,11 @@
         <div class="brand-badge">HE</div>
         <div>
           <div class="brand-title">HIGHWAY EYE NETWORK</div>
-          <div class="brand-sub">Customer Support &amp; Service Ticket Portal</div>
+          <div class="brand-sub">Customer Web Ticket &amp; Status Check Portal</div>
         </div>
       </div>
       <div class="topbar-actions">
-        <span id="customerHeaderPill" class="pill pill-muted">QR Verification</span>
+        <span id="customerHeaderPill" class="pill pill-muted">QR &amp; OTP Portal</span>
         <button id="customerLogoutBtn" class="btn btn-outline hidden" type="button">Logout</button>
       </div>
     </div>
@@ -29,24 +29,52 @@
   <main class="container customer-container">
     <div id="portalBanner" class="banner hidden" role="status"></div>
 
-    <!-- Step 1: QR Token & Mobile OTP Verification -->
+    <!-- Step 1: QR Token or Mobile OTP Verification -->
     <section id="qrAuthCard" class="card customer-auth-card">
       <div class="customer-auth-header">
-        <span class="eyebrow">Secure Customer QR Login</span>
-        <h1>Customer Service Ticket Portal</h1>
-        <p id="qrVerifyStatusText" class="muted">Verifying your Customer QR pass...</p>
+        <span id="qrAuthEyebrow" class="eyebrow">Customer Web Ticket &amp; Status Check</span>
+        <h1 id="qrAuthTitle">Customer Service Ticket Portal</h1>
+        <p id="qrVerifyStatusText" class="muted">Checking QR code details...</p>
       </div>
 
+      <!-- Universal Web Ticket / Ticket Status Check Mobile OTP Login (when scanned without personal ?qt= token) -->
+      <div id="universalPhoneBox" class="hidden portal-subcard">
+        <div class="form-actions" style="margin-bottom:10px;">
+          <button id="modeRaiseBtn" class="tab active" type="button">Raise Web Ticket</button>
+          <button id="modeStatusBtn" class="tab" type="button">Check Ticket Status</button>
+        </div>
+
+        <div id="lookupTicketIdGroup" class="hidden" style="margin-bottom:10px;">
+          <label for="lookupTicketIdInput">Ticket ID (optional — e.g. HEN-2026-00012)</label>
+          <input id="lookupTicketIdInput" type="text" placeholder="Enter Ticket ID or leave blank to see all your tickets" autocomplete="off" />
+        </div>
+
+        <label for="universalMobileInput">Registered Mobile Number (for OTP Verification)</label>
+        <div class="search-row" style="margin-top:6px;">
+          <input id="universalMobileInput" type="tel" inputmode="tel" placeholder="Enter 10-digit mobile number" autocomplete="tel" />
+          <button id="universalSendOtpBtn" class="btn btn-green" type="button">Send OTP</button>
+        </div>
+
+        <details style="margin-top:10px;">
+          <summary class="muted" style="cursor:pointer;font-size:13px;">Have a Customer QR Token / Link? Paste here</summary>
+          <div class="search-row" style="margin-top:8px;">
+            <input id="manualQrInput" type="text" placeholder="Paste personal QR URL or token..." autocomplete="off" />
+            <button id="verifyManualQrBtn" class="btn btn-primary" type="button">Verify QR</button>
+          </div>
+        </details>
+      </div>
+
+      <!-- Invalid / Revoked QR Fallback -->
       <div id="missingQrTokenBox" class="hidden portal-subcard">
         <p class="muted">
-          Scan the unique QR code provided by Highway Eye Network, or paste your Customer QR code / link below to verify with Mobile OTP.
+          Scan the unique QR code provided by Highway Eye Network, or continue with your Registered Mobile Number + OTP.
         </p>
-        <div class="search-row">
-          <input id="manualQrInput" type="text" placeholder="Paste QR URL or token..." autocomplete="off" />
-          <button id="verifyManualQrBtn" class="btn btn-primary" type="button">Verify QR</button>
+        <div class="form-actions" style="margin-top:8px;">
+          <button id="switchToMobileOtpBtn" class="btn btn-green" type="button">Use Mobile OTP Instead</button>
         </div>
       </div>
 
+      <!-- Personal QR Token Phone Challenge -->
       <div id="phoneChallengeBox" class="hidden portal-subcard">
         <div class="customer-identity-chip">
           <div>
@@ -64,8 +92,9 @@
           <input id="customerMobileInput" type="tel" inputmode="tel" placeholder="Enter 10-digit registered mobile number" autocomplete="tel" />
           <button id="sendOtpBtn" class="btn btn-green" type="button">Send OTP</button>
         </div>
-        <div id="recaptcha-container" style="margin-top:8px;"></div>
       </div>
+
+      <div id="recaptcha-container" style="margin-top:10px;"></div>
 
       <div id="otpVerifyBox" class="hidden portal-subcard">
         <label for="otpCodeInput">Enter 6-Digit SMS OTP</label>
@@ -108,8 +137,16 @@
         <div id="ticketSuccessCard" class="ticket-success-box hidden">
           <strong id="ticketSuccessTitle">Service Ticket Registered</strong>
           <p id="ticketSuccessBody" style="margin:6px 0 10px;"></p>
-          <div class="form-actions">
-            <button id="viewMyTicketsAfterSubmitBtn" class="btn btn-green" type="button">View My Ticket Status</button>
+          <div class="admin-cust-qr-preview" style="margin-bottom:10px;background:#ffffff;">
+            <canvas id="successStatusQrCanvas" width="140" height="140" aria-label="Ticket Status Check QR Code"></canvas>
+            <div style="flex:1 1 200px;">
+              <strong>Ticket Status Check QR Code</strong>
+              <p id="successStatusQrUrl" class="muted" style="font-size:12px;word-break:break-all;margin:4px 0 8px;"></p>
+              <div class="form-actions">
+                <button id="downloadSuccessStatusQrBtn" class="btn btn-outline btn-xs" type="button">Download Status QR PNG</button>
+                <button id="viewMyTicketsAfterSubmitBtn" class="btn btn-green" type="button">View My Ticket Status</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -155,7 +192,7 @@
           </div>
 
           <div>
-            <label for="portalPhotosInput">Optional Photo Upload (Up to 2 photos of router / cable)</label>
+            <label for="portalPhotosInput">Optional Photo Upload (Up to 2 images, max 5 MB each)</label>
             <input id="portalPhotosInput" type="file" accept="image/*" multiple />
             <div id="portalPhotoPreviewGrid" class="photo-preview-grid"></div>
           </div>
@@ -195,8 +232,8 @@
   </div>
 
   <footer class="footer">
-    <span>© 2026 Highway Eye Network • Customer Support Portal • tickets.anamnetworks.com</span>
-    <span>Support: admin@anamnetworks.com</span>
+    <span>© 2026 Highway Eye Network • Customer Web Ticket &amp; Status Portal • tickets.anamnetworks.com</span>
+    <span>Mobile OTP Verified Portal</span>
   </footer>
 
   <script type="module" src="/customer.js"></script>

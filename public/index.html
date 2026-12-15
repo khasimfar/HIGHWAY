@@ -45,13 +45,14 @@
       <div class="hero-qr">
         <select id="qrRouteSelect" class="qr-select" aria-label="Select QR Target URL">
           <option value="https://tickets.anamnetworks.com">Public Tickets URL (tickets.anamnetworks.com)</option>
+          <option value="https://tickets.anamnetworks.com/customer.html?view=raise">Customer Web Ticket QR (/customer.html?view=raise)</option>
+          <option value="https://tickets.anamnetworks.com/customer.html?view=status">Ticket Status Check QR (/customer.html?view=status)</option>
           <option value="https://www.anamnetworks.com/apk">APK &amp; Portal (/apk)</option>
           <option value="https://www.anamnetworks.com">Home (www.anamnetworks.com)</option>
           <option value="https://www.anamnetworks.com/barcode">Barcode &amp; Material (/barcode)</option>
           <option value="https://www.anamnetworks.com/bill">Barcode GST Billing (/bill)</option>
           <option value="https://www.anamnetworks.com/ticket">Service Desk (/ticket)</option>
           <option value="https://www.anamnetworks.com/support">Raise Support Ticket (/support)</option>
-          <option value="__MAIL_QR__">Customer Mail Ticket QR (mailto)</option>
           <option value="https://www.anamnetworks.com/attendance">Attendance (/attendance)</option>
           <option value="https://www.anamnetworks.com/map">Live OSM Map (/map)</option>
         </select>
@@ -75,18 +76,10 @@
     <section id="authGateCard" class="card gate-card">
       <h2>Sign in to Access Live Company Data</h2>
       <p class="muted">
-        Use your Google account or passwordless Mail ID login (<code>admin@anamnetworks.com</code> for Admin, registered Gmail for Staff, or Customer Mail ID) to view live attendance, merged email service tickets, barcode stock, and invoices synced with the Android APK.
+        Use your Google account (<code>admin@anamnetworks.com</code> for Admin, registered Gmail for Staff, or Customer Google account) to view live attendance, service tickets, barcode stock, and invoices synced with the Android APK.
       </p>
-      <div class="form-actions" style="justify-content:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+      <div class="form-actions" style="justify-content:center;flex-wrap:wrap;gap:10px;">
         <button id="gateSignInBtn" class="btn btn-primary" type="button">Sign in with Google</button>
-      </div>
-      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:8px;max-width:440px;margin-left:auto;margin-right:auto;text-align:left;">
-        <label for="mailLoginEmailInput">Or Sign in with Mail ID (No Password — merges emailed tickets)</label>
-        <div class="search-row" style="margin-top:6px;">
-          <input id="mailLoginEmailInput" type="email" placeholder="customer@example.com" />
-          <button id="sendMailLinkBtn" class="btn btn-green" type="button">Send Mail Link</button>
-        </div>
-        <div id="mailLoginStatusMsg" class="ticket-status" role="status" style="margin-top:8px;"></div>
       </div>
     </section>
 
@@ -131,33 +124,6 @@
     </section>
 
     <section id="tab-tickets" class="tab-panel hidden">
-      <div id="adminMailSettingsCard" class="card hidden">
-        <div class="section-head">
-          <div>
-            <h3>Ticket Mail Option &amp; Customer Mail QR (Admin)</h3>
-            <p class="muted">Change the Admin ticket Mail ID, enable or pause email alerts, and generate Customer Mail QRs.</p>
-          </div>
-          <span id="adminMailStatusPill" class="pill pill-green">MAIL ON</span>
-        </div>
-        <div class="form-grid">
-          <div>
-            <label for="adminSupportEmailInput">Admin / Support Ticket Mail ID</label>
-            <input id="adminSupportEmailInput" type="email" value="admin@anamnetworks.com" placeholder="admin@anamnetworks.com" />
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;padding-top:20px;">
-            <input id="adminMailTicketEnabledCheckbox" type="checkbox" checked style="width:20px;min-height:20px;flex:0 0 auto;" />
-            <label for="adminMailTicketEnabledCheckbox" style="margin:0;cursor:pointer;">Enable Ticket Mail Option</label>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;padding-top:20px;">
-            <input id="adminCustMailEnabledCheckbox" type="checkbox" checked style="width:20px;min-height:20px;flex:0 0 auto;" />
-            <label for="adminCustMailEnabledCheckbox" style="margin:0;cursor:pointer;">Customer Confirmation Email</label>
-          </div>
-        </div>
-        <div class="form-actions">
-          <button id="saveAdminMailSettingsBtn" class="btn btn-primary" type="button">Save Mail Option</button>
-          <button id="generateWebMailQrBtn" class="btn btn-outline" type="button">Generate Customer Mail QR</button>
-        </div>
-      </div>
 
       <div id="adminCustomerQrCard" class="card hidden">
         <div class="section-head">
@@ -189,19 +155,21 @@
               <label for="custQrAddressInput">Service Address</label>
               <input id="custQrAddressInput" type="text" placeholder="Flat / Street / Landmark" />
             </div>
-            <div>
-              <label for="custQrEmailInput">Customer Email (optional)</label>
-              <input id="custQrEmailInput" type="email" placeholder="customer@example.com" />
-            </div>
           </div>
           <div class="form-actions">
             <button id="generateCustomerPortalQrBtn" class="btn btn-primary" type="submit">Generate Customer QR</button>
+            <button id="previewUniversalTicketQrBtn" class="btn btn-outline" type="button">Web Ticket QR</button>
+            <button id="previewUniversalStatusQrBtn" class="btn btn-outline" type="button">Ticket Status QR</button>
             <button id="refreshCustomerQrListBtn" class="btn btn-outline" type="button">Refresh Customers</button>
           </div>
         </form>
         <div id="adminCustQrPreviewBox" class="admin-cust-qr-preview hidden">
           <canvas id="adminCustQrCanvas" width="180" height="180" aria-label="Customer Portal QR"></canvas>
           <div style="flex:1 1 260px;">
+            <div class="form-actions" style="margin-bottom:8px;">
+              <button id="custQrModeRaiseBtn" class="tab active" type="button">Web Ticket QR</button>
+              <button id="custQrModeStatusBtn" class="tab" type="button">Ticket Status Check QR</button>
+            </div>
             <strong id="adminCustQrTitle">Customer QR Ready</strong>
             <div id="adminCustQrMeta" class="muted" style="margin:4px 0 8px;"></div>
             <div class="form-actions">
@@ -222,13 +190,6 @@
           </div>
           <span id="ticketsCountPill" class="pill">0 tickets</span>
         </div>
-        <div id="customerMailQrBar" class="summary-bar" style="margin-top:0;">
-          <span id="customerMailQrInfo">Mail Ticket Option: Active (admin@anamnetworks.com)</span>
-          <div class="form-actions">
-            <button id="showCustomerMailQrBtn" class="btn btn-outline" type="button">Show Mail Ticket QR</button>
-            <a id="openCustomerMailAppBtn" class="btn btn-green" href="mailto:admin@anamnetworks.com">Email Support</a>
-          </div>
-        </div>
         <form id="newTicketForm" class="support-form">
           <div class="form-grid">
             <div>
@@ -238,10 +199,6 @@
             <div>
               <label for="ticketPhoneInput">Mobile Number</label>
               <input id="ticketPhoneInput" type="tel" required placeholder="Enter phone number" />
-            </div>
-            <div>
-              <label for="ticketEmailInput">Customer Email (for confirmation)</label>
-              <input id="ticketEmailInput" type="email" placeholder="Registered email for ticket confirmation" />
             </div>
             <div>
               <label for="ticketCategoryInput">Issue Type</label>
@@ -276,7 +233,6 @@
           <textarea id="ticketDescInput" rows="3" required placeholder="Describe issue and landmark"></textarea>
           <div class="form-actions">
             <button id="submitTicketBtn" class="btn btn-primary" type="submit">Submit Ticket</button>
-            <button id="sendAndSyncEmailTicketBtn" class="btn btn-green" type="button">Send Email &amp; Show in Service Tickets</button>
           </div>
           <div id="ticketStatusMsg" class="ticket-status" role="status"></div>
         </form>

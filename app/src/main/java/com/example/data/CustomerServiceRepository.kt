@@ -81,44 +81,16 @@ class CustomerServiceRepository(
                 )
             }
             UserRole.CUSTOMER -> {
-                val uidFlow = db.collection("service_tickets")
-                    .whereEqualTo("customerUid", uid)
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    }
-                    .guardErrors(uid, OperationType.LIST, "service_tickets")
-
-                val verifiedEmail = auth.currentUser
-                    ?.takeIf { it.isEmailVerified }
-                    ?.email
-                    ?.trim()
-                    ?.lowercase(Locale.US)
-                    .orEmpty()
-
-                if (verifiedEmail.isNotBlank()) {
-                    val emailFlow = db.collection("service_tickets")
-                        .whereEqualTo("customerEmail", verifiedEmail)
+                emitAll(
+                    db.collection("service_tickets")
+                        .whereEqualTo("customerUid", uid)
                         .snapshots()
                         .map { snap ->
                             snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        }
-                        .catch { emit(emptyList()) }
-
-                    emitAll(
-                        combine(uidFlow, emailFlow) { byUid, byEmail ->
-                            (byUid + byEmail)
-                                .distinctBy { it.id }
                                 .sortedByDescending { it.createdAt?.seconds ?: 0L }
                         }
-                    )
-                } else {
-                    emitAll(
-                        uidFlow.map { list ->
-                            list.sortedByDescending { it.createdAt?.seconds ?: 0L }
-                        }
-                    )
-                }
+                        .guardErrors(uid, OperationType.LIST, "service_tickets")
+                )
             }
         }
     }
@@ -231,8 +203,7 @@ class CustomerServiceRepository(
         latitude: Double,
         longitude: Double,
         preferredAppointmentTime: String,
-        aiCallConsent: Boolean,
-        customerEmail: String = ""
+        aiCallConsent: Boolean
     ): Result<String> {
         var path = "service_tickets"
         return try {
@@ -240,21 +211,6 @@ class CustomerServiceRepository(
             require(customerName.trim().isNotEmpty()) { "Customer name is required." }
             require(address.trim().length >= 2) { "Service address is required." }
             require(description.trim().length >= 3) { "Complaint description is required (3+ characters)." }
-            val resolvedEmail = customerEmail.trim()
-                .ifBlank {
-                    if (profile.userRole == UserRole.CUSTOMER) {
-                        profile.email.ifBlank { auth.currentUser?.email.orEmpty() }
-                    } else ""
-                }
-                .trim()
-                .lowercase(Locale.US)
-                .take(150)
-            if (resolvedEmail.isNotEmpty()) {
-                val emailPattern = Regex("^[a-zA-Z0-9.!#\$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
-                require(emailPattern.matches(resolvedEmail) && !resolvedEmail.contains("..")) {
-                    "Enter a valid customer email address or leave blank."
-                }
-            }
             require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
                 "Capture 2 live CameraX photos of the fault before submitting a complaint."
             }
@@ -272,7 +228,6 @@ class CustomerServiceRepository(
                 "customerId" to customerId.ifBlank { profile.employeeId }.take(60),
                 "customerName" to customerName.trim().take(100),
                 "customerMobile" to customerMobile.trim().take(24),
-                "customerEmail" to resolvedEmail,
                 "address" to address.trim().take(250),
                 "category" to category,
                 "description" to description.trim().take(1200),
@@ -353,146 +308,6 @@ class CustomerServiceRepository(
                 ticketNumber = ticketNumber,
                 title = "Available Ticket $ticketNumber",
                 message = "$category at $address is ready for self-pickup.",
-                type = "TICKET_AVAILABLE"
-            )
-            Result.success(ticketNumber)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun createEmailSyncedServiceTicket(
-        profile: UserProfile,
-        customerName: String,
-        customerMobile: String,
-        customerEmail: String,
-        address: String,
-        category: String,
-        description: String,
-        emailSubject: String
-    ): Result<String> {
-        var path = "service_tickets"
-        return try {
-            val uid = requireUid()
-            val emailPattern = Regex("^[a-zA-Z0-9.!#\$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
-            val accountEmail = auth.currentUser
-                ?.takeIf { it.isEmailVerified }
-                ?.email
-                ?.trim()
-                ?.lowercase(Locale.US)
-                .orEmpty()
-            val requestedEmail = customerEmail.trim().lowercase(Locale.US).take(150)
-            val resolvedEmail = when {
-                profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.STAFF -> {
-                    if (requestedEmail.isNotEmpty()) requestedEmail else accountEmail
-                }
-                accountEmail.isNotEmpty() -> accountEmail
-                else -> ""
-            }
-            if (resolvedEmail.isNotEmpty()) {
-                require(emailPattern.matches(resolvedEmail) && !resolvedEmail.contains("..")) {
-                    "Enter a valid customer email address."
-                }
-            }
-            val cleanDesc = description.trim().ifBlank { "Customer email support inquiry" }
-                .let { if (it.length < 3) "$it — email ticket" else it }
-                .take(1200)
-            val cleanAddr = address.trim().ifBlank { "Reported via Customer Email" }
-                .let { if (it.length < 2) "Email Desk" else it }
-                .take(250)
-            val cleanName = customerName.trim().ifBlank {
-                if (resolvedEmail.isNotBlank()) resolvedEmail.substringBefore("@") else profile.name
-            }.ifBlank { "Customer" }.take(100)
-
-            val ticketCustomerUid = if (profile.userRole == UserRole.ADMIN &&
-                resolvedEmail.isNotEmpty() &&
-                resolvedEmail != accountEmail
-            ) {
-                "MAIL_${Integer.toHexString(resolvedEmail.hashCode()).uppercase(Locale.US)}"
-            } else {
-                uid
-            }
-
-            val ticketNumber = allocateNextTicketNumber(uid, prefixTag = "EM")
-            val docRef = db.collection("service_tickets").document()
-            path = docRef.path
-
-            val payload = mapOf(
-                "ticketNumber" to ticketNumber,
-                "customerUid" to ticketCustomerUid.take(128),
-                "customerId" to (
-                    if (ticketCustomerUid == uid) profile.employeeId.ifBlank { "CUS-${uid.take(6).uppercase(Locale.US)}" }
-                    else "MAIL-${ticketNumber.takeLast(4)}"
-                    ).take(60),
-                "customerName" to cleanName,
-                "customerMobile" to customerMobile.trim().take(24),
-                "customerEmail" to resolvedEmail,
-                "address" to cleanAddr,
-                "category" to category.ifBlank { CustomerServiceCategory.INTERNET_NOT_WORKING.label },
-                "description" to cleanDesc,
-                "photoUri1" to "",
-                "photoUri2" to "",
-                "beforePhotoUri1" to "",
-                "beforePhotoUri2" to "",
-                "latitude" to 0.0,
-                "longitude" to 0.0,
-                "preferredAppointmentTime" to "Today 10:00 AM - 01:00 PM",
-                "assignedStaffUid" to "",
-                "assignedStaffName" to "",
-                "priority" to if (category == CustomerServiceCategory.FIBER_CABLE_CUT.label) "HIGH" else "NORMAL",
-                "status" to "AVAILABLE",
-                "aiCallConsent" to false,
-                "aiOptOut" to true,
-                "aiConfirmationStatus" to "OPTED_OUT",
-                "arrivalNotified" to false,
-                "dailyWorkPhotoUris" to emptyList<String>(),
-                "dailyWorkLogs" to emptyList<String>(),
-                "dailyWorkNotes" to "",
-                "completionNotes" to "",
-                "completionPhotoUri1" to "",
-                "completionPhotoUri2" to "",
-                "completionPhotoUris" to emptyList<String>(),
-                "customerSignatureData" to "",
-                "completedAtMs" to 0L,
-                "reopenCount" to 0,
-                "adminApprovalStatus" to "PENDING",
-                "adminApprovedBy" to "",
-                "pdfSharedWithCustomer" to false,
-                "railwireTicketId" to "",
-                "railwireSyncStatus" to "NOT_CONNECTED",
-                "railwireLastSyncMs" to 0L,
-                "railwireError" to "",
-                "sourceChannel" to "EMAIL",
-                "whatsappSenderPhone" to "",
-                "whatsappMessageId" to "",
-                "senderEmail" to resolvedEmail,
-                "emailSubject" to emailSubject.trim().ifBlank { "New Service Ticket – $category" }.take(250),
-                "emailMessageId" to "",
-                "createdBy" to uid,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-
-            postAlert(
-                targetUid = "ADMIN_BROADCAST",
-                targetRole = "ADMIN",
-                ticketId = docRef.id,
-                ticketNumber = ticketNumber,
-                title = "Email Service Ticket $ticketNumber",
-                message = "$cleanName sent email inquiry ($category)",
-                type = "TICKET_NEW"
-            )
-            postAlert(
-                targetUid = "STAFF_BROADCAST",
-                targetRole = "STAFF",
-                ticketId = docRef.id,
-                ticketNumber = ticketNumber,
-                title = "Available Email Ticket $ticketNumber",
-                message = "$category from $cleanName is ready for pickup.",
                 type = "TICKET_AVAILABLE"
             )
             Result.success(ticketNumber)
@@ -1326,7 +1141,6 @@ class CustomerServiceRepository(
                             maskedMobile = o.optString("maskedMobile"),
                             serviceId = o.optString("serviceId"),
                             address = o.optString("address"),
-                            email = o.optString("email"),
                             qrStatus = o.optString("qrStatus", "NONE"),
                             qrUpdatedAtMs = o.optLong("qrUpdatedAtMs", 0L)
                         )
@@ -1342,7 +1156,6 @@ class CustomerServiceRepository(
         customerId: String = "",
         serviceId: String = "",
         address: String = "",
-        email: String = "",
         customerDocId: String = ""
     ): Result<CustomerPortalQrResult> = runCatching {
         val payload = JSONObject()
@@ -1352,7 +1165,6 @@ class CustomerServiceRepository(
             .put("customerId", customerId.trim())
             .put("serviceId", serviceId.trim())
             .put("address", address.trim())
-            .put("email", email.trim())
             .put("customerDocId", customerDocId.trim())
         val result = callManageCustomerQr(payload)
         CustomerPortalQrResult(

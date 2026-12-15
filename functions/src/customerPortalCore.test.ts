@@ -4,6 +4,8 @@ import {
   CUSTOMER_PORTAL_BASE_URL,
   PORTAL_COMPLAINT_CATEGORIES,
   buildCustomerPortalQrUrl,
+  buildCustomerStatusCheckQrUrl,
+  buildPhoneLookupCandidates,
   evaluateRateLimit,
   generateQrTokenAndHash,
   hashQrToken,
@@ -15,6 +17,7 @@ import {
   normalizePortalCategory,
   phonesMatch,
   sanitizePhotoDataUrls,
+  sanitizeStoragePhotoUrls,
 } from "./customerPortalCore.ts";
 
 test("QR token generation produces opaque token and distinct SHA-256 hash", () => {
@@ -29,11 +32,22 @@ test("QR token generation produces opaque token and distinct SHA-256 hash", () =
   assert.equal(pair1.qrTokenHash.includes(pair1.rawToken), false);
 });
 
-test("QR URL builder targets Customer QR Portal without PII", () => {
+test("QR URL builder targets Customer QR Portal and Status Check QR without PII", () => {
   const { rawToken } = generateQrTokenAndHash();
   const url = buildCustomerPortalQrUrl(rawToken);
   assert.equal(url.startsWith(`${CUSTOMER_PORTAL_BASE_URL}?qt=`), true);
   assert.equal(url.includes(rawToken), true);
+
+  const statusWithToken = buildCustomerStatusCheckQrUrl(rawToken);
+  assert.equal(statusWithToken.includes(`qt=${rawToken}`), true);
+  assert.equal(statusWithToken.includes("view=status"), true);
+
+  const universalStatus = buildCustomerStatusCheckQrUrl("", "HEN-2026-00012");
+  assert.equal(universalStatus, `${CUSTOMER_PORTAL_BASE_URL}?view=status&tid=HEN-2026-00012`);
+
+  const candidates = buildPhoneLookupCandidates("+91 98765 43210");
+  assert.equal(candidates.includes("+919876543210"), true);
+  assert.equal(candidates.includes("9876543210"), true);
 });
 
 test("Phone normalization, matching, and masking", () => {
@@ -96,4 +110,18 @@ test("Optional photo upload sanitizer accepts up to 2 valid bounded image data U
   assert.equal(res.length, 2);
   assert.equal(res[0].mimeType, "image/jpeg");
   assert.equal(res[1].mimeType, "image/png");
+});
+
+test("Firebase Storage photo URL sanitizer validates complaint_photos bucket URLs and bounds to 2", () => {
+  const valid1 =
+    "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0087227699.firebasestorage.app/o/complaint_photos%2Fuid1%2F123_router.jpg?alt=media&token=abc";
+  const valid2 =
+    "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0087227699.firebasestorage.app/o/complaint_photos%2Fuid1%2F456_cable.jpg?alt=media&token=def";
+  const third =
+    "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0087227699.firebasestorage.app/o/complaint_photos%2Fuid1%2F789_extra.jpg?alt=media&token=ghi";
+  const badHost = "https://evil.example.com/complaint_photos/x.jpg";
+  const wrongBucket = "https://firebasestorage.googleapis.com/v0/b/other-app.appspot.com/o/complaint_photos%2Fa.jpg";
+
+  const sanitized = sanitizeStoragePhotoUrls([badHost, wrongBucket, valid1, valid2, third]);
+  assert.deepEqual(sanitized, [valid1, valid2]);
 });

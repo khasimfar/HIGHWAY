@@ -159,7 +159,6 @@ data class CustomerDirectoryEntry(
     val phone: String = "",
     val mobile: String = "",
     val serviceId: String = "",
-    val email: String = "",
     val address: String = "",
     val planName: String = "Fiber Broadband",
     val aiCallConsent: Boolean = true,
@@ -180,7 +179,6 @@ data class CustomerQrDirectoryItem(
     val maskedMobile: String = "",
     val serviceId: String = "",
     val address: String = "",
-    val email: String = "",
     val qrStatus: String = "NONE",
     val qrUpdatedAtMs: Long = 0L
 )
@@ -204,7 +202,6 @@ data class CustomerServiceTicket(
     val customerId: String = "",
     val customerName: String = "",
     val customerMobile: String = "",
-    val customerEmail: String = "",
     val serviceId: String = "",
     val address: String = "",
     val category: String = CustomerServiceCategory.INTERNET_NOT_WORKING.label,
@@ -247,9 +244,6 @@ data class CustomerServiceTicket(
     val sourceChannel: String = "APK",
     val whatsappSenderPhone: String = "",
     val whatsappMessageId: String = "",
-    val senderEmail: String = "",
-    val emailSubject: String = "",
-    val emailMessageId: String = "",
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

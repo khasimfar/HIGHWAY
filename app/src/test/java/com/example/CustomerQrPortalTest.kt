@@ -95,7 +95,7 @@ class CustomerQrPortalTest {
                             qrStatus = "ACTIVE"
                         )
                     ),
-                    onGenerateCustomerPortalQr = { name, mobile, _, serviceId, _, _ ->
+                    onGenerateCustomerPortalQr = { name, mobile, _, serviceId, _ ->
                         capturedName = name
                         capturedMobile = mobile
                         capturedServiceId = serviceId
@@ -139,5 +139,18 @@ class CustomerQrPortalTest {
 
         assertTrue(composeRule.onAllNodesWithTag("admin_customer_qr_card").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithTag("admin_cust_qr_generate_button").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("customer_web_ticket_status_qr_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("qr_chip_customer_web_ticket").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("qr_chip_ticket_status_check").performScrollTo().performClick()
+    }
+
+    @Test
+    fun `customer web ticket and ticket status check qr urls build and route accurately`() {
+        val statusForTicket = DomainAppLinkRouter.buildCustomerStatusCheckQrUrl(ticketNumber = "HEN-2026-00012")
+        assertTrue(statusForTicket.contains("view=status"))
+        assertTrue(statusForTicket.contains("tid=HEN-2026-00012"))
+        assertEquals("CUSTOMER_QR_PORTAL", DomainAppLinkRouter.resolveRouteFromRawQr(DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL))
+        assertEquals("CUSTOMER_QR_PORTAL", DomainAppLinkRouter.resolveRouteFromRawQr(DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL))
+        assertEquals("CUSTOMER_QR_PORTAL", DomainAppLinkRouter.resolveRouteFromRawQr(statusForTicket))
     }
 }

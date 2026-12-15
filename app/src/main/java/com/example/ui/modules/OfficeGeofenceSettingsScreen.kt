@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -14,12 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.AuditLogEntry
 import com.example.data.CompanyConfig
 import com.example.data.OfficeLocationConfig
-import com.example.data.UserProfile
 import com.example.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -56,15 +53,7 @@ fun OfficeGeofenceSettingsScreen(
         radiusMeters: Double
     ) -> Unit,
     onFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    onSaveMailSettings: (
-        supportEmail: String,
-        mailTicketEnabled: Boolean,
-        customerConfirmationMailEnabled: Boolean
-    ) -> Unit = { _, _, _ -> },
-    onOpenMailQrDialog: () -> Unit = {},
-    lastMailSyncAtMs: Long = 0L,
-    onSyncMailNow: () -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     var compName by remember(companyConfig) { mutableStateOf(companyConfig.companyName) }
     var off1Addr by remember(companyConfig) { mutableStateOf(companyConfig.office1Address) }
@@ -76,16 +65,6 @@ fun OfficeGeofenceSettingsScreen(
     var signatory by remember(companyConfig) { mutableStateOf(companyConfig.authorizedSignatory) }
     var upiId by remember(companyConfig) { mutableStateOf(companyConfig.upiId) }
     var anpId by remember(companyConfig) { mutableStateOf(companyConfig.anpId) }
-    var supportEmail by remember(companyConfig.supportEmail) {
-        mutableStateOf(companyConfig.supportEmail.ifBlank { "admin@anamnetworks.com" })
-    }
-    var mailTicketEnabled by remember(companyConfig.mailTicketEnabled) {
-        mutableStateOf(companyConfig.mailTicketEnabled)
-    }
-    var customerConfirmationMailEnabled by remember(companyConfig.customerConfirmationMailEnabled) {
-        mutableStateOf(companyConfig.customerConfirmationMailEnabled)
-    }
-    var showAdminMailQrDialog by remember { mutableStateOf(false) }
 
     val office1 = offices.firstOrNull { it.officeKey == "office_1" } ?: OfficeLocationConfig(officeKey = "office_1")
     val office2 = offices.firstOrNull { it.officeKey == "office_2" } ?: OfficeLocationConfig(
@@ -110,36 +89,6 @@ fun OfficeGeofenceSettingsScreen(
 
     val timeFmt = remember { SimpleDateFormat("dd MMM HH:mm", Locale.US) }
 
-    if (showAdminMailQrDialog) {
-        val cleanMail = supportEmail.trim().lowercase(Locale.US).ifBlank { "admin@anamnetworks.com" }
-        MailTicketQrDialog(
-            profile = UserProfile(
-                name = compName.ifBlank { companyConfig.companyName },
-                email = cleanMail,
-                role = "ADMIN",
-                employeeId = "ADM-01",
-                active = true
-            ),
-            companyName = compName.ifBlank { companyConfig.companyName },
-            defaultSupportEmail = cleanMail,
-            mailTicketEnabled = mailTicketEnabled,
-            onDismiss = { showAdminMailQrDialog = false },
-            onProceedToInAppTicket = {
-                showAdminMailQrDialog = false
-                onOpenMailQrDialog()
-            },
-            onOpenScanner = {
-                showAdminMailQrDialog = false
-                onFeedback("Open Service Desk or Overview Scan QR to scan Customer Mail QRs.")
-            },
-            onSaveAdminSupportEmail = { savedEmail ->
-                supportEmail = savedEmail
-                onSaveMailSettings(savedEmail, mailTicketEnabled, customerConfirmationMailEnabled)
-            },
-            onFeedback = onFeedback
-        )
-    }
-
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -147,143 +96,6 @@ fun OfficeGeofenceSettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth().testTag("admin_mail_settings_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Email, contentDescription = null, tint = NavyBlue)
-                            Text("Ticket Mail Option & Customer Mail QR", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        StatusBadge(text = if (mailTicketEnabled) "MAIL ON" else "MAIL PAUSED")
-                    }
-                    TricolourAccentBar()
-                    Text(
-                        "Configure the Admin ticket Mail ID (default admin@anamnetworks.com), enable/disable mail alerts, and generate Customer Mail QRs.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val syncTimeLabel = remember(lastMailSyncAtMs) {
-                        if (lastMailSyncAtMs > 0L) {
-                            "Last synced ${SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(lastMailSyncAtMs))}"
-                        } else {
-                            "Auto-sync active"
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "APK Mail ID Sync: Every 15s • $syncTimeLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = IndianGreen,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f).testTag("admin_mail_sync_status_text")
-                        )
-                        TextButton(
-                            onClick = onSyncMailNow,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("admin_sync_mail_now_button")
-                        ) {
-                            Icon(Icons.Default.Sync, contentDescription = "Sync Mail ID now", modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sync Now")
-                        }
-                    }
-                    OutlinedTextField(
-                        value = supportEmail,
-                        onValueChange = { supportEmail = it },
-                        label = { Text("Admin / Support Ticket Mail ID") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("admin_support_email_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable Ticket Mail Option", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            Text("Send Admin alert email & enable Customer Mail QR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = mailTicketEnabled,
-                            onCheckedChange = { mailTicketEnabled = it },
-                            modifier = Modifier.testTag("admin_mail_option_switch")
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Customer Confirmation Email", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            Text("Email ticket ID confirmation to customer when raised", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = customerConfirmationMailEnabled,
-                            onCheckedChange = { customerConfirmationMailEnabled = it },
-                            enabled = mailTicketEnabled,
-                            modifier = Modifier.testTag("admin_customer_mail_switch")
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = {
-                                val clean = supportEmail.trim().lowercase(Locale.US)
-                                if (!isValidSupportMailAddress(clean)) {
-                                    onFeedback("Enter a valid support email address (e.g. admin@anamnetworks.com).")
-                                } else {
-                                    supportEmail = clean
-                                    onSaveMailSettings(clean, mailTicketEnabled, customerConfirmationMailEnabled)
-                                }
-                            },
-                            enabled = !isBusy && isValidSupportMailAddress(supportEmail),
-                            colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_save_mail_settings_button")
-                        ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save Mail Option")
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                showAdminMailQrDialog = true
-                                onOpenMailQrDialog()
-                            },
-                            enabled = isValidSupportMailAddress(supportEmail),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_generate_mail_qr_button")
-                        ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Generate Mail QR")
-                        }
-                    }
-                }
-            }
-        }
-
         item {
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

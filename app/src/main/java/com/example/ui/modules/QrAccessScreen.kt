@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Logout
@@ -54,14 +53,11 @@ fun QrAccessScreen(
     onRaiseTicketFromQrPrefill: (ScannedQrTicketData) -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
     onFeedback: (String) -> Unit = {},
-    supportEmail: String = "admin@anamnetworks.com",
-    mailTicketEnabled: Boolean = true,
-    onSaveAdminSupportEmail: ((String) -> Unit)? = null,
     customerQrDirectory: List<CustomerQrDirectoryItem> = emptyList(),
     generatedCustomerPortalQr: CustomerPortalQrResult? = null,
     isCustomerQrBusy: Boolean = false,
     onRefreshCustomerQrDirectory: () -> Unit = {},
-    onGenerateCustomerPortalQr: (name: String, mobile: String, customerId: String, serviceId: String, address: String, email: String) -> Unit = { _, _, _, _, _, _ -> },
+    onGenerateCustomerPortalQr: (name: String, mobile: String, customerId: String, serviceId: String, address: String) -> Unit = { _, _, _, _, _ -> },
     onRegenerateCustomerPortalQr: (customerDocId: String) -> Unit = {},
     onDeactivateCustomerPortalQr: (customerDocId: String) -> Unit = {}
 ) {
@@ -75,7 +71,6 @@ fun QrAccessScreen(
     var verifyMessage by remember { mutableStateOf<String?>(null) }
     var showWhatsAppPhoneDialog by remember { mutableStateOf(false) }
     var showWhatsAppTicketQrDialog by remember { mutableStateOf(false) }
-    var showMailTicketQrDialog by remember { mutableStateOf(false) }
     var showLiveQrScanner by remember { mutableStateOf(false) }
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
 
@@ -93,26 +88,6 @@ fun QrAccessScreen(
                 showWhatsAppTicketQrDialog = false
                 showLiveQrScanner = true
             },
-            onFeedback = onFeedback
-        )
-    }
-
-    if (showMailTicketQrDialog) {
-        MailTicketQrDialog(
-            profile = profile,
-            companyName = companyName,
-            defaultSupportEmail = supportEmail,
-            mailTicketEnabled = mailTicketEnabled,
-            onDismiss = { showMailTicketQrDialog = false },
-            onProceedToInAppTicket = { prefill ->
-                showMailTicketQrDialog = false
-                onRaiseTicketFromQrPrefill(prefill)
-            },
-            onOpenScanner = {
-                showMailTicketQrDialog = false
-                showLiveQrScanner = true
-            },
-            onSaveAdminSupportEmail = onSaveAdminSupportEmail,
             onFeedback = onFeedback
         )
     }
@@ -385,76 +360,6 @@ fun QrAccessScreen(
             }
         }
 
-        if (mailTicketEnabled || profile.userRole == UserRole.ADMIN) {
-            val activeMail = supportEmail.trim().ifBlank { "admin@anamnetworks.com" }
-            val mailQrPayload = remember(companyName, profile, activeMail) {
-                buildCustomerTicketMailtoUri(
-                    supportEmail = activeMail,
-                    subject = buildCustomerTicketMailSubject(companyName, CustomerServiceCategory.INTERNET_NOT_WORKING.label),
-                    body = buildCustomerTicketMailBody(
-                        companyName = companyName,
-                        customerName = profile.name,
-                        customerId = profile.employeeId,
-                        customerMobile = profile.phone,
-                        customerEmail = profile.email,
-                        category = CustomerServiceCategory.INTERNET_NOT_WORKING.label,
-                        address = "",
-                        description = "Internet / fiber service issue reported via Mail QR"
-                    )
-                )
-            }
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth().testTag("qr_screen_mail_ticket_card")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Email, contentDescription = null, tint = NavyBlue)
-                        Text(
-                            "Customer Mail Ticket QR",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = NavyBlue
-                        )
-                    }
-                    if (mailQrPayload.isNotBlank()) {
-                        QrCodeImage(content = mailQrPayload, sizeDp = 160.dp)
-                    }
-                    Text(
-                        text = "Official Mail ID: $activeMail",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = IndianGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { showMailTicketQrDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("qr_screen_mail_ticket_button")
-                        ) {
-                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Mail Ticket QR")
-                        }
-                        OutlinedButton(
-                            onClick = { showLiveQrScanner = true },
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("qr_screen_scan_mail_button")
-                        ) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Scan QR")
-                        }
-                    }
-                }
-            }
-        }
-
         if (profile.userRole == UserRole.ADMIN) {
             LaunchedEffect(Unit) {
                 onRefreshCustomerQrDirectory()
@@ -464,7 +369,6 @@ fun QrAccessScreen(
             var custIdInput by remember { mutableStateOf("") }
             var custServiceIdInput by remember { mutableStateOf("") }
             var custAddressInput by remember { mutableStateOf("") }
-            var custEmailInput by remember { mutableStateOf("") }
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -530,13 +434,6 @@ fun QrAccessScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = custEmailInput,
-                        onValueChange = { custEmailInput = it },
-                        label = { Text("Customer Email (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     Button(
                         onClick = {
                             if (custNameInput.trim().length < 2 || custMobileInput.count { it.isDigit() } < 10) {
@@ -547,8 +444,7 @@ fun QrAccessScreen(
                                     custMobileInput,
                                     custIdInput,
                                     custServiceIdInput,
-                                    custAddressInput,
-                                    custEmailInput
+                                    custAddressInput
                                 )
                             }
                         },

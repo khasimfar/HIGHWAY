@@ -11,25 +11,12 @@ import com.example.reminders.ReminderSoundPlayer
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class CreatedTicketConfirmation(
     val ticketNumber: String,
-    val customerEmail: String,
     val category: String
-)
-
-data class MailSyncStatus(
-    val supportEmail: String = "admin@anamnetworks.com",
-    val mailTicketEnabled: Boolean = true,
-    val customerConfirmationMailEnabled: Boolean = true,
-    val lastSyncedAtMs: Long = 0L,
-    val intervalSeconds: Int = (MAIL_ID_SYNC_INTERVAL_MS / 1000L).toInt(),
-    val isSyncing: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -38,8 +25,7 @@ class SmartOperationsViewModel(
     private val serviceRepo: CustomerServiceRepository,
     private val enterpriseRepo: EnterpriseRepository,
     private val aiEngine: AiVoiceCallEngine,
-    private val currentUserId: String,
-    private val mailSyncIntervalMs: Long = MAIL_ID_SYNC_INTERVAL_MS
+    private val currentUserId: String
 ) : ViewModel() {
 
     private val _activeProfile = MutableStateFlow<UserProfile?>(null)
@@ -49,11 +35,6 @@ class SmartOperationsViewModel(
     private val _lastCreatedTicketConfirmation = MutableStateFlow<CreatedTicketConfirmation?>(null)
     val lastCreatedTicketConfirmation: StateFlow<CreatedTicketConfirmation?> =
         _lastCreatedTicketConfirmation.asStateFlow()
-
-    private val _mailSyncStatus = MutableStateFlow(MailSyncStatus())
-    val mailSyncStatus: StateFlow<MailSyncStatus> = _mailSyncStatus.asStateFlow()
-
-    private val _polledCompanyConfig = MutableStateFlow<CompanyConfig?>(null)
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -80,67 +61,9 @@ class SmartOperationsViewModel(
     ))
     val aiAssistantState: StateFlow<UiState<AiVoiceDecision>> = _aiAssistantState.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            _activeProfile.collectLatest { p ->
-                if (p == null || !p.active) return@collectLatest
-                runPeriodicMailIdSyncLoop(
-                    intervalMs = mailSyncIntervalMs,
-                    fetchConfig = {
-                        _mailSyncStatus.update { it.copy(isSyncing = true) }
-                        enterpriseRepo.fetchLatestCompanyConfig(preferServer = true).also { res ->
-                            if (res.isFailure) _mailSyncStatus.update { it.copy(isSyncing = false) }
-                        }
-                    },
-                    onSynced = { cfg -> applySyncedCompanyConfig(cfg, showFeedback = false) }
-                )
-            }
-        }
-    }
-
     fun bindProfile(profile: UserProfile?) {
         if (_activeProfile.value != profile) {
             _activeProfile.value = profile
-        }
-    }
-
-    fun syncMailIdNow() {
-        val active = _activeProfile.value
-        if (active == null || !active.active) {
-            _feedback.value = "Sign in first to sync support Mail ID."
-            return
-        }
-        viewModelScope.launch {
-            syncMailIdFromServer(showFeedback = true)
-        }
-    }
-
-    private suspend fun syncMailIdFromServer(showFeedback: Boolean) {
-        _mailSyncStatus.update { it.copy(isSyncing = true) }
-        enterpriseRepo.fetchLatestCompanyConfig(preferServer = true)
-            .onSuccess { cfg -> applySyncedCompanyConfig(cfg, showFeedback = showFeedback) }
-            .onFailure { err ->
-                _mailSyncStatus.update { it.copy(isSyncing = false) }
-                if (showFeedback) {
-                    _feedback.value = unwrapFirestoreMessage(err, "Unable to sync Mail ID.")
-                }
-            }
-    }
-
-    private fun applySyncedCompanyConfig(cfg: CompanyConfig, showFeedback: Boolean) {
-        val cleanMail = cfg.supportEmail.trim().lowercase().ifBlank { "admin@anamnetworks.com" }
-        val normalized = cfg.copy(supportEmail = cleanMail)
-        _polledCompanyConfig.value = normalized
-        _mailSyncStatus.value = MailSyncStatus(
-            supportEmail = cleanMail,
-            mailTicketEnabled = normalized.mailTicketEnabled,
-            customerConfirmationMailEnabled = normalized.customerConfirmationMailEnabled,
-            lastSyncedAtMs = System.currentTimeMillis(),
-            intervalSeconds = (MAIL_ID_SYNC_INTERVAL_MS / 1000L).toInt(),
-            isSyncing = false
-        )
-        if (showFeedback) {
-            _feedback.value = "Synced Mail ID: $cleanMail"
         }
     }
 
@@ -221,28 +144,11 @@ class SmartOperationsViewModel(
             if (p == null || !p.active) {
                 flowOf(CompanyConfig())
             } else {
-                merge(
-                    enterpriseRepo.observeCompanyConfig(mailSyncIntervalMs).catch { },
-                    _polledCompanyConfig.filterNotNull()
-                )
-                    .onEach { cfg ->
-                        val cleanMail = cfg.supportEmail.trim().lowercase().ifBlank { "admin@anamnetworks.com" }
-                        _mailSyncStatus.update {
-                            it.copy(
-                                supportEmail = cleanMail,
-                                mailTicketEnabled = cfg.mailTicketEnabled,
-                                customerConfirmationMailEnabled = cfg.customerConfirmationMailEnabled,
-                                lastSyncedAtMs = if (it.lastSyncedAtMs == 0L) System.currentTimeMillis() else it.lastSyncedAtMs
-                            )
-                        }
-                    }
+                enterpriseRepo.observeCompanyConfig().catch { emit(CompanyConfig()) }
             }
         }
         .distinctUntilChanged { old, new ->
             old.companyName == new.companyName &&
-                old.supportEmail == new.supportEmail &&
-                old.mailTicketEnabled == new.mailTicketEnabled &&
-                old.customerConfirmationMailEnabled == new.customerConfirmationMailEnabled &&
                 old.whatsappSupportPhone == new.whatsappSupportPhone &&
                 old.upiId == new.upiId &&
                 old.anpId == new.anpId &&
@@ -438,13 +344,9 @@ class SmartOperationsViewModel(
         latitude: Double,
         longitude: Double,
         preferredAppointmentTime: String,
-        aiCallConsent: Boolean,
-        customerEmail: String = _activeProfile.value?.email.orEmpty()
+        aiCallConsent: Boolean
     ) {
         val profile = _activeProfile.value ?: return
-        val resolvedEmail = customerEmail.trim().ifBlank {
-            if (profile.userRole == UserRole.CUSTOMER) profile.email else ""
-        }
         viewModelScope.launch {
             _isBusy.value = true
             serviceRepo.createServiceTicket(
@@ -460,59 +362,15 @@ class SmartOperationsViewModel(
                 latitude = latitude,
                 longitude = longitude,
                 preferredAppointmentTime = preferredAppointmentTime,
-                aiCallConsent = aiCallConsent,
-                customerEmail = resolvedEmail
+                aiCallConsent = aiCallConsent
             ).onSuccess { ticketNo ->
                 _lastCreatedTicketConfirmation.value = CreatedTicketConfirmation(
                     ticketNumber = ticketNo,
-                    customerEmail = resolvedEmail,
                     category = category
                 )
-                _feedback.value = if (resolvedEmail.isNotBlank()) {
-                    "Ticket $ticketNo registered! Email alerts queued for Admin & $resolvedEmail."
-                } else {
-                    "Ticket $ticketNo registered! Admin email notification queued."
-                }
+                _feedback.value = "Ticket $ticketNo registered! Admin & staff notified."
             }.onFailure { err ->
                 _feedback.value = unwrapFirestoreMessage(err, "Unable to create ticket.")
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun createEmailSyncedServiceTicket(
-        customerName: String,
-        customerMobile: String,
-        customerEmail: String,
-        address: String,
-        category: String,
-        description: String,
-        emailSubject: String
-    ) {
-        val profile = _activeProfile.value ?: return
-        val resolvedEmail = customerEmail.trim().ifBlank {
-            if (profile.userRole == UserRole.CUSTOMER) profile.email else ""
-        }
-        viewModelScope.launch {
-            _isBusy.value = true
-            serviceRepo.createEmailSyncedServiceTicket(
-                profile = profile,
-                customerName = customerName,
-                customerMobile = customerMobile,
-                customerEmail = resolvedEmail,
-                address = address,
-                category = category,
-                description = description,
-                emailSubject = emailSubject
-            ).onSuccess { ticketNo ->
-                _lastCreatedTicketConfirmation.value = CreatedTicketConfirmation(
-                    ticketNumber = ticketNo,
-                    customerEmail = resolvedEmail,
-                    category = category
-                )
-                _feedback.value = "Email Ticket $ticketNo synced into Service Tickets."
-            }.onFailure { err ->
-                _feedback.value = unwrapFirestoreMessage(err, "Unable to sync email ticket.")
             }
             _isBusy.value = false
         }
@@ -621,10 +479,7 @@ class SmartOperationsViewModel(
         invoicePrefix: String = "HEN",
         authorizedSignatory: String = "Authorised Signatory",
         upiId: String = "highwayeye@okicici",
-        anpId: String = "",
-        supportEmail: String? = null,
-        mailTicketEnabled: Boolean? = null,
-        customerConfirmationMailEnabled: Boolean? = null
+        anpId: String = ""
     ) = runOp("Company & office settings saved.") {
         enterpriseRepo.saveCompanyConfig(
             companyName = companyName,
@@ -641,32 +496,8 @@ class SmartOperationsViewModel(
             invoicePrefix = invoicePrefix,
             authorizedSignatory = authorizedSignatory,
             upiId = upiId,
-            anpId = anpId,
-            supportEmail = supportEmail,
-            mailTicketEnabled = mailTicketEnabled,
-            customerConfirmationMailEnabled = customerConfirmationMailEnabled
+            anpId = anpId
         )
-    }
-
-    fun saveMailNotificationSettings(
-        supportEmail: String,
-        mailTicketEnabled: Boolean,
-        customerConfirmationMailEnabled: Boolean
-    ) = runOp(
-        if (mailTicketEnabled)
-            "Mail option enabled ($supportEmail)."
-        else
-            "Ticket mail notifications paused."
-    ) {
-        enterpriseRepo.saveMailNotificationConfig(
-            supportEmail = supportEmail,
-            mailTicketEnabled = mailTicketEnabled,
-            customerConfirmationMailEnabled = customerConfirmationMailEnabled
-        ).also { result ->
-            if (result.isSuccess) {
-                syncMailIdFromServer(showFeedback = false)
-            }
-        }
     }
 
     fun saveSalarySetting(
@@ -841,8 +672,7 @@ class SmartOperationsViewModel(
         mobile: String,
         customerId: String,
         serviceId: String,
-        address: String,
-        email: String
+        address: String
     ) {
         viewModelScope.launch {
             _isCustomerQrBusy.value = true
@@ -851,8 +681,7 @@ class SmartOperationsViewModel(
                 mobile = mobile,
                 customerId = customerId,
                 serviceId = serviceId,
-                address = address,
-                email = email
+                address = address
             )
                 .onSuccess { res ->
                     _generatedCustomerPortalQr.value = res
@@ -900,16 +729,5 @@ class SmartOperationsViewModel(
     override fun onCleared() {
         aiEngine.shutdown()
         super.onCleared()
-    }
-}
-
-internal suspend fun runPeriodicMailIdSyncLoop(
-    intervalMs: Long,
-    fetchConfig: suspend () -> Result<CompanyConfig>,
-    onSynced: (CompanyConfig) -> Unit
-) {
-    while (currentCoroutineContext().isActive) {
-        fetchConfig().onSuccess(onSynced)
-        delay(intervalMs.coerceAtLeast(10L))
     }
 }

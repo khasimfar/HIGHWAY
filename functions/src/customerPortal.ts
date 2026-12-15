@@ -2,10 +2,11 @@ import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
 import { HttpsError, onCall, CallableRequest } from "firebase-functions/v2/https";
 import { DATABASE_ID } from "./railwireSync";
-import { ADMIN_NOTIFICATION_EMAIL, isValidEmailAddress, normalizeEmailAddress } from "./emailCore";
 import {
   CUSTOMER_PORTAL_BASE_URL,
   buildCustomerPortalQrUrl,
+  buildCustomerStatusCheckQrUrl,
+  buildPhoneLookupCandidates,
   evaluateRateLimit,
   generateQrTokenAndHash,
   hashIdentifierForRateLimit,
@@ -18,7 +19,10 @@ import {
   normalizePortalCategory,
   phonesMatch,
   sanitizePhotoDataUrls,
+  sanitizeStoragePhotoUrls,
 } from "./customerPortalCore";
+
+const ADMIN_BOOTSTRAP_EMAIL = "admin@anamnetworks.com";
 
 function getDb(): admin.firestore.Firestore {
   return admin.firestore(DATABASE_ID);
@@ -76,8 +80,8 @@ async function requireAdminCaller(
     throw new HttpsError("unauthenticated", "Admin sign-in is required.");
   }
   const uid = request.auth.uid;
-  const email = normalizeEmailAddress(request.auth.token.email);
-  if (email === ADMIN_NOTIFICATION_EMAIL) {
+  const email = String(request.auth.token.email || "").trim().toLowerCase();
+  if (email === ADMIN_BOOTSTRAP_EMAIL) {
     return { uid, email };
   }
   const userSnap = await db.collection("users").doc(uid).get();
@@ -159,6 +163,102 @@ async function verifyCustomerOwnershipForRequest(
   return { customerDocId: id, customer: data, authUid, authPhone };
 }
 
+async function verifyCustomerPhoneOwnershipForRequest(
+  db: admin.firestore.Firestore,
+  request: CallableRequest<unknown>
+): Promise<{ customerDocId: string; customer: FirebaseFirestore.DocumentData; authUid: string; authPhone: string }> {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Please verify your mobile OTP before accessing your portal.");
+  }
+  const authUid = request.auth.uid;
+  const authPhone = String(request.auth.token.phone_number || "").trim();
+  if (!authPhone) {
+    throw new HttpsError("permission-denied", "Phone OTP authentication is required for the Customer Portal.");
+  }
+
+  const candidates = buildPhoneLookupCandidates(authPhone);
+  let matchedSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+
+  const byUidSnap = await db.collection("customers").where("userId", "==", authUid).limit(1).get();
+  if (!byUidSnap.empty) {
+    matchedSnap = byUidSnap.docs[0];
+  }
+
+  if (!matchedSnap && candidates.length > 0) {
+    const byMobileSnap = await db.collection("customers").where("mobile", "in", candidates).limit(5).get();
+    matchedSnap = byMobileSnap.docs.find((d) => phonesMatch(d.data()?.mobile || d.data()?.phone || "", authPhone)) || null;
+  }
+
+  if (!matchedSnap && candidates.length > 0) {
+    const byPhoneSnap = await db.collection("customers").where("phone", "in", candidates).limit(5).get();
+    matchedSnap = byPhoneSnap.docs.find((d) => phonesMatch(d.data()?.mobile || d.data()?.phone || "", authPhone)) || null;
+  }
+
+  if (matchedSnap?.exists) {
+    const data = matchedSnap.data() || {};
+    if (String(data.userId || "") !== authUid) {
+      await db.collection("customers").doc(matchedSnap.id).update({
+        userId: authUid,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    return { customerDocId: matchedSnap.id, customer: data, authUid, authPhone };
+  }
+
+  // Fallback for customers who previously raised tickets without an admin-issued QR pass
+  if (candidates.length > 0) {
+    const ticketSnap = await db
+      .collection("service_tickets")
+      .where("customerMobile", "in", candidates)
+      .limit(5)
+      .get();
+    const matchingTicket = ticketSnap.docs
+      .map((d) => d.data())
+      .find((t) => phonesMatch(t.customerMobile || "", authPhone));
+    if (matchingTicket) {
+      return {
+        customerDocId: authUid,
+        customer: {
+          customerId: String(matchingTicket.customerId || `HEN-MOB-${authUid.slice(0, 6).toUpperCase()}`),
+          name: String(matchingTicket.customerName || "Customer"),
+          mobile: normalizeIndianPhone(authPhone) || authPhone,
+          serviceId: String(matchingTicket.serviceId || ""),
+          address: String(matchingTicket.address || ""),
+          planName: "Fiber Broadband",
+        },
+        authUid,
+        authPhone,
+      };
+    }
+  }
+
+  return {
+    customerDocId: authUid,
+    customer: {
+      customerId: `HEN-MOB-${authUid.slice(0, 6).toUpperCase()}`,
+      name: "Highway Eye Customer",
+      mobile: normalizeIndianPhone(authPhone) || authPhone,
+      serviceId: "",
+      address: "",
+      planName: "Fiber Broadband",
+    },
+    authUid,
+    authPhone,
+  };
+}
+
+async function verifyCustomerSessionOwnership(
+  db: admin.firestore.Firestore,
+  request: CallableRequest<unknown>,
+  rawToken: unknown
+): Promise<{ customerDocId: string; customer: FirebaseFirestore.DocumentData; authUid: string; authPhone: string }> {
+  const cleanToken = String(rawToken || "").trim();
+  if (cleanToken) {
+    return verifyCustomerOwnershipForRequest(db, request, cleanToken);
+  }
+  return verifyCustomerPhoneOwnershipForRequest(db, request);
+}
+
 /**
  * Admin-only Customer & QR lifecycle endpoint:
  * - Generates cryptographically random tokens and stores ONLY SHA-256 hashes in Firestore.
@@ -189,7 +289,6 @@ export const manageCustomerQr = onCall(
             maskedMobile: mobile ? maskPhoneNumber(mobile) : "",
             serviceId: String(d.serviceId || d.customerCode || ""),
             address: String(d.address || ""),
-            email: String(d.email || ""),
             planName: String(d.planName || "Fiber Broadband"),
             qrStatus: String(d.qrStatus || (d.qrTokenHash ? "ACTIVE" : "NONE")),
             hasQr: Boolean(d.qrTokenHash) && String(d.qrStatus || "").toUpperCase() === "ACTIVE",
@@ -206,8 +305,6 @@ export const manageCustomerQr = onCall(
       const normalizedPhone = normalizeIndianPhone(payload.mobile || payload.phone);
       const serviceId = String(payload.serviceId || "").trim().slice(0, 80);
       const address = String(payload.address || "").trim().slice(0, 250);
-      const rawEmail = normalizeEmailAddress(payload.email);
-      const email = isValidEmailAddress(rawEmail) ? rawEmail : "";
       const planName = String(payload.planName || "Fiber Broadband").trim().slice(0, 80) || "Fiber Broadband";
 
       if (name.length < 2) {
@@ -242,7 +339,6 @@ export const manageCustomerQr = onCall(
         mobile: normalizedPhone,
         serviceId: serviceId || customerId,
         address,
-        email,
         planName,
         aiCallConsent: existingData?.aiCallConsent !== undefined ? Boolean(existingData.aiCallConsent) : true,
         aiOptOut: existingData?.aiOptOut !== undefined ? Boolean(existingData.aiOptOut) : false,
@@ -276,6 +372,7 @@ export const manageCustomerQr = onCall(
         qrStatus: "ACTIVE",
         qrToken: rawToken,
         qrUrl,
+        statusQrUrl: buildCustomerStatusCheckQrUrl(rawToken, undefined, CUSTOMER_PORTAL_BASE_URL),
       };
     }
 
@@ -308,6 +405,7 @@ export const manageCustomerQr = onCall(
         qrStatus: "ACTIVE",
         qrToken: rawToken,
         qrUrl: buildCustomerPortalQrUrl(rawToken, CUSTOMER_PORTAL_BASE_URL),
+        statusQrUrl: buildCustomerStatusCheckQrUrl(rawToken, undefined, CUSTOMER_PORTAL_BASE_URL),
       };
     }
 
@@ -401,8 +499,68 @@ export const verifyCustomerQrPhoneChallenge = onCall(
 );
 
 /**
- * Claims an authenticated Customer QR Portal session after Firebase Phone Auth OTP succeeds.
- * Returns ONLY the verified customer's own profile details.
+ * Validates a customer's mobile number (and optional Ticket ID) for universal Web Ticket / Ticket Status Check QR
+ * before triggering Firebase Phone Auth OTP. Never leaks raw customer/ticket PII prior to OTP verification.
+ */
+export const verifyCustomerPhoneLookup = onCall(
+  { cors: true },
+  async (request) => {
+    assertOptionalAppCheck(request);
+    const db = getDb();
+    await consumeRateLimit(db, getClientBucketSuffix(request, "phone_lookup"), 12);
+
+    const payload = (request.data || {}) as Record<string, unknown>;
+    const normalizedInput = normalizeIndianPhone(payload.mobileInput || payload.mobile);
+    if (!normalizedInput) {
+      throw new HttpsError("invalid-argument", "Please enter a valid 10-digit registered mobile number.");
+    }
+
+    const ticketIdInput = String(payload.ticketId || "").trim().toUpperCase().slice(0, 48);
+    if (ticketIdInput) {
+      const byNumSnap = await db
+        .collection("service_tickets")
+        .where("ticketNumber", "==", ticketIdInput)
+        .limit(1)
+        .get();
+      if (!byNumSnap.empty) {
+        const ticketData = byNumSnap.docs[0].data() || {};
+        if (!phonesMatch(ticketData.customerMobile || "", normalizedInput)) {
+          throw new HttpsError(
+            "permission-denied",
+            "The mobile number you entered does not match the registered mobile for that Ticket ID."
+          );
+        }
+      }
+    }
+
+    const candidates = buildPhoneLookupCandidates(normalizedInput);
+    let maskedName = "Highway Eye Customer";
+    if (candidates.length > 0) {
+      const custSnap = await db.collection("customers").where("mobile", "in", candidates).limit(3).get();
+      const matchedCust = custSnap.docs.find((d) => phonesMatch(d.data()?.mobile || d.data()?.phone || "", normalizedInput));
+      if (matchedCust) {
+        maskedName = maskCustomerName(matchedCust.data()?.name);
+      } else {
+        const tSnap = await db.collection("service_tickets").where("customerMobile", "in", candidates).limit(3).get();
+        const matchedTicket = tSnap.docs.find((d) => phonesMatch(d.data()?.customerMobile || "", normalizedInput));
+        if (matchedTicket) {
+          maskedName = maskCustomerName(matchedTicket.data()?.customerName);
+        }
+      }
+    }
+
+    return {
+      matched: true,
+      e164Phone: normalizedInput,
+      maskedMobile: maskPhoneNumber(normalizedInput),
+      maskedName,
+    };
+  }
+);
+
+/**
+ * Claims an authenticated Customer Portal session after Firebase Phone Auth OTP succeeds.
+ * Works both for per-customer QR tokens (`qt`) and universal Web Ticket / Ticket Status Check OTP sessions.
  */
 export const claimCustomerQrSession = onCall(
   { cors: true },
@@ -412,7 +570,7 @@ export const claimCustomerQrSession = onCall(
     await consumeRateLimit(db, getClientBucketSuffix(request, "claim_qr"), 20);
 
     const payload = (request.data || {}) as Record<string, unknown>;
-    const { customerDocId, customer } = await verifyCustomerOwnershipForRequest(db, request, payload.qt);
+    const { customerDocId, customer } = await verifyCustomerSessionOwnership(db, request, payload.qt);
     const mobile = normalizeIndianPhone(customer.mobile || customer.phone || "") || String(customer.mobile || customer.phone || "");
 
     return {
@@ -425,7 +583,6 @@ export const claimCustomerQrSession = onCall(
         maskedMobile: maskPhoneNumber(mobile),
         serviceId: String(customer.serviceId || customer.customerCode || ""),
         address: String(customer.address || ""),
-        email: String(customer.email || ""),
         planName: String(customer.planName || "Fiber Broadband"),
       },
     };
@@ -434,7 +591,7 @@ export const claimCustomerQrSession = onCall(
 
 /**
  * Submits a customer service ticket into the existing `service_tickets` collection.
- * Strictly ignores any browser-supplied customerId/name/mobile and derives them from the verified QR + Phone Auth customer doc.
+ * Strictly ignores any browser-supplied customerId/name/mobile and derives them from the verified QR / Phone Auth customer doc.
  */
 export const submitCustomerPortalTicket = onCall(
   { cors: true },
@@ -444,7 +601,7 @@ export const submitCustomerPortalTicket = onCall(
     await consumeRateLimit(db, getClientBucketSuffix(request, "submit_ticket"), 12);
 
     const payload = (request.data || {}) as Record<string, unknown>;
-    const { customerDocId, customer, authUid } = await verifyCustomerOwnershipForRequest(db, request, payload.qt);
+    const { customerDocId, customer, authUid } = await verifyCustomerSessionOwnership(db, request, payload.qt);
 
     const category = normalizePortalCategory(payload.category);
     if (!category) {
@@ -465,7 +622,8 @@ export const submitCustomerPortalTicket = onCall(
       .trim()
       .slice(0, 80);
 
-    const sanitizedPhotos = sanitizePhotoDataUrls(payload.photoUploads);
+    const sanitizedStorageUrls = sanitizeStoragePhotoUrls(payload.photoUrls);
+    const sanitizedPhotos = sanitizedStorageUrls.length > 0 ? [] : sanitizePhotoDataUrls(payload.photoUploads);
     const ticketRef = db.collection("service_tickets").doc();
     const year = new Date().getFullYear();
     const counterRef = db.collection("app_settings").doc("ticket_counter");
@@ -489,10 +647,8 @@ export const submitCustomerPortalTicket = onCall(
     const customerId = String(customer.customerId || customer.customerCode || customerDocId).slice(0, 60);
     const customerName = String(customer.name || "Customer").slice(0, 100);
     const customerMobile = String(normalizeIndianPhone(customer.mobile || customer.phone || "") || customer.mobile || customer.phone || "").slice(0, 24);
-    const rawEmail = normalizeEmailAddress(customer.email);
-    const customerEmail = isValidEmailAddress(rawEmail) ? rawEmail : "";
 
-    const photoUrls: string[] = [];
+    const photoUrls: string[] = [...sanitizedStorageUrls];
     for (let i = 0; i < sanitizedPhotos.length; i++) {
       const photoRef = ticketRef.collection("portal_photos").doc(`photo_${i + 1}`);
       await photoRef.set({
@@ -515,13 +671,13 @@ export const submitCustomerPortalTicket = onCall(
       customerId,
       customerName,
       customerMobile,
-      customerEmail,
+      customerEmail: "",
       serviceId,
       address,
       category,
       description,
-      photoUri1: "",
-      photoUri2: "",
+      photoUri1: photoUrls[0] || "",
+      photoUri2: photoUrls[1] || "",
       photoUrls,
       beforePhotoUri1: "",
       beforePhotoUri2: "",
@@ -605,8 +761,9 @@ export const getCustomerPortalTickets = onCall(
     assertOptionalAppCheck(request);
     const db = getDb();
     const payload = (request.data || {}) as Record<string, unknown>;
-    const { customerDocId, customer, authUid } = await verifyCustomerOwnershipForRequest(db, request, payload.qt);
+    const { customerDocId, customer, authUid, authPhone } = await verifyCustomerSessionOwnership(db, request, payload.qt);
     const customerId = String(customer.customerId || customer.customerCode || customerDocId);
+    const phoneCandidates = buildPhoneLookupCandidates(customer.mobile || customer.phone || authPhone);
 
     const byUidSnap = await db
       .collection("service_tickets")
@@ -614,10 +771,18 @@ export const getCustomerPortalTickets = onCall(
       .limit(100)
       .get();
 
-    const byCustomerIdSnap = customerId
+    const byCustomerIdSnap = customerId && customerId !== authUid
       ? await db
           .collection("service_tickets")
           .where("customerId", "==", customerId)
+          .limit(100)
+          .get()
+      : null;
+
+    const byMobileSnap = phoneCandidates.length > 0
+      ? await db
+          .collection("service_tickets")
+          .where("customerMobile", "in", phoneCandidates)
           .limit(100)
           .get()
       : null;
@@ -629,8 +794,16 @@ export const getCustomerPortalTickets = onCall(
     if (byCustomerIdSnap) {
       for (const d of byCustomerIdSnap.docs) {
         const data = d.data();
-        const mobileMatches = phonesMatch(data.customerMobile || "", customer.mobile || customer.phone || "");
+        const mobileMatches = phonesMatch(data.customerMobile || "", customer.mobile || customer.phone || authPhone);
         if (String(data.customerUid || "") === authUid || mobileMatches) {
+          merged.set(d.id, d);
+        }
+      }
+    }
+    if (byMobileSnap) {
+      for (const d of byMobileSnap.docs) {
+        const data = d.data();
+        if (phonesMatch(data.customerMobile || "", authPhone)) {
           merged.set(d.id, d);
         }
       }

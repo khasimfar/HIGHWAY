@@ -25,7 +25,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     private var deepLinkRouteState = mutableStateOf<String?>(null)
-    private var pendingEmailSignInLinkState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,21 +33,14 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         ReminderScheduler.ensureNotificationChannels(this)
         deepLinkRouteState.value = DomainAppLinkRouter.resolveRouteFromIntent(intent)
-        val rawUri = intent?.data?.toString()
-        if (isSignInEmailLinkCandidate(rawUri)) {
-            pendingEmailSignInLinkState.value = rawUri
-        }
 
         enableEdgeToEdge()
 
         setContent {
             val deepLinkRoute by deepLinkRouteState
-            val pendingEmailLink by pendingEmailSignInLinkState
             HighwayEyeTheme {
                 HighwayEyeRoot(
-                    initialDeepLinkRoute = deepLinkRoute,
-                    pendingEmailSignInLink = pendingEmailLink,
-                    onConsumeEmailSignInLink = { pendingEmailSignInLinkState.value = null }
+                    initialDeepLinkRoute = deepLinkRoute
                 )
             }
         }
@@ -58,18 +50,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         deepLinkRouteState.value = DomainAppLinkRouter.resolveRouteFromIntent(intent)
-        val rawUri = intent.data?.toString()
-        if (isSignInEmailLinkCandidate(rawUri)) {
-            pendingEmailSignInLinkState.value = rawUri
-        }
     }
 }
 
 @Composable
 fun HighwayEyeRoot(
-    initialDeepLinkRoute: String? = null,
-    pendingEmailSignInLink: String? = null,
-    onConsumeEmailSignInLink: () -> Unit = {}
+    initialDeepLinkRoute: String? = null
 ) {
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow()
@@ -82,8 +68,6 @@ fun HighwayEyeRoot(
         AuthScreen(
             selectedRole = selectedRoleHint,
             onRoleSelected = { selectedRoleHint = it },
-            pendingEmailSignInLink = pendingEmailSignInLink,
-            onConsumeEmailSignInLink = onConsumeEmailSignInLink,
             onAuthSuccess = { /* authStateFlow updates automatically */ }
         )
     } else {

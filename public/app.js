@@ -3,9 +3,6 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
-  sendSignInLinkToEmail,
-  isSignInWithEmailLink,
-  signInWithEmailLink,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
@@ -61,6 +58,7 @@ const state = {
   companyConfig: null,
   customerQrDirectory: [],
   activeCustomerQr: null,
+  activeCustomerQrMode: "raise",
   unsubs: [],
   map: null,
   mapLayerGroup: null
@@ -107,47 +105,7 @@ const TAB_PATHS = {
   billing: "/bill"
 };
 
-const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
-
-function isValidEmailAddress(raw) {
-  const clean = String(raw || "").trim().toLowerCase();
-  return clean.length >= 5 && clean.length <= 150 && !clean.includes("..") && EMAIL_REGEX.test(clean);
-}
-
-function getActiveSupportEmail() {
-  const configured = String(state.companyConfig?.supportEmail || "").trim().toLowerCase();
-  return isValidEmailAddress(configured) ? configured : PRIMARY_ADMIN_EMAIL;
-}
-
-function isMailTicketEnabled() {
-  return state.companyConfig?.mailTicketEnabled !== false;
-}
-
-function buildCustomerMailtoUri() {
-  const supportEmail = getActiveSupportEmail();
-  const brand = state.companyConfig?.companyName || "HIGHWAY EYE NETWORK";
-  const category = $("ticketCategoryInput")?.value || "Internet not working";
-  const subject = `New Service Ticket – ${brand} – ${category}`;
-  const lines = [`RAISE SERVICE TICKET - ${brand}`];
-  const custName = $("ticketCustomerNameInput")?.value.trim() || state.profile?.name || "";
-  const custPhone = $("ticketPhoneInput")?.value.trim() || state.profile?.phone || "";
-  const custEmail = ($("ticketEmailInput")?.value || state.profile?.email || "").trim().toLowerCase();
-  const addr = $("ticketAddressInput")?.value.trim() || "";
-  const desc = $("ticketDescInput")?.value.trim() || "Internet / fiber service issue reported via Mail QR";
-  if (custName) lines.push(`Customer: ${custName}`);
-  if (state.profile?.employeeId) lines.push(`Customer ID: ${state.profile.employeeId}`);
-  if (custPhone) lines.push(`Mobile: ${custPhone}`);
-  if (custEmail) lines.push(`Customer Email: ${custEmail}`);
-  lines.push(`Category: ${category}`);
-  if (addr) lines.push(`Address: ${addr}`);
-  lines.push(`Issue: ${desc}`);
-  return `mailto:${supportEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
-}
-
 function resolveQrTargetPayload(selection) {
-  if (selection === "__MAIL_QR__") {
-    return buildCustomerMailtoUri();
-  }
   return selection || DOMAIN_PORTAL_URL;
 }
 
@@ -157,9 +115,7 @@ function renderPortalQr(selection) {
   const qrCanvas = $("portalQrCanvas");
   const caption = $("qrCaptionUrl");
   if (caption) {
-    caption.textContent = selected === "__MAIL_QR__"
-      ? `mailto:${getActiveSupportEmail()} (Mail Ticket QR)`
-      : target;
+    caption.textContent = target;
   }
   if (qrCanvas) {
     QRCode.toCanvas(qrCanvas, target, { width: 164, margin: 1 }, () => {});
@@ -315,10 +271,6 @@ function subscribeLiveData(profile) {
 
   state.unsubs.push(onSnapshot(doc(db, "app_settings", "company_config"), (snap) => {
     state.companyConfig = snap.exists() ? snap.data() : null;
-    if ($("qrRouteSelect")?.value === "__MAIL_QR__") {
-      renderPortalQr("__MAIL_QR__");
-    }
-    renderAdminMailSettings();
     renderTickets();
   }, handleErr("company_config")));
 
@@ -364,29 +316,10 @@ function subscribeLiveData(profile) {
       renderAll();
     }, handleErr("gst_documents")));
   } else {
-    let uidTickets = [];
-    let emailTickets = [];
-    const publishMergedCustomerTickets = () => {
-      const merged = new Map();
-      for (const t of uidTickets) merged.set(t.id, t);
-      for (const t of emailTickets) merged.set(t.id, t);
-      state.tickets = [...merged.values()];
-      renderAll();
-    };
     state.unsubs.push(onSnapshot(query(collection(db, "service_tickets"), where("customerUid", "==", uid)), (snap) => {
-      uidTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      publishMergedCustomerTickets();
+      state.tickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      renderAll();
     }, handleErr("service_tickets_uid")));
-
-    const verifiedEmail = auth.currentUser?.emailVerified
-      ? String(auth.currentUser?.email || "").trim().toLowerCase()
-      : "";
-    if (isValidEmailAddress(verifiedEmail)) {
-      state.unsubs.push(onSnapshot(query(collection(db, "service_tickets"), where("customerEmail", "==", verifiedEmail)), (snap) => {
-        emailTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        publishMergedCustomerTickets();
-      }, handleErr("service_tickets_email")));
-    }
 
     state.unsubs.push(onSnapshot(
       query(collection(db, "gst_documents"), where("partyUid", "==", uid), where("status", "==", "FINALIZED")),
@@ -539,52 +472,6 @@ function renderAttendance() {
   }
 }
 
-function renderAdminMailSettings() {
-  const isAdmin = (state.profile?.role || "").toUpperCase() === "ADMIN";
-  const adminCard = $("adminMailSettingsCard");
-  if (adminCard) adminCard.classList.toggle("hidden", !isAdmin);
-
-  const supportEmail = getActiveSupportEmail();
-  const mailEnabled = isMailTicketEnabled();
-  const custEnabled = state.companyConfig?.customerConfirmationMailEnabled !== false;
-
-  const pill = $("adminMailStatusPill");
-  if (pill) {
-    pill.textContent = mailEnabled ? "MAIL ON" : "MAIL PAUSED";
-    pill.className = `pill ${mailEnabled ? "pill-green" : "pill-amber"}`;
-  }
-
-  const emailInput = $("adminSupportEmailInput");
-  if (emailInput && document.activeElement !== emailInput) {
-    emailInput.value = supportEmail;
-  }
-  const mailCheckbox = $("adminMailTicketEnabledCheckbox");
-  if (mailCheckbox) mailCheckbox.checked = mailEnabled;
-  const custCheckbox = $("adminCustMailEnabledCheckbox");
-  if (custCheckbox) {
-    custCheckbox.checked = custEnabled;
-    custCheckbox.disabled = !mailEnabled;
-  }
-
-  const mailBar = $("customerMailQrBar");
-  if (mailBar) mailBar.classList.toggle("hidden", !mailEnabled && !isAdmin);
-  const infoSpan = $("customerMailQrInfo");
-  if (infoSpan) {
-    const custEmail = String(state.profile?.email || state.user?.email || "").trim().toLowerCase();
-    const isCustomer = (state.profile?.role || "").toUpperCase() === "CUSTOMER";
-    const mergeHint = isCustomer && isValidEmailAddress(custEmail)
-      ? ` • Emailed tickets from ${custEmail} auto-merged`
-      : "";
-    infoSpan.textContent = mailEnabled
-      ? `Mail Ticket Option: Active (${supportEmail})${mergeHint}`
-      : `Ticket Mail Option: Paused by Admin (${supportEmail})${mergeHint}`;
-  }
-  const mailAppBtn = $("openCustomerMailAppBtn");
-  if (mailAppBtn) {
-    mailAppBtn.href = buildCustomerMailtoUri();
-  }
-}
-
 async function refreshAdminCustomerQrDirectory() {
   if (!state.profile || (state.profile.role || "").toUpperCase() !== "ADMIN") return;
   try {
@@ -596,27 +483,48 @@ async function refreshAdminCustomerQrDirectory() {
   }
 }
 
-function showAdminCustomerQrPreview(data) {
+function resolveActiveCustomerQrTarget(data, mode = state.activeCustomerQrMode) {
+  if (!data) return "";
+  if (mode === "status") {
+    if (data.statusQrUrl) return data.statusQrUrl;
+    if (data.qrUrl) {
+      const sep = data.qrUrl.includes("?") ? "&" : "?";
+      return `${data.qrUrl}${sep}view=status`;
+    }
+    return "https://tickets.anamnetworks.com/customer.html?view=status";
+  }
+  return data.qrUrl || "https://tickets.anamnetworks.com/customer.html?view=raise";
+}
+
+function showAdminCustomerQrPreview(data, mode = state.activeCustomerQrMode) {
   state.activeCustomerQr = data;
+  state.activeCustomerQrMode = mode === "status" ? "status" : "raise";
   const box = $("adminCustQrPreviewBox");
   const canvas = $("adminCustQrCanvas");
   const title = $("adminCustQrTitle");
   const meta = $("adminCustQrMeta");
   const openLink = $("openCustQrPortalLink");
-  if (!box || !canvas || !data?.qrUrl) return;
+  const targetUrl = resolveActiveCustomerQrTarget(data, state.activeCustomerQrMode);
+  if (!box || !canvas || !targetUrl) return;
+
+  $("custQrModeRaiseBtn")?.classList.toggle("active", state.activeCustomerQrMode !== "status");
+  $("custQrModeStatusBtn")?.classList.toggle("active", state.activeCustomerQrMode === "status");
   box.classList.remove("hidden");
-  if (title) title.textContent = `${data.name} (${data.customerId})`;
+
+  const label = state.activeCustomerQrMode === "status" ? "Ticket Status Check QR" : "Customer Web Ticket QR";
+  if (title) title.textContent = `${label} — ${data.name} (${data.customerId})`;
   if (meta) {
-    meta.textContent = `Mobile: ${data.maskedMobile || data.mobile || ""} • Service ID: ${data.serviceId || "N/A"} • Status: ACTIVE`;
+    meta.textContent = `Mobile: ${data.maskedMobile || data.mobile || "OTP Verified"} • Service ID: ${data.serviceId || "N/A"} • ${targetUrl}`;
   }
-  if (openLink) openLink.href = data.qrUrl;
-  QRCode.toCanvas(canvas, data.qrUrl, { width: 180, margin: 1 }, () => {});
+  if (openLink) openLink.href = targetUrl;
+  QRCode.toCanvas(canvas, targetUrl, { width: 180, margin: 1 }, () => {});
 }
 
 function printActiveCustomerQrCard() {
   const data = state.activeCustomerQr;
   const canvas = $("adminCustQrCanvas");
   if (!data || !canvas) return;
+  const isStatus = state.activeCustomerQrMode === "status";
   const imgUrl = canvas.toDataURL("image/png");
   const win = window.open("", "_blank", "width=520,height=680");
   if (!win) {
@@ -634,7 +542,9 @@ function printActiveCustomerQrCard() {
   h2.textContent = "HIGHWAY EYE NETWORK";
   h2.style.cssText = "margin:0 0 4px;color:#142c50;";
   const sub = docHtml.createElement("p");
-  sub.textContent = "Scan QR & verify Mobile OTP to raise or track service tickets";
+  sub.textContent = isStatus
+    ? "Scan QR & verify Mobile OTP to check live Ticket Status"
+    : "Scan QR & verify Mobile OTP to raise web ticket or check status";
   sub.style.cssText = "margin:0 0 14px;color:#4a5568;font-size:13px;";
   const img = docHtml.createElement("img");
   img.src = imgUrl;
@@ -646,7 +556,7 @@ function printActiveCustomerQrCard() {
   details.textContent = `Customer ID: ${data.customerId} • Service ID: ${data.serviceId || "N/A"}`;
   details.style.cssText = "margin:0 0 6px;font-size:13px;color:#162033;";
   const portalHint = docHtml.createElement("p");
-  portalHint.textContent = "tickets.anamnetworks.com";
+  portalHint.textContent = isStatus ? "Ticket Status Check • tickets.anamnetworks.com" : "Web Ticket Portal • tickets.anamnetworks.com";
   portalHint.style.cssText = "margin:0;font-weight:700;color:#138808;font-size:13px;";
 
   card.append(h2, sub, img, cust, details, portalHint);
@@ -718,7 +628,6 @@ function renderAdminCustomerQrDirectory() {
 }
 
 function renderTickets() {
-  renderAdminMailSettings();
   renderAdminCustomerQrDirectory();
   const list = $("ticketsList");
   const pill = $("ticketsCountPill");
@@ -727,22 +636,8 @@ function renderTickets() {
   if (state.profile) {
     const nameEl = $("ticketCustomerNameInput");
     const phoneEl = $("ticketPhoneInput");
-    const emailEl = $("ticketEmailInput");
-    const roleUpper = (state.profile.role || "CUSTOMER").toUpperCase();
-    const accountEmail = (state.profile.email || state.user?.email || "").trim().toLowerCase();
     if (nameEl && !nameEl.value.trim()) nameEl.value = state.profile.name || "";
     if (phoneEl && !phoneEl.value.trim() && state.profile.phone) phoneEl.value = state.profile.phone;
-    if (emailEl) {
-      if (roleUpper === "CUSTOMER" && accountEmail) {
-        emailEl.value = accountEmail;
-        emailEl.readOnly = true;
-      } else {
-        emailEl.readOnly = false;
-        if (!emailEl.value.trim() && accountEmail && roleUpper !== "ADMIN" && roleUpper !== "STAFF") {
-          emailEl.value = accountEmail;
-        }
-      }
-    }
   }
 
   pill.textContent = `${state.tickets.length} tickets`;
@@ -759,10 +654,6 @@ function renderTickets() {
     const mobilePart = t.customerMobile ? ` • ${t.customerMobile}` : "";
     const servicePart = t.serviceId ? ` • Service ID: ${t.serviceId}` : "";
     const channelPart = t.sourceChannel && t.sourceChannel !== "APK" ? ` • VIA ${t.sourceChannel}` : "";
-    const mailSender = t.senderEmail || (t.sourceChannel === "EMAIL" ? t.customerEmail : "");
-    const mailMeta = mailSender || t.emailSubject
-      ? ` • Email: ${mailSender || "N/A"}${t.emailSubject ? ` (${t.emailSubject})` : ""}`
-      : "";
     const dailyPhotos = Array.isArray(t.dailyWorkPhotoUris) ? t.dailyWorkPhotoUris.length : 0;
     const dailyLogs = Array.isArray(t.dailyWorkLogs) ? t.dailyWorkLogs : [];
     const dailySummary = dailyPhotos > 0 || dailyLogs.length > 0
@@ -771,7 +662,7 @@ function renderTickets() {
     const remarksPart = t.resolutionRemarks ? ` • Remarks: ${t.resolutionRemarks}` : "";
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${mailMeta}${dailySummary}${remarksPart}`)
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${dailySummary}${remarksPart}`)
     );
     const right = el("div", "form-actions");
     const statusClass = t.status === "CLOSED" ? "pill-green" : (t.status === "OPEN" ? "pill-open" : "pill-amber");
@@ -780,7 +671,8 @@ function renderTickets() {
     if (role === "ADMIN" || role === "STAFF") {
       const phoneDigits = String(t.whatsappSenderPhone || t.customerMobile || "").replace(/[^\d]/g, "");
       const waTarget = phoneDigits.length === 10 ? `91${phoneDigits}` : phoneDigits;
-      const waText = `HIGHWAY EYE NETWORK — Ticket ${t.ticketNumber || t.id} (${String(t.status || "OPEN").replaceAll("_", " ")}). Daily Photos: ${dailyPhotos}. Track live: https://www.anamnetworks.com/ticket`;
+      const statusCheckUrl = `https://tickets.anamnetworks.com/customer.html?view=status&tid=${encodeURIComponent(t.ticketNumber || t.id)}`;
+      const waText = `HIGHWAY EYE NETWORK — Ticket ${t.ticketNumber || t.id} (${String(t.status || "OPEN").replaceAll("_", " ")}). Daily Photos: ${dailyPhotos}. Check status: ${statusCheckUrl}`;
       const waLink = el("a", "btn btn-ghost", "WA");
       waLink.href = waTarget.length >= 8
         ? `https://wa.me/${waTarget}?text=${encodeURIComponent(waText)}`
@@ -788,6 +680,23 @@ function renderTickets() {
       waLink.target = "_blank";
       waLink.rel = "noopener noreferrer";
       right.append(waLink);
+
+      if (role === "ADMIN") {
+        const statusQrBtn = el("button", "btn btn-outline", "Status QR");
+        statusQrBtn.type = "button";
+        statusQrBtn.addEventListener("click", () => {
+          showAdminCustomerQrPreview({
+            name: t.customerName || "Customer",
+            customerId: t.ticketNumber || t.customerId || t.id,
+            maskedMobile: t.customerMobile || "Registered Mobile",
+            serviceId: t.serviceId || "",
+            qrUrl: `https://tickets.anamnetworks.com/customer.html?view=raise`,
+            statusQrUrl: statusCheckUrl
+          }, "status");
+          $("adminCustQrPreviewBox")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        right.append(statusQrBtn);
+      }
     }
 
     if (role === "ADMIN" && t.status !== "CLOSED") {
@@ -1027,50 +936,6 @@ function bindEvents() {
   };
   $("signInBtn")?.addEventListener("click", doSignIn);
   $("gateSignInBtn")?.addEventListener("click", doSignIn);
-  $("sendMailLinkBtn")?.addEventListener("click", async () => {
-    const emailInput = $("mailLoginEmailInput");
-    const statusMsg = $("mailLoginStatusMsg");
-    const cleanEmail = String(emailInput?.value || "").trim().toLowerCase();
-    if (!isValidEmailAddress(cleanEmail)) {
-      if (statusMsg) {
-        statusMsg.classList.add("error");
-        statusMsg.textContent = "Enter a valid Email ID for Mail Login.";
-      }
-      showBanner("Enter a valid Email ID for Mail Login.");
-      return;
-    }
-    const btn = $("sendMailLinkBtn");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Sending...";
-    }
-    try {
-      const originBase = (window.location.hostname || "").toLowerCase().includes("anamnetworks.com")
-        ? window.location.origin
-        : PUBLIC_TICKETS_URL;
-      await sendSignInLinkToEmail(auth, cleanEmail, {
-        url: `${originBase}/auth/email-link`,
-        handleCodeInApp: true
-      });
-      window.localStorage.setItem("highwayEyeEmailForSignIn", cleanEmail);
-      if (statusMsg) {
-        statusMsg.classList.remove("error");
-        statusMsg.textContent = `Mail Login link sent to ${cleanEmail}. Check your inbox and open the link to sign in.`;
-      }
-      showBanner(`Mail Login link sent to ${cleanEmail}.`);
-    } catch (err) {
-      if (statusMsg) {
-        statusMsg.classList.add("error");
-        statusMsg.textContent = err.message || "Unable to send Mail Login link.";
-      }
-      showBanner(err.message || "Unable to send Mail Login link.");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Send Mail Link";
-      }
-    }
-  });
   $("signOutBtn")?.addEventListener("click", async () => {
     clearSubscriptions();
     await signOut(auth);
@@ -1081,7 +946,7 @@ function bindEvents() {
     const payload = resolveQrTargetPayload(selected);
     try {
       await navigator.clipboard.writeText(payload);
-      showBanner(`Copied ${selected === "__MAIL_QR__" ? getActiveSupportEmail() + " Mail QR URI" : payload}`);
+      showBanner(`Copied ${payload}`);
     } catch {
       showBanner(payload);
     }
@@ -1095,80 +960,13 @@ function bindEvents() {
     const qrCanvas = $("portalQrCanvas");
     if (!qrCanvas) return;
     const selectedUrl = $("qrRouteSelect")?.value || DOMAIN_PORTAL_URL;
-    const slug = selectedUrl === "__MAIL_QR__"
-      ? "customer-mail-ticket"
-      : (selectedUrl.split("/").pop() || "portal").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const slug = (selectedUrl.split("/").pop() || "portal").replace(/[^a-zA-Z0-9_-]/g, "_");
     const link = document.createElement("a");
     link.download = `anamnetworks-qr-${slug}.png`;
     link.href = qrCanvas.toDataURL("image/png");
     link.click();
-    showBanner(selectedUrl === "__MAIL_QR__"
-      ? `Downloaded Mail Ticket QR PNG for ${getActiveSupportEmail()}`
-      : `Downloaded QR PNG for ${selectedUrl}`);
+    showBanner(`Downloaded QR PNG for ${selectedUrl}`);
   });
-
-  $("adminMailTicketEnabledCheckbox")?.addEventListener("change", (ev) => {
-    const custCheckbox = $("adminCustMailEnabledCheckbox");
-    if (custCheckbox) custCheckbox.disabled = !ev.target.checked;
-  });
-
-  $("saveAdminMailSettingsBtn")?.addEventListener("click", async () => {
-    if (!state.profile || (state.profile.role || "").toUpperCase() !== "ADMIN") {
-      showBanner("Only Admin can change Ticket Mail Option.");
-      return;
-    }
-    const cleanEmail = ($("adminSupportEmailInput")?.value || "").trim().toLowerCase();
-    if (!isValidEmailAddress(cleanEmail)) {
-      showBanner("Enter a valid Admin / Support email address (e.g. admin@anamnetworks.com).");
-      return;
-    }
-    const mailEnabled = Boolean($("adminMailTicketEnabledCheckbox")?.checked);
-    const custEnabled = Boolean($("adminCustMailEnabledCheckbox")?.checked);
-    const cur = state.companyConfig || {};
-    const currencyCode = cur.currencyCode || "INR";
-    try {
-      await setDoc(doc(db, "app_settings", "company_config"), {
-        companyName: cur.companyName || "HIGHWAY EYE NETWORK",
-        office1Address: cur.office1Address || "Head Office, Main Fiber NOC",
-        office2Address: cur.office2Address || "Branch Office 2, Dispatch Center",
-        currencyCode,
-        currencySymbol: cur.currencySymbol || (currencyCode === "USD" ? "$" : "₹"),
-        appLanguage: cur.appLanguage || "English",
-        defaultTaxRatePercent: typeof cur.defaultTaxRatePercent === "number" ? cur.defaultTaxRatePercent : 18.0,
-        businessGstin: cur.businessGstin || "",
-        businessState: cur.businessState || "Delhi",
-        billingMode: cur.billingMode || "GST_AND_NON_GST",
-        businessType: cur.businessType || "TRADING_AND_SERVICE",
-        bankDetails: cur.bankDetails || "",
-        invoicePrefix: cur.invoicePrefix || "HEN",
-        authorizedSignatory: cur.authorizedSignatory || "Authorised Signatory",
-        upiId: cur.upiId || "highwayeye@okicici",
-        anpId: cur.anpId || "",
-        railwireApiAuthorized: Boolean(cur.railwireApiAuthorized),
-        whatsappSupportPhone: cur.whatsappSupportPhone || "",
-        supportEmail: cleanEmail,
-        mailTicketEnabled: mailEnabled,
-        customerConfirmationMailEnabled: custEnabled,
-        updatedBy: state.profile.userId,
-        updatedAt: serverTimestamp()
-      });
-      showBanner(mailEnabled
-        ? `Mail option enabled (${cleanEmail}). Customer Mail QR updated.`
-        : `Ticket mail option paused (${cleanEmail}).`);
-    } catch (err) {
-      showBanner(err.message || "Failed to save Mail Option.");
-    }
-  });
-
-  const openMailQrInHeader = () => {
-    const qrSelect = $("qrRouteSelect");
-    if (qrSelect) qrSelect.value = "__MAIL_QR__";
-    renderPortalQr("__MAIL_QR__");
-    $("portalQrCanvas")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    showBanner(`Mail Ticket QR generated for ${getActiveSupportEmail()}. Scan or download PNG above.`);
-  };
-  $("generateWebMailQrBtn")?.addEventListener("click", openMailQrInHeader);
-  $("showCustomerMailQrBtn")?.addEventListener("click", openMailQrInHeader);
 
   $("refreshCustomerQrListBtn")?.addEventListener("click", refreshAdminCustomerQrDirectory);
   $("adminCustomerQrForm")?.addEventListener("submit", async (e) => {
@@ -1182,7 +980,6 @@ function bindEvents() {
     const customerId = $("custQrIdInput")?.value.trim() || "";
     const serviceId = $("custQrServiceIdInput")?.value.trim() || "";
     const address = $("custQrAddressInput")?.value.trim() || "";
-    const email = ($("custQrEmailInput")?.value || "").trim().toLowerCase();
     const btn = $("generateCustomerPortalQrBtn");
     if (btn) {
       btn.disabled = true;
@@ -1195,8 +992,7 @@ function bindEvents() {
         mobile,
         customerId,
         serviceId,
-        address,
-        email
+        address
       });
       showAdminCustomerQrPreview(res.data);
       $("adminCustomerQrForm")?.reset();
@@ -1211,15 +1007,42 @@ function bindEvents() {
       }
     }
   });
+  $("custQrModeRaiseBtn")?.addEventListener("click", () => {
+    if (state.activeCustomerQr) showAdminCustomerQrPreview(state.activeCustomerQr, "raise");
+  });
+  $("custQrModeStatusBtn")?.addEventListener("click", () => {
+    if (state.activeCustomerQr) showAdminCustomerQrPreview(state.activeCustomerQr, "status");
+  });
+  $("previewUniversalTicketQrBtn")?.addEventListener("click", () => {
+    showAdminCustomerQrPreview({
+      name: "All Customers",
+      customerId: "WEB-TICKET-PORTAL",
+      maskedMobile: "OTP Login",
+      serviceId: "Any Customer",
+      qrUrl: "https://tickets.anamnetworks.com/customer.html?view=raise",
+      statusQrUrl: "https://tickets.anamnetworks.com/customer.html?view=status"
+    }, "raise");
+  });
+  $("previewUniversalStatusQrBtn")?.addEventListener("click", () => {
+    showAdminCustomerQrPreview({
+      name: "All Customers",
+      customerId: "TICKET-STATUS-CHECK",
+      maskedMobile: "OTP Login",
+      serviceId: "Any Customer",
+      qrUrl: "https://tickets.anamnetworks.com/customer.html?view=raise",
+      statusQrUrl: "https://tickets.anamnetworks.com/customer.html?view=status"
+    }, "status");
+  });
   $("downloadCustQrPngBtn")?.addEventListener("click", () => {
     const canvas = $("adminCustQrCanvas");
     const data = state.activeCustomerQr;
     if (!canvas || !data) return;
+    const prefix = state.activeCustomerQrMode === "status" ? "ticket-status-qr" : "customer-web-ticket-qr";
     const link = document.createElement("a");
-    link.download = `customer-qr-${String(data.customerId || "pass").replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
+    link.download = `${prefix}-${String(data.customerId || "pass").replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
-    showBanner(`Downloaded Customer QR PNG for ${data.name}.`);
+    showBanner(`Downloaded QR PNG for ${data.name}.`);
   });
   $("printCustQrBtn")?.addEventListener("click", printActiveCustomerQrCard);
 
@@ -1427,21 +1250,10 @@ function bindEvents() {
 
     const customerNameInput = $("ticketCustomerNameInput")?.value.trim() || "";
     const customerPhoneInput = $("ticketPhoneInput")?.value.trim() || "";
-    const rawEmailInput = ($("ticketEmailInput")?.value || "").trim().toLowerCase();
     const category = $("ticketCategoryInput")?.value || "Internet not working";
     const preferredTime = ($("ticketPreferredTimeInput")?.value || "As soon as possible").trim().slice(0, 80);
     const address = $("ticketAddressInput")?.value.trim() || "";
     const description = $("ticketDescInput")?.value.trim() || "";
-
-    const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
-    if (rawEmailInput && (!emailRegex.test(rawEmailInput) || rawEmailInput.includes(".."))) {
-      if (statusDiv) {
-        statusDiv.classList.add("error");
-        statusDiv.textContent = "Please enter a valid customer email address.";
-      }
-      showBanner("Please enter a valid customer email address.");
-      return;
-    }
 
     if (address.length < 3 || description.length < 3) {
       if (statusDiv) {
@@ -1464,14 +1276,6 @@ function bindEvents() {
       }
 
       const activeProfile = state.profile;
-      const activeRole = (activeProfile.role || "CUSTOMER").toUpperCase();
-      const verifiedAccountEmail = (auth.currentUser?.email || activeProfile.email || "").trim().toLowerCase();
-      const resolvedCustomerEmail = (
-        activeRole === "CUSTOMER"
-          ? (verifiedAccountEmail || rawEmailInput)
-          : (rawEmailInput || "")
-      ).slice(0, 150);
-
       const counterRef = doc(db, "app_settings", "ticket_counter");
       const tRef = doc(collection(db, "service_tickets"));
       const year = new Date().getFullYear();
@@ -1487,7 +1291,6 @@ function bindEvents() {
           customerId: activeProfile.employeeId || activeProfile.userId.slice(0, 10),
           customerName: (customerNameInput || activeProfile.name || "Customer").slice(0, 100),
           customerMobile: (customerPhoneInput || activeProfile.phone || "").slice(0, 24),
-          customerEmail: resolvedCustomerEmail,
           address: address.slice(0, 250),
           category,
           description: description.slice(0, 1200),
@@ -1526,14 +1329,7 @@ function bindEvents() {
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
       if (statusDiv) {
         statusDiv.classList.remove("error");
-        if (!isMailTicketEnabled()) {
-          statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Email alerts paused by Admin.`;
-        } else {
-          const adminMail = getActiveSupportEmail();
-          statusDiv.textContent = resolvedCustomerEmail
-            ? `Ticket Raised! ID: ${ticketNo} • Confirmation emails queued for ${adminMail} & ${resolvedCustomerEmail}.`
-            : `Ticket Raised! ID: ${ticketNo} • Notification email queued for ${adminMail}.`;
-        }
+        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Synced live with Service Desk.`;
       }
       showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com.`);
     } catch (err) {
@@ -1549,152 +1345,11 @@ function bindEvents() {
       }
     }
   });
-
-  $("sendAndSyncEmailTicketBtn")?.addEventListener("click", async () => {
-    const statusDiv = $("ticketStatusMsg");
-    const emailBtn = $("sendAndSyncEmailTicketBtn");
-    const customerNameInput = $("ticketCustomerNameInput")?.value.trim() || "";
-    const customerPhoneInput = $("ticketPhoneInput")?.value.trim() || "";
-    const rawEmailInput = ($("ticketEmailInput")?.value || "").trim().toLowerCase();
-    const category = $("ticketCategoryInput")?.value || "Internet not working";
-    const preferredTime = ($("ticketPreferredTimeInput")?.value || "As soon as possible").trim().slice(0, 80);
-    const address = ($("ticketAddressInput")?.value.trim() || "Reported via Customer Email").slice(0, 250);
-    const description = ($("ticketDescInput")?.value.trim() || `${category} reported via email.`).slice(0, 1200);
-
-    if (rawEmailInput && !isValidEmailAddress(rawEmailInput)) {
-      showBanner("Please enter a valid customer email address.");
-      return;
-    }
-
-    if (emailBtn) {
-      emailBtn.disabled = true;
-      emailBtn.textContent = "Syncing Mail Ticket...";
-    }
-
-    try {
-      if (!state.profile) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        state.profile = await resolveProfile(cred.user);
-      }
-
-      const activeProfile = state.profile;
-      const activeRole = (activeProfile.role || "CUSTOMER").toUpperCase();
-      const verifiedAccountEmail = (auth.currentUser?.email || activeProfile.email || "").trim().toLowerCase();
-      const resolvedCustomerEmail = (
-        activeRole === "CUSTOMER"
-          ? (verifiedAccountEmail || "")
-          : (rawEmailInput || verifiedAccountEmail || "")
-      ).slice(0, 150);
-
-      const ticketCustomerUid = activeRole === "ADMIN" && resolvedCustomerEmail && resolvedCustomerEmail !== verifiedAccountEmail
-        ? `MAIL_${resolvedCustomerEmail.replace(/[^a-z0-9]/g, "_").slice(0, 32)}`
-        : activeProfile.userId;
-
-      const emailSubject = `New Service Ticket – ${state.companyConfig?.companyName || "HIGHWAY EYE NETWORK"} – ${category}`.slice(0, 250);
-      const counterRef = doc(db, "app_settings", "ticket_counter");
-      const tRef = doc(collection(db, "service_tickets"));
-      const year = new Date().getFullYear();
-      let ticketNo = "";
-      await runTransaction(db, async (tx) => {
-        const cSnap = await tx.get(counterRef);
-        const seq = cSnap.exists() ? Number(cSnap.data().nextNumber || 0) + 1 : 1;
-        ticketNo = `HEN-${year}-EM${String(seq).padStart(4, "0")}`;
-        tx.set(counterRef, { nextNumber: seq, updatedBy: activeProfile.userId, updatedAt: serverTimestamp() });
-        tx.set(tRef, {
-          ticketNumber: ticketNo,
-          customerUid: ticketCustomerUid,
-          customerId: activeProfile.employeeId || activeProfile.userId.slice(0, 10),
-          customerName: (customerNameInput || activeProfile.name || "Customer").slice(0, 100),
-          customerMobile: (customerPhoneInput || activeProfile.phone || "").slice(0, 24),
-          customerEmail: resolvedCustomerEmail,
-          address: address.length >= 2 ? address : "Email Desk",
-          category,
-          description: description.length >= 3 ? description : "Customer email support inquiry",
-          photoUri1: "",
-          photoUri2: "",
-          latitude: 0,
-          longitude: 0,
-          preferredAppointmentTime: preferredTime,
-          assignedStaffUid: "",
-          assignedStaffName: "",
-          priority: "NORMAL",
-          status: "AVAILABLE",
-          aiCallConsent: false,
-          aiOptOut: true,
-          aiConfirmationStatus: "OPTED_OUT",
-          arrivalNotified: false,
-          dailyWorkPhotoUris: [],
-          dailyWorkLogs: [],
-          dailyWorkNotes: "",
-          completionNotes: "",
-          completionPhotoUri1: "",
-          completionPhotoUri2: "",
-          customerSignatureData: "",
-          completedAtMs: 0,
-          reopenCount: 0,
-          pdfSharedWithCustomer: false,
-          railwireTicketId: "",
-          railwireSyncStatus: "NOT_CONNECTED",
-          sourceChannel: "EMAIL",
-          senderEmail: resolvedCustomerEmail,
-          emailSubject,
-          emailMessageId: "",
-          createdBy: activeProfile.userId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-      });
-
-      if (activeRole !== "ADMIN") {
-        window.location.href = buildCustomerMailtoUri();
-      }
-      if (statusDiv) {
-        statusDiv.classList.remove("error");
-        statusDiv.textContent = `Email Ticket ${ticketNo} merged into Service Tickets!`;
-      }
-      showBanner(`Email Ticket ${ticketNo} synced into Service Tickets.`);
-    } catch (err) {
-      if (statusDiv) {
-        statusDiv.classList.add("error");
-        statusDiv.textContent = "Error: " + (err.message || "Failed to sync email ticket.");
-      }
-      showBanner(err.message || "Failed to sync email ticket.");
-    } finally {
-      if (emailBtn) {
-        emailBtn.disabled = false;
-        emailBtn.textContent = "Send Email & Show in Service Tickets";
-      }
-    }
-  });
-}
-
-async function completePendingEmailLinkAuth() {
-  if (!isSignInWithEmailLink(auth, window.location.href)) return;
-  let email = window.localStorage.getItem("highwayEyeEmailForSignIn") || "";
-  if (!isValidEmailAddress(email)) {
-    email = window.prompt("Confirm your Email ID to complete Highway Eye Mail Login:") || "";
-  }
-  const cleanEmail = email.trim().toLowerCase();
-  if (!isValidEmailAddress(cleanEmail)) {
-    showBanner("Valid email address is required to complete Mail Login.");
-    return;
-  }
-  try {
-    await signInWithEmailLink(auth, cleanEmail, window.location.href);
-    window.localStorage.removeItem("highwayEyeEmailForSignIn");
-    if (window.history?.replaceState) {
-      window.history.replaceState({}, document.title, "/support");
-    }
-    showBanner(`Signed in via Mail Login (${cleanEmail}). Emailed tickets merged automatically.`);
-  } catch (err) {
-    showBanner(err.message || "Mail Login link expired or invalid.");
-  }
 }
 
 async function init() {
   bindEvents();
   checkApkStatus();
-  await completePendingEmailLinkAuth();
   const initialTab = resolveTabFromPath();
   switchTab(initialTab, false);
 
@@ -1715,11 +1370,6 @@ async function init() {
       clearSubscriptions();
       state.profile = null;
       state.companyConfig = null;
-      const emailEl = $("ticketEmailInput");
-      if (emailEl) {
-        emailEl.readOnly = false;
-        emailEl.value = "";
-      }
       $("authStatusPill").textContent = "Guest Portal";
       $("signInBtn").classList.remove("hidden");
       $("signOutBtn").classList.add("hidden");

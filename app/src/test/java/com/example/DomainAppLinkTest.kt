@@ -40,7 +40,6 @@ class DomainAppLinkTest {
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com")))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/support")))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/apk")))
-        assertEquals("EMAIL_LINK_AUTH", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/auth/email-link?mode=signIn&oobCode=oob-1")))
         assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/barcode")))
         assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://anamnetworks.com/bill")))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/ticket")))

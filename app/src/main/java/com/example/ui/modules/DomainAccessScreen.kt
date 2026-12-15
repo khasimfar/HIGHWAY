@@ -35,6 +35,8 @@ private data class DomainRouteShortcut(
 
 private val DOMAIN_ROUTE_SHORTCUTS = listOf(
     DomainRouteShortcut("Public Ticket", "Public Ticket URL (tickets.anamnetworks.com)", DomainAppLinkRouter.PUBLIC_TICKETS_URL, "SERVICE_DESK", "tickets_public"),
+    DomainRouteShortcut("Web Ticket QR", "Customer Web Ticket QR Portal", DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL, "CUSTOMER_QR_PORTAL", "customer_web_ticket"),
+    DomainRouteShortcut("Status Check QR", "Customer Ticket Status Check QR", DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL, "CUSTOMER_QR_PORTAL", "ticket_status_qr"),
     DomainRouteShortcut("APK Portal", "APK & Web Portal", "https://www.anamnetworks.com/apk", "DOMAIN_APK_ACCESS", "apk"),
     DomainRouteShortcut("Home", "Main Domain Home", "https://www.anamnetworks.com", "DOMAIN_APK_ACCESS", "home"),
     DomainRouteShortcut("Barcode", "Barcode & Employee Material", "https://www.anamnetworks.com/barcode", "BARCODE_MATERIALS", "barcode"),
@@ -75,7 +77,10 @@ fun DomainAccessScreen(
             onScanned = { raw ->
                 showAccessQrScanner = false
                 val route = DomainAppLinkRouter.resolveRouteFromRawQr(raw)
-                if (route != null) {
+                if (route == "CUSTOMER_QR_PORTAL") {
+                    onFeedback("Opening Customer Web Ticket / Status Portal...")
+                    DomainAppLinkRouter.openUrlInBrowser(context, raw)
+                } else if (route != null) {
                     onFeedback("Opening ${raw.trim()}")
                     onNavigateRoute(route)
                 } else {
@@ -374,10 +379,17 @@ fun DomainAccessScreen(
                                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${shortcut.url}")
                                 }
                                 TextButton(
-                                    onClick = { onNavigateRoute(shortcut.routeKey) },
+                                    onClick = {
+                                        if (shortcut.routeKey == "CUSTOMER_QR_PORTAL") {
+                                            DomainAppLinkRouter.openUrlInBrowser(context, shortcut.url)
+                                                .onFailure { onFeedback(it.message ?: "Unable to open browser.") }
+                                        } else {
+                                            onNavigateRoute(shortcut.routeKey)
+                                        }
+                                    },
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("test_route_${shortcut.routeKey.lowercase()}")
+                                        .testTag("test_route_${shortcut.chipTag}")
                                 ) {
                                     Text("Open")
                                 }

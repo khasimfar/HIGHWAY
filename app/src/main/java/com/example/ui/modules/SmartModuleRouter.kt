@@ -40,7 +40,6 @@ fun SmartModuleRouter(
     val paymentRequestsState by smartViewModel.paymentRequestsState.collectAsStateWithLifecycle()
     val auditLogsState by smartViewModel.auditLogsState.collectAsStateWithLifecycle()
     val lastCreatedTicketConfirmation by smartViewModel.lastCreatedTicketConfirmation.collectAsStateWithLifecycle()
-    val mailSyncStatus by smartViewModel.mailSyncStatus.collectAsStateWithLifecycle()
     val isBusy by smartViewModel.isBusy.collectAsStateWithLifecycle()
 
     val rwSubscribersState by billingIspViewModel.railwireSubscribersState.collectAsStateWithLifecycle()
@@ -195,7 +194,6 @@ fun SmartModuleRouter(
                     cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent
                 )
             },
-            onCreateTicketWithEmail = smartViewModel::createCustomerServiceTicket,
             lastCreatedTicketConfirmation = lastCreatedTicketConfirmation,
             onDismissCreatedTicketConfirmation = smartViewModel::dismissCreatedTicketConfirmation,
             onAssignTicket = smartViewModel::assignServiceTicket,
@@ -216,17 +214,7 @@ fun SmartModuleRouter(
             onFeedback = onFeedback,
             whatsappSupportPhone = companyConfig.whatsappSupportPhone,
             prefillQrData = prefillQrData,
-            onClearPrefillQr = onClearPrefillQr,
-            supportEmail = companyConfig.supportEmail,
-            mailTicketEnabled = companyConfig.mailTicketEnabled,
-            onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                smartViewModel.saveMailNotificationSettings(
-                    supportEmail = newEmail,
-                    mailTicketEnabled = companyConfig.mailTicketEnabled,
-                    customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                )
-            } else null,
-            onCreateEmailSyncedTicket = smartViewModel::createEmailSyncedServiceTicket
+            onClearPrefillQr = onClearPrefillQr
         )
         AppModule.AI_DASHBOARD -> AdminTicketAiDashboardScreen(
             metrics = adminAiMetrics,
@@ -276,10 +264,7 @@ fun SmartModuleRouter(
                 )
             },
             onSaveOfficeConfig = smartViewModel::saveOfficeConfig,
-            onFeedback = onFeedback,
-            onSaveMailSettings = smartViewModel::saveMailNotificationSettings,
-            lastMailSyncAtMs = mailSyncStatus.lastSyncedAtMs,
-            onSyncMailNow = smartViewModel::syncMailIdNow
+            onFeedback = onFeedback
         )
         else -> Unit
     }

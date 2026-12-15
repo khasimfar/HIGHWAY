@@ -78,37 +78,8 @@ fun CustomerServiceDeskScreen(
     whatsappSupportPhone: String = "",
     prefillQrData: ScannedQrTicketData? = null,
     onClearPrefillQr: () -> Unit = {},
-    onCreateTicketWithEmail: (
-        customerName: String,
-        customerId: String,
-        customerMobile: String,
-        address: String,
-        category: String,
-        description: String,
-        photoUri1: String,
-        photoUri2: String,
-        lat: Double,
-        lng: Double,
-        preferredAppointmentTime: String,
-        aiCallConsent: Boolean,
-        customerEmail: String
-    ) -> Unit = { cName, cId, cMobile, addr, cat, desc, p1, p2, lt, lg, prefTime, consent, _ ->
-        onCreateTicket(cName, cId, cMobile, addr, cat, desc, p1, p2, lt, lg, prefTime, consent)
-    },
     lastCreatedTicketConfirmation: com.example.ui.dashboard.CreatedTicketConfirmation? = null,
-    onDismissCreatedTicketConfirmation: () -> Unit = {},
-    supportEmail: String = "admin@anamnetworks.com",
-    mailTicketEnabled: Boolean = true,
-    onSaveAdminSupportEmail: ((String) -> Unit)? = null,
-    onCreateEmailSyncedTicket: ((
-        customerName: String,
-        customerMobile: String,
-        customerEmail: String,
-        address: String,
-        category: String,
-        description: String,
-        emailSubject: String
-    ) -> Unit)? = null
+    onDismissCreatedTicketConfirmation: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -117,9 +88,6 @@ fun CustomerServiceDeskScreen(
     var customerName by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.name else "") }
     var customerId by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.employeeId else "") }
     var customerMobile by remember { mutableStateOf(if (role == UserRole.CUSTOMER) profile.phone else "") }
-    var customerEmail by remember(profile.email, role) {
-        mutableStateOf(if (role == UserRole.CUSTOMER) profile.email else "")
-    }
     var address by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(CustomerServiceCategory.INTERNET_NOT_WORKING) }
     var categoryDropdownOpen by remember { mutableStateOf(false) }
@@ -146,17 +114,14 @@ fun CustomerServiceDeskScreen(
     var quickResolveTarget by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var quickResolveNote by remember { mutableStateOf("") }
     var showWhatsAppQrDialog by remember { mutableStateOf(false) }
-    var showMailTicketQrDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
+    var statusQrDialogTicketNumber by remember { mutableStateOf<String?>(null) }
 
     fun applyQrPrefill(data: ScannedQrTicketData) {
         if (data.customerName.isNotBlank()) customerName = data.customerName
         if (data.customerId.isNotBlank()) customerId = data.customerId
         if (data.customerMobile.isNotBlank()) customerMobile = data.customerMobile
-        if (data.customerEmail.isNotBlank() && (role != UserRole.CUSTOMER || profile.email.isBlank())) {
-            customerEmail = data.customerEmail
-        }
         if (data.address.isNotBlank()) address = data.address
         selectedCategory = data.category
         if (data.complaintText.isNotBlank()) description = data.complaintText
@@ -224,36 +189,29 @@ fun CustomerServiceDeskScreen(
         )
     }
 
-    if (showMailTicketQrDialog) {
-        MailTicketQrDialog(
-            profile = profile,
-            companyName = companyName,
-            defaultSupportEmail = supportEmail,
-            mailTicketEnabled = mailTicketEnabled,
-            onDismiss = { showMailTicketQrDialog = false },
-            onProceedToInAppTicket = { prefill ->
-                showMailTicketQrDialog = false
-                applyQrPrefill(prefill)
-            },
-            onOpenScanner = {
-                showMailTicketQrDialog = false
-                showQrScannerDialog = true
-            },
-            onSaveAdminSupportEmail = onSaveAdminSupportEmail,
-            onSendMailAndSyncTicket = onCreateEmailSyncedTicket,
-            onFeedback = onFeedback
-        )
-    }
-
     if (showQrScannerDialog) {
         CameraXQrScannerDialog(
-            title = "Scan WhatsApp / Ticket QR",
-            subtitle = "Point camera at a WhatsApp Ticket QR, Customer Pass QR, or Router/ONT QR.",
+            title = "Scan Web / WhatsApp / Ticket QR",
+            subtitle = "Point camera at a Customer Web Ticket QR, Status Check QR, WhatsApp QR, or Router/ONT QR.",
             onDismiss = { showQrScannerDialog = false },
             onScanned = { raw ->
                 showQrScannerDialog = false
-                scannedQrResult = parseScannedTicketQr(raw)
+                val domainRoute = DomainAppLinkRouter.resolveRouteFromRawQr(raw)
+                if (domainRoute == "CUSTOMER_QR_PORTAL") {
+                    onFeedback("Opening Customer Web Ticket / Status Portal...")
+                    DomainAppLinkRouter.openUrlInBrowser(context, raw)
+                } else {
+                    scannedQrResult = parseScannedTicketQr(raw)
+                }
             }
+        )
+    }
+
+    statusQrDialogTicketNumber?.let { targetTicketNo ->
+        CustomerWebAndStatusQrDialog(
+            ticketNumber = targetTicketNo,
+            onDismiss = { statusQrDialogTicketNumber = null },
+            onFeedback = onFeedback
         )
     }
 
@@ -519,42 +477,13 @@ fun CustomerServiceDeskScreen(
                             Text("Scan QR Ticket")
                         }
                     }
-                    if (mailTicketEnabled || role == UserRole.ADMIN) {
-                        OutlinedButton(
-                            onClick = { showMailTicketQrDialog = true },
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("service_desk_mail_qr_button")
-                        ) {
-                            Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Mail Ticket QR (${supportEmail.ifBlank { "admin@anamnetworks.com" }})")
-                        }
-                    }
-                    if (role == UserRole.CUSTOMER && profile.email.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("customer_mail_merge_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MarkEmailRead,
-                                    contentDescription = null,
-                                    tint = IndianGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Mail Merge Active (${profile.email}): Emails sent to ${supportEmail.ifBlank { "admin@anamnetworks.com" }} appear here automatically.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                        }
+                    OutlinedButton(
+                        onClick = { statusQrDialogTicketNumber = "" },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("service_desk_web_status_qr_button")
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Customer Web Ticket & Status Check QR")
                     }
                 }
             }
@@ -591,24 +520,18 @@ fun CustomerServiceDeskScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            if (mailTicketEnabled)
-                                "Admin Alert Email: Queued for ${supportEmail.ifBlank { "admin@anamnetworks.com" }}"
-                            else
-                                "Ticket Mail Option: Paused by Admin",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            if (lastCreatedTicketConfirmation.customerEmail.isNotBlank())
-                                "Customer Confirmation Email: Queued for ${lastCreatedTicketConfirmation.customerEmail}"
-                            else
-                                "Customer Confirmation Email: Skipped (no registered email on ticket)",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "Staff Ticket Emails: Disabled",
+                            "Admin and field engineers have been notified for dispatch.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        OutlinedButton(
+                            onClick = { statusQrDialogTicketNumber = lastCreatedTicketConfirmation.ticketNumber },
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("created_ticket_status_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ticket Status Check QR (${lastCreatedTicketConfirmation.ticketNumber})")
+                        }
                     }
                 }
             }
@@ -659,22 +582,6 @@ fun CustomerServiceDeskScreen(
                                 modifier = Modifier.weight(1f).testTag("service_ticket_customer_mobile_input")
                             )
                         }
-                        OutlinedTextField(
-                            value = customerEmail,
-                            onValueChange = { customerEmail = it },
-                            readOnly = role == UserRole.CUSTOMER && profile.email.isNotBlank(),
-                            label = { Text("Customer Email (for ticket confirmation)") },
-                            supportingText = {
-                                Text(
-                                    if (role == UserRole.CUSTOMER && profile.email.isNotBlank())
-                                        "Confirmation will be emailed to your registered account"
-                                    else
-                                        "Optional customer email for confirmation receipt"
-                                )
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("service_ticket_customer_email_input")
-                        )
                         OutlinedTextField(
                             value = address,
                             onValueChange = { address = it },
@@ -780,7 +687,7 @@ fun CustomerServiceDeskScreen(
 
                         Button(
                             onClick = {
-                                onCreateTicketWithEmail(
+                                onCreateTicket(
                                     customerName.ifBlank { profile.name },
                                     customerId.ifBlank {
                                         if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
@@ -794,8 +701,7 @@ fun CustomerServiceDeskScreen(
                                     lat,
                                     lng,
                                     preferredTime,
-                                    aiConsent,
-                                    customerEmail.trim()
+                                    aiConsent
                                 )
                                 description = ""
                                 photoUri1 = ""
@@ -862,36 +768,6 @@ fun CustomerServiceDeskScreen(
                         }
                         if (ticket.whatsappSenderPhone.isNotBlank()) {
                             Text("WhatsApp Caller: ${ticket.whatsappSenderPhone}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.SemiBold)
-                        }
-                        val displayMailSender = ticket.senderEmail.ifBlank {
-                            if (ticket.sourceChannel == "EMAIL") ticket.customerEmail else ""
-                        }
-                        if (displayMailSender.isNotBlank() || ticket.emailSubject.isNotBlank()) {
-                            Surface(
-                                color = NavyBlue.copy(alpha = 0.07f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ticket_email_merge_info_${ticket.ticketNumber}")
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    if (displayMailSender.isNotBlank()) {
-                                        Text(
-                                            "Email Sender: $displayMailSender",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NavyBlue,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    if (ticket.emailSubject.isNotBlank()) {
-                                        Text(
-                                            "Mail Subject: ${ticket.emailSubject}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
                         }
                         if (ticket.railwireTicketId.isNotBlank() || ticket.railwireSyncStatus != "NOT_CONNECTED") {
                             Text(
@@ -1226,6 +1102,90 @@ fun CustomerServiceDeskScreen(
         }
     }
 }
+
+@Composable
+private fun CustomerWebAndStatusQrDialog(
+    ticketNumber: String,
+    onDismiss: () -> Unit,
+    onFeedback: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var mode by remember(ticketNumber) { mutableStateOf(if (ticketNumber.isNotBlank()) "status" else "raise") }
+    val targetUrl = if (mode == "status") {
+        DomainAppLinkRouter.buildCustomerStatusCheckQrUrl(ticketNumber = ticketNumber)
+    } else {
+        DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL
+    }
+    val qrTitle = if (mode == "status") {
+        if (ticketNumber.isNotBlank()) "Status Check QR ($ticketNumber)" else "Ticket Status Check QR Code"
+    } else {
+        "Customer Web Ticket QR Code"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customer Web Ticket & Status QR") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = mode == "raise",
+                        onClick = { mode = "raise" },
+                        label = { Text("Web Ticket") },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    )
+                    FilterChip(
+                        selected = mode == "status",
+                        onClick = { mode = "status" },
+                        label = { Text("Status Check") },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    )
+                }
+                QrCodeImage(content = targetUrl, sizeDp = 180.dp)
+                Text(qrTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyBlue)
+                Text(targetUrl, style = MaterialTheme.typography.labelSmall, color = IndianGreen)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = {
+                            DomainAppLinkRouter.exportDomainQrPngToCache(
+                                context = context,
+                                url = targetUrl,
+                                title = "HIGHWAY EYE • $qrTitle"
+                            ).onSuccess { png ->
+                                DomainAppLinkRouter.shareFileViaChooser(
+                                    context = context,
+                                    file = png,
+                                    mimeType = "image/png",
+                                    subject = "$qrTitle: $targetUrl"
+                                )
+                            }.onFailure { onFeedback(it.message ?: "Unable to share PNG.") }
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Share PNG")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            DomainAppLinkRouter.openUrlInBrowser(context, targetUrl)
+                                .onFailure { onFeedback(it.message ?: "Unable to open browser.") }
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Open Web")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
 
 @Composable
 private fun BeforeWorkPhotoDialog(

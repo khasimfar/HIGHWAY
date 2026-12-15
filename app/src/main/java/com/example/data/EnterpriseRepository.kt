@@ -12,22 +12,16 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToLong
-
-const val MAIL_ID_SYNC_INTERVAL_MS = 15_000L
 
 class EnterpriseRepository(
     private val db: FirebaseFirestore,
@@ -91,33 +85,21 @@ class EnterpriseRepository(
         )
     }
 
-    fun observeCompanyConfig(
-        syncIntervalMs: Long = MAIL_ID_SYNC_INTERVAL_MS
-    ): Flow<CompanyConfig> = flow {
+    fun observeCompanyConfig(): Flow<CompanyConfig> = flow {
         val uid = requireUid()
-        val snapshotFlow = db.collection("app_settings").document("company_config")
-            .snapshots()
-            .map { snap ->
-                if (snap.exists()) {
-                    snap.toObject(CompanyConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?: CompanyConfig(id = "company_config")
-                } else {
-                    CompanyConfig(id = "company_config")
-                }
-            }
-        val periodicServerFlow = flow {
-            while (currentCoroutineContext().isActive) {
-                delay(syncIntervalMs.coerceAtLeast(1_000L))
-                fetchLatestCompanyConfig(preferServer = true).getOrNull()?.let { emit(it) }
-            }
-        }
         emitAll(
-            merge(snapshotFlow, periodicServerFlow)
+            db.collection("app_settings").document("company_config")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(CompanyConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: CompanyConfig(id = "company_config")
+                    } else {
+                        CompanyConfig(id = "company_config")
+                    }
+                }
                 .distinctUntilChanged { old, new ->
                     old.companyName == new.companyName &&
-                        old.supportEmail == new.supportEmail &&
-                        old.mailTicketEnabled == new.mailTicketEnabled &&
-                        old.customerConfirmationMailEnabled == new.customerConfirmationMailEnabled &&
                         old.whatsappSupportPhone == new.whatsappSupportPhone &&
                         old.upiId == new.upiId &&
                         old.anpId == new.anpId &&
@@ -127,37 +109,6 @@ class EnterpriseRepository(
                 }
                 .guardErrors(uid, OperationType.GET, "app_settings/company_config")
         )
-    }
-
-    suspend fun fetchLatestCompanyConfig(preferServer: Boolean = true): Result<CompanyConfig> {
-        val docPath = "app_settings/company_config"
-        return try {
-            requireUid()
-            val docRef = db.collection("app_settings").document("company_config")
-            val snap = if (preferServer) {
-                try {
-                    docRef.get(Source.SERVER).await()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    docRef.get(Source.DEFAULT).await()
-                }
-            } else {
-                docRef.get(Source.DEFAULT).await()
-            }
-            val parsed = if (snap.exists()) {
-                snap.toObject(CompanyConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: CompanyConfig(id = "company_config")
-            } else {
-                CompanyConfig(id = "company_config")
-            }
-            Result.success(parsed)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, docPath)
-            Result.failure(e)
-        }
     }
 
     fun observeSalarySettings(isAdmin: Boolean): Flow<List<SalarySetting>> = flow {
@@ -285,10 +236,7 @@ class EnterpriseRepository(
         upiId: String = "highwayeye@okicici",
         anpId: String = "",
         railwireApiAuthorized: Boolean = false,
-        whatsappSupportPhone: String? = null,
-        supportEmail: String? = null,
-        mailTicketEnabled: Boolean? = null,
-        customerConfirmationMailEnabled: Boolean? = null
+        whatsappSupportPhone: String? = null
     ): Result<Unit> {
         val docPath = "app_settings/company_config"
         return try {
@@ -301,20 +249,6 @@ class EnterpriseRepository(
             val existingSnap = runCatching { docRef.get().await() }.getOrNull()
             val resolvedSupportPhone = whatsappSupportPhone?.trim()?.take(30)
                 ?: existingSnap?.getString("whatsappSupportPhone").orEmpty()
-            val rawEmail = (supportEmail ?: existingSnap?.getString("supportEmail"))
-                .orEmpty()
-                .trim()
-                .lowercase(Locale.US)
-                .ifBlank { "admin@anamnetworks.com" }
-                .take(150)
-            val emailRegex = Regex("^[a-zA-Z0-9.!#\$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
-            require(emailRegex.matches(rawEmail) && !rawEmail.contains("..")) {
-                "Enter a valid Admin / Support email address (e.g. admin@anamnetworks.com)."
-            }
-            val resolvedMailEnabled = mailTicketEnabled
-                ?: (existingSnap?.getBoolean("mailTicketEnabled") ?: true)
-            val resolvedCustomerMailEnabled = customerConfirmationMailEnabled
-                ?: (existingSnap?.getBoolean("customerConfirmationMailEnabled") ?: true)
 
             docRef.set(
                 mapOf(
@@ -336,9 +270,6 @@ class EnterpriseRepository(
                     "anpId" to anpId.trim().take(60),
                     "railwireApiAuthorized" to railwireApiAuthorized,
                     "whatsappSupportPhone" to resolvedSupportPhone,
-                    "supportEmail" to rawEmail,
-                    "mailTicketEnabled" to resolvedMailEnabled,
-                    "customerConfirmationMailEnabled" to resolvedCustomerMailEnabled,
                     "updatedBy" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -348,52 +279,9 @@ class EnterpriseRepository(
                 action = "UPDATE_COMPANY_SETTINGS",
                 targetCollection = "app_settings",
                 recordId = "company_config",
-                summary = "Updated company profile: $companyName ($cleanCurrency / ${businessState.trim()}) • Mail: $rawEmail (${if (resolvedMailEnabled) "ON" else "OFF"})"
+                summary = "Updated company profile: $companyName ($cleanCurrency / ${businessState.trim()})"
             )
             Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun saveMailNotificationConfig(
-        supportEmail: String,
-        mailTicketEnabled: Boolean,
-        customerConfirmationMailEnabled: Boolean
-    ): Result<Unit> {
-        val docPath = "app_settings/company_config"
-        return try {
-            requireUid()
-            val current = runCatching {
-                db.collection("app_settings").document("company_config").get().await()
-                    .toObject(CompanyConfig::class.java)
-            }.getOrNull() ?: CompanyConfig(id = "company_config")
-
-            saveCompanyConfig(
-                companyName = current.companyName.ifBlank { "HIGHWAY EYE NETWORK" },
-                office1Address = current.office1Address,
-                office2Address = current.office2Address,
-                currencyCode = current.currencyCode,
-                appLanguage = current.appLanguage,
-                defaultTaxRatePercent = current.defaultTaxRatePercent,
-                businessGstin = current.businessGstin,
-                businessState = current.businessState,
-                billingMode = current.billingMode,
-                businessType = current.businessType,
-                bankDetails = current.bankDetails,
-                invoicePrefix = current.invoicePrefix,
-                authorizedSignatory = current.authorizedSignatory,
-                upiId = current.upiId,
-                anpId = current.anpId,
-                railwireApiAuthorized = current.railwireApiAuthorized,
-                whatsappSupportPhone = current.whatsappSupportPhone,
-                supportEmail = supportEmail,
-                mailTicketEnabled = mailTicketEnabled,
-                customerConfirmationMailEnabled = customerConfirmationMailEnabled
-            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

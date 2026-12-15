@@ -11,6 +11,13 @@ import {
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
+import {
+  getStorage,
+  ref,
+  uploadBytes,
+  getDownloadURL
+} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-storage.js";
+import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
@@ -20,6 +27,9 @@ const firebaseConfig = {
   messagingSenderId: "106195162665",
   appId: "1:106195162665:android:cf1dd3b5fa88b8f966ee38"
 };
+
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const PORTAL_BASE_URL = "https://tickets.anamnetworks.com/customer.html";
 
 const app = initializeApp(firebaseConfig);
 const appCheckSiteKey = document
@@ -38,10 +48,36 @@ if (appCheckSiteKey) {
 }
 
 const auth = getAuth(app);
+const storage = getStorage(app);
 const functions = getFunctions(app, "us-central1");
+
+async function uploadComplaintPhoto(file) {
+  const user = auth.currentUser;
+
+  if (!user) {
+    throw new Error("Customer is not logged in");
+  }
+
+  const filePath =
+    `complaint_photos/${user.uid}/${Date.now()}_${file.name}`;
+
+  const photoRef = ref(storage, filePath);
+
+  await uploadBytes(photoRef, file, {
+    contentType: file.type
+  });
+
+  const photoURL = await getDownloadURL(photoRef);
+
+  return {
+    photoPath: filePath,
+    photoURL: photoURL
+  };
+}
 
 const verifyQrFn = httpsCallable(functions, "verifyCustomerQrToken");
 const phoneChallengeFn = httpsCallable(functions, "verifyCustomerQrPhoneChallenge");
+const phoneLookupFn = httpsCallable(functions, "verifyCustomerPhoneLookup");
 const claimSessionFn = httpsCallable(functions, "claimCustomerQrSession");
 const submitTicketFn = httpsCallable(functions, "submitCustomerPortalTicket");
 const getTicketsFn = httpsCallable(functions, "getCustomerPortalTickets");
@@ -57,6 +93,8 @@ function el(tag, className, text) {
 
 const state = {
   qrToken: "",
+  desiredView: "raise",
+  highlightTicketId: "",
   maskedMobile: "",
   maskedName: "",
   e164Phone: "",
@@ -64,7 +102,9 @@ const state = {
   recaptchaVerifier: null,
   customer: null,
   tickets: [],
-  photoUploads: []
+  selectedPhotoFiles: [],
+  lastStatusQrUrl: "",
+  lastTicketId: ""
 };
 
 function extractQrTokenFromInput(raw) {
@@ -81,15 +121,49 @@ function extractQrTokenFromInput(raw) {
   return clean;
 }
 
-function getInitialQrToken() {
+function getInitialPortalParams() {
   const params = new URLSearchParams(window.location.search);
-  const qt = params.get("qt");
-  if (qt) return qt.trim();
-  if (window.location.hash.includes("qt=")) {
+  let qt = (params.get("qt") || "").trim();
+  let view = (params.get("view") || "").trim().toLowerCase();
+  let tid = (params.get("tid") || params.get("ticketId") || "").trim().toUpperCase();
+
+  if (window.location.hash) {
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    return (hashParams.get("qt") || "").trim();
+    if (!qt) qt = (hashParams.get("qt") || "").trim();
+    if (!view) view = (hashParams.get("view") || "").trim().toLowerCase();
+    if (!tid) tid = (hashParams.get("tid") || "").trim().toUpperCase();
   }
-  return "";
+  return {
+    qt,
+    view: view === "status" ? "status" : "raise",
+    tid
+  };
+}
+
+function buildStatusCheckQrUrl(ticketId = "") {
+  const params = new URLSearchParams();
+  if (state.qrToken) params.set("qt", state.qrToken);
+  params.set("view", "status");
+  if (ticketId) params.set("tid", ticketId);
+  return `${PORTAL_BASE_URL}?${params.toString()}`;
+}
+
+function setAuthModeUi(view) {
+  state.desiredView = view === "status" ? "status" : "raise";
+  const isStatus = state.desiredView === "status";
+  $("modeRaiseBtn")?.classList.toggle("active", !isStatus);
+  $("modeStatusBtn")?.classList.toggle("active", isStatus);
+  $("lookupTicketIdGroup")?.classList.toggle("hidden", !isStatus);
+  if ($("qrAuthEyebrow")) {
+    $("qrAuthEyebrow").textContent = isStatus
+      ? "Ticket Status Check QR Code"
+      : "Customer Web Ticket Portal";
+  }
+  if ($("qrAuthTitle")) {
+    $("qrAuthTitle").textContent = isStatus
+      ? "Check Your Service Ticket Status"
+      : "Customer Service Ticket Portal";
+  }
 }
 
 function showBanner(msg, isError = false) {
@@ -156,7 +230,10 @@ function showLoggedInDashboard(customer) {
   $("customerPortalDashboard")?.classList.remove("hidden");
   $("customerLogoutBtn")?.classList.remove("hidden");
   renderCustomerProfile();
-  loadCustomerTickets();
+  switchPortalView(state.desiredView === "status" ? "status" : "raise");
+  if (state.desiredView !== "status") {
+    loadCustomerTickets();
+  }
 }
 
 function showQrLoginScreen() {
@@ -165,19 +242,23 @@ function showQrLoginScreen() {
   $("customerPortalDashboard")?.classList.add("hidden");
   $("customerLogoutBtn")?.classList.add("hidden");
   $("qrAuthCard")?.classList.remove("hidden");
-  $("customerHeaderPill").textContent = "QR Verification";
+  $("customerHeaderPill").textContent = "QR & OTP Portal";
 }
 
 async function verifyTokenStep(token) {
   state.qrToken = extractQrTokenFromInput(token);
   if (!state.qrToken) {
-    $("qrVerifyStatusText").textContent = "No Customer QR token found in this link.";
-    $("missingQrTokenBox")?.classList.remove("hidden");
+    $("qrVerifyStatusText").textContent = state.desiredView === "status"
+      ? "Verify your registered mobile number with OTP to view live ticket status."
+      : "Verify your mobile number with OTP to raise a web ticket or check status.";
+    $("universalPhoneBox")?.classList.remove("hidden");
+    $("missingQrTokenBox")?.classList.add("hidden");
     $("phoneChallengeBox")?.classList.add("hidden");
     $("otpVerifyBox")?.classList.add("hidden");
     return false;
   }
 
+  $("universalPhoneBox")?.classList.add("hidden");
   $("missingQrTokenBox")?.classList.add("hidden");
   $("qrVerifyStatusText").textContent = "Verifying your Customer QR pass on Highway Eye server...";
   try {
@@ -188,13 +269,16 @@ async function verifyTokenStep(token) {
 
     $("maskedCustomerNameText").textContent = state.maskedName;
     $("maskedMobileText").textContent = state.maskedMobile;
-    $("qrVerifyStatusText").textContent = "QR Verified. Verify your registered mobile number with OTP to sign in.";
+    $("qrVerifyStatusText").textContent = state.desiredView === "status"
+      ? "QR Verified. Verify your registered mobile OTP to check your ticket status."
+      : "QR Verified. Verify your registered mobile number with OTP to sign in.";
     $("phoneChallengeBox")?.classList.remove("hidden");
     return true;
   } catch (err) {
     const msg = err?.message || "Invalid or deactivated Customer QR code.";
     $("qrVerifyStatusText").textContent = msg;
     $("missingQrTokenBox")?.classList.remove("hidden");
+    $("universalPhoneBox")?.classList.add("hidden");
     $("phoneChallengeBox")?.classList.add("hidden");
     $("otpVerifyBox")?.classList.add("hidden");
     showBanner(msg, true);
@@ -218,32 +302,40 @@ function getOrCreateRecaptcha() {
 }
 
 async function handleSendOtp() {
-  const mobileInput = $("customerMobileInput")?.value.trim() || "";
+  const usingUniversal = !state.qrToken;
+  const mobileInput = (usingUniversal
+    ? $("universalMobileInput")?.value
+    : $("customerMobileInput")?.value)?.trim() || "";
+  const lookupTicketId = ($("lookupTicketIdInput")?.value || state.highlightTicketId || "").trim().toUpperCase();
+
   if (mobileInput.replace(/\D/g, "").length < 10) {
     showBanner("Please enter your 10-digit registered mobile number.", true);
     return;
   }
 
-  const btn = $("sendOtpBtn");
+  const btn = usingUniversal ? $("universalSendOtpBtn") : $("sendOtpBtn");
   if (btn) {
     btn.disabled = true;
     btn.textContent = "Checking...";
   }
   try {
-    const challengeRes = await phoneChallengeFn({
-      qt: state.qrToken,
-      mobileInput
-    });
+    const challengeRes = usingUniversal
+      ? await phoneLookupFn({ mobileInput, ticketId: lookupTicketId })
+      : await phoneChallengeFn({ qt: state.qrToken, mobileInput });
+
     const e164Phone = challengeRes.data?.e164Phone;
     if (!e164Phone) {
       throw new Error("Unable to confirm registered mobile number.");
     }
     state.e164Phone = e164Phone;
+    state.maskedMobile = challengeRes.data?.maskedMobile || state.maskedMobile;
+    if (lookupTicketId) state.highlightTicketId = lookupTicketId;
+
     if (btn) btn.textContent = "Sending OTP...";
     const verifier = getOrCreateRecaptcha();
     state.confirmationResult = await signInWithPhoneNumber(auth, e164Phone, verifier);
     $("otpVerifyBox")?.classList.remove("hidden");
-    $("otpSentHint").textContent = `6-digit OTP sent to ${challengeRes.data?.maskedMobile || state.maskedMobile}.`;
+    $("otpSentHint").textContent = `6-digit OTP sent to ${state.maskedMobile || e164Phone}.`;
     showBanner("OTP sent to your registered mobile number.");
   } catch (err) {
     showBanner(err?.message || "Unable to send OTP. Please check your number and reCAPTCHA.", true);
@@ -273,7 +365,7 @@ async function handleVerifyOtp() {
   }
   try {
     await state.confirmationResult.confirm(code);
-    const claimed = await claimSessionFn({ qt: state.qrToken });
+    const claimed = await claimSessionFn({ qt: state.qrToken || "" });
     if (claimed.data?.customer) {
       showLoggedInDashboard(claimed.data.customer);
       showBanner("Mobile verified. Welcome to Highway Eye Customer Support.");
@@ -321,15 +413,18 @@ function renderPhotoPreviews() {
   const grid = $("portalPhotoPreviewGrid");
   if (!grid) return;
   grid.replaceChildren();
-  state.photoUploads.forEach((p, idx) => {
+  state.selectedPhotoFiles.forEach((item, idx) => {
     const wrap = el("div", "photo-preview-item");
     const img = document.createElement("img");
-    img.src = p.dataUrl;
+    img.src = item.previewUrl;
     img.alt = `Selected fault photo ${idx + 1}`;
     const rmBtn = el("button", "btn btn-outline btn-xs", "Remove");
     rmBtn.type = "button";
     rmBtn.addEventListener("click", () => {
-      state.photoUploads.splice(idx, 1);
+      if (item.previewUrl?.startsWith("blob:")) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      state.selectedPhotoFiles.splice(idx, 1);
       renderPhotoPreviews();
     });
     wrap.append(img, rmBtn);
@@ -338,17 +433,28 @@ function renderPhotoPreviews() {
 }
 
 async function loadCustomerTickets() {
-  if (!state.qrToken || !auth.currentUser) return;
+  if (!auth.currentUser) return;
   const list = $("myTicketsList");
   const pill = $("myTicketsCountPill");
   if (list) {
     list.replaceChildren(el("p", "muted", "Loading your tickets..."));
   }
   try {
-    const res = await getTicketsFn({ qt: state.qrToken });
+    const res = await getTicketsFn({ qt: state.qrToken || "" });
     state.tickets = Array.isArray(res.data?.tickets) ? res.data.tickets : [];
     if (pill) pill.textContent = `${state.tickets.length} tickets`;
     renderMyTickets();
+
+    if (state.highlightTicketId) {
+      const targetTid = state.highlightTicketId;
+      const match = state.tickets.find(
+        (t) => String(t.ticketId || "").toUpperCase() === targetTid || String(t.docId || "").toUpperCase() === targetTid
+      );
+      if (match) {
+        state.highlightTicketId = "";
+        openTicketDetailModal(match);
+      }
+    }
   } catch (err) {
     if (list) {
       list.replaceChildren(el("p", "muted", err?.message || "Unable to load tickets."));
@@ -381,7 +487,7 @@ function renderMyTickets() {
 
     const right = el("div", "form-actions");
     right.append(el("span", `pill ${statusPillClass(t.status)}`, t.status));
-    const viewBtn = el("button", "btn btn-outline", "Details");
+    const viewBtn = el("button", "btn btn-outline", "Status & QR");
     viewBtn.type = "button";
     viewBtn.addEventListener("click", () => openTicketDetailModal(t));
     right.append(viewBtn);
@@ -415,30 +521,67 @@ async function openTicketDetailModal(ticket) {
     body.append(row);
   }
 
+  // Ticket Status Check QR Code block inside Details modal
+  const statusQrUrl = buildStatusCheckQrUrl(ticket.ticketId);
+  const qrBox = el("div", "admin-cust-qr-preview");
+  const qrCanvas = document.createElement("canvas");
+  qrCanvas.width = 136;
+  qrCanvas.height = 136;
+  const qrTextCol = el("div");
+  qrTextCol.style.flex = "1 1 200px";
+  const dlBtn = el("button", "btn btn-outline btn-xs", "Download Status QR PNG");
+  dlBtn.type = "button";
+  dlBtn.addEventListener("click", () => {
+    const link = document.createElement("a");
+    link.download = `ticket-status-qr-${ticket.ticketId}.png`;
+    link.href = qrCanvas.toDataURL("image/png");
+    link.click();
+  });
+  qrTextCol.append(
+    el("strong", "", "Ticket Status Check QR Code"),
+    el("div", "muted", `Scan anytime to track ${ticket.ticketId} with Mobile OTP.`),
+    dlBtn
+  );
+  qrBox.append(qrCanvas, qrTextCol);
+  body.append(qrBox);
+  QRCode.toCanvas(qrCanvas, statusQrUrl, { width: 136, margin: 1 }, () => {});
+
   if (Array.isArray(ticket.photoUrls) && ticket.photoUrls.length > 0) {
-    const photoStatus = el("p", "muted", "Loading uploaded photos...");
-    body.append(photoStatus);
-    try {
-      const res = await getTicketsFn({
-        qt: state.qrToken,
-        includePhotosForTicketId: ticket.docId
-      });
-      photoStatus.remove();
-      const photos = res.data?.photos || [];
-      if (photos.length > 0) {
-        const photoWrap = el("div", "photo-preview-grid");
-        for (const p of photos) {
-          if (p.dataUrl) {
-            const img = document.createElement("img");
-            img.src = p.dataUrl;
-            img.alt = `Ticket ${ticket.ticketId} attachment`;
-            photoWrap.append(img);
-          }
-        }
-        body.append(photoWrap);
+    const directStorageUrls = ticket.photoUrls.filter((u) => typeof u === "string" && u.startsWith("https://"));
+    if (directStorageUrls.length > 0) {
+      const photoWrap = el("div", "photo-preview-grid");
+      for (const u of directStorageUrls) {
+        const img = document.createElement("img");
+        img.src = u;
+        img.alt = `Ticket ${ticket.ticketId} attachment`;
+        photoWrap.append(img);
       }
-    } catch {
-      photoStatus.textContent = "Uploaded photos saved securely with Admin.";
+      body.append(photoWrap);
+    } else {
+      const photoStatus = el("p", "muted", "Loading uploaded photos...");
+      body.append(photoStatus);
+      try {
+        const res = await getTicketsFn({
+          qt: state.qrToken || "",
+          includePhotosForTicketId: ticket.docId
+        });
+        photoStatus.remove();
+        const photos = res.data?.photos || [];
+        if (photos.length > 0) {
+          const photoWrap = el("div", "photo-preview-grid");
+          for (const p of photos) {
+            if (p.dataUrl) {
+              const img = document.createElement("img");
+              img.src = p.dataUrl;
+              img.alt = `Ticket ${ticket.ticketId} attachment`;
+              photoWrap.append(img);
+            }
+          }
+          body.append(photoWrap);
+        }
+      } catch {
+        photoStatus.textContent = "Uploaded photos saved securely with Admin.";
+      }
     }
   }
 
@@ -464,26 +607,44 @@ async function handleSubmitTicket(ev) {
   const btn = $("submitPortalTicketBtn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Submitting...";
+    btn.textContent = state.selectedPhotoFiles.length > 0 ? "Uploading Photos..." : "Submitting...";
   }
   try {
+    const uploadedPhotoUrls = [];
+    for (const item of state.selectedPhotoFiles.slice(0, 2)) {
+      const uploaded = await uploadComplaintPhoto(item.file);
+      uploadedPhotoUrls.push(uploaded.photoURL);
+    }
+    if (btn) btn.textContent = "Submitting...";
     const res = await submitTicketFn({
-      qt: state.qrToken,
+      qt: state.qrToken || "",
       serviceId,
       category,
       address,
       description,
-      photoUploads: state.photoUploads
+      photoUrls: uploadedPhotoUrls
     });
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
     $("portalDescription").value = "";
-    state.photoUploads = [];
+    for (const item of state.selectedPhotoFiles) {
+      if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
+    }
+    state.selectedPhotoFiles = [];
     if ($("portalPhotosInput")) $("portalPhotosInput").value = "";
     renderPhotoPreviews();
 
+    state.lastTicketId = ticketId;
+    state.lastStatusQrUrl = buildStatusCheckQrUrl(ticketId);
     $("ticketSuccessTitle").textContent = `Ticket Registered: ${ticketId}`;
     $("ticketSuccessBody").textContent =
-      `Your complaint (${category}) has been saved with status OPEN. Admin has been notified and a technician will be assigned shortly.`;
+      `Your complaint (${category}) has been saved with status OPEN. Scan the Status Check QR below anytime to track updates.`;
+    if ($("successStatusQrUrl")) {
+      $("successStatusQrUrl").textContent = state.lastStatusQrUrl;
+    }
+    const statusCanvas = $("successStatusQrCanvas");
+    if (statusCanvas) {
+      QRCode.toCanvas(statusCanvas, state.lastStatusQrUrl, { width: 140, margin: 1 }, () => {});
+    }
     $("ticketSuccessCard")?.classList.remove("hidden");
     showBanner(`Ticket ${ticketId} created successfully.`);
     loadCustomerTickets();
@@ -510,7 +671,15 @@ function bindEvents() {
   $("verifyManualQrBtn")?.addEventListener("click", () => {
     verifyTokenStep($("manualQrInput")?.value || "");
   });
+  $("switchToMobileOtpBtn")?.addEventListener("click", () => {
+    state.qrToken = "";
+    verifyTokenStep("");
+  });
+  $("modeRaiseBtn")?.addEventListener("click", () => setAuthModeUi("raise"));
+  $("modeStatusBtn")?.addEventListener("click", () => setAuthModeUi("status"));
+
   $("sendOtpBtn")?.addEventListener("click", handleSendOtp);
+  $("universalSendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("resendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("verifyOtpBtn")?.addEventListener("click", handleVerifyOtp);
   $("customerLogoutBtn")?.addEventListener("click", handleLogout);
@@ -523,42 +692,66 @@ function bindEvents() {
   $("closeDetailModalBtn")?.addEventListener("click", () => {
     $("ticketDetailModal")?.classList.add("hidden");
   });
+  $("downloadSuccessStatusQrBtn")?.addEventListener("click", () => {
+    const canvas = $("successStatusQrCanvas");
+    if (!canvas || !state.lastTicketId) return;
+    const link = document.createElement("a");
+    link.download = `ticket-status-qr-${state.lastTicketId}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  });
 
   $("portalPhotosInput")?.addEventListener("change", async (ev) => {
     const files = [...(ev.target?.files || [])].slice(0, 2);
+    for (const oldItem of state.selectedPhotoFiles) {
+      if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
+    }
     const next = [];
     for (const file of files) {
+      if (!file.type || !file.type.startsWith("image/")) {
+        showBanner("Only image files can be uploaded.", true);
+        continue;
+      }
+      if (file.size <= 0 || file.size > MAX_PHOTO_BYTES) {
+        showBanner(`${file.name} exceeds 5 MB limit.`, true);
+        continue;
+      }
       try {
+        const previewUrl = URL.createObjectURL(file);
+        next.push({ file, name: file.name, previewUrl });
+      } catch {
         const dataUrl = await compressImageToDataUrl(file);
-        next.push({ name: file.name, dataUrl });
-      } catch (err) {
-        showBanner(err?.message || "Could not process selected photo.", true);
+        next.push({ file, name: file.name, previewUrl: dataUrl });
       }
     }
-    state.photoUploads = next;
+    state.selectedPhotoFiles = next;
     renderPhotoPreviews();
   });
 }
 
 async function boot() {
   bindEvents();
-  const initialToken = getInitialQrToken();
-  const tokenOk = await verifyTokenStep(initialToken);
+  const initial = getInitialPortalParams();
+  setAuthModeUi(initial.view);
+  state.highlightTicketId = initial.tid;
+  if (initial.tid && $("lookupTicketIdInput")) {
+    $("lookupTicketIdInput").value = initial.tid;
+  }
+
+  await verifyTokenStep(initial.qt);
 
   onAuthStateChanged(auth, async (user) => {
     if (!user) {
       showQrLoginScreen();
       return;
     }
-    if (!tokenOk && !state.qrToken) return;
-    if (user.phoneNumber && state.qrToken) {
+    if (user.phoneNumber) {
       try {
-        const claimed = await claimSessionFn({ qt: state.qrToken });
+        const claimed = await claimSessionFn({ qt: state.qrToken || "" });
         if (claimed.data?.customer) {
           showLoggedInDashboard(claimed.data.customer);
         }
       } catch (err) {
-        // Different customer's phone session active in this browser — sign it out to prevent cross-account access
         await signOut(auth);
         showQrLoginScreen();
         showBanner(err?.message || "Please verify OTP for this QR's registered customer.", true);

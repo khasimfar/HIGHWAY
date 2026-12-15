@@ -27,13 +27,10 @@ import java.util.Locale
 data class ScannedQrTicketData(
     val rawPayload: String = "",
     val isWhatsAppUrl: Boolean = false,
-    val isMailtoUrl: Boolean = false,
     val whatsappPhone: String = "",
-    val supportEmail: String = "",
     val customerId: String = "",
     val customerName: String = "",
     val customerMobile: String = "",
-    val customerEmail: String = "",
     val address: String = "",
     val category: CustomerServiceCategory = CustomerServiceCategory.INTERNET_NOT_WORKING,
     val complaintText: String = ""
@@ -239,53 +236,6 @@ fun launchWhatsAppAppDirect(
 fun parseScannedTicketQr(raw: String): ScannedQrTicketData {
     val trimmed = raw.trim()
     val lower = trimmed.lowercase(Locale.US)
-
-    if (lower.startsWith("mailto:")) {
-        val afterScheme = trimmed.substring(7)
-        val recipient = afterScheme.substringBefore("?").trim().lowercase(Locale.US)
-        val queryString = afterScheme.substringAfter("?", "")
-        val queryParams = buildMap<String, String> {
-            if (queryString.isNotBlank()) {
-                queryString.split("&").forEach { pair ->
-                    val eqIdx = pair.indexOf('=')
-                    if (eqIdx > 0) {
-                        val k = Uri.decode(pair.substring(0, eqIdx)).lowercase(Locale.US)
-                        val v = Uri.decode(pair.substring(eqIdx + 1))
-                        put(k, v)
-                    }
-                }
-            }
-        }
-        val bodyText = queryParams["body"].orEmpty().trim()
-        val subjectText = queryParams["subject"].orEmpty().trim()
-        val lines = bodyText.lines()
-        fun extractMailField(prefix: String): String = lines
-            .firstOrNull { it.trim().startsWith(prefix, ignoreCase = true) }
-            ?.substringAfter(":", "")
-            ?.trim()
-            .orEmpty()
-
-        val catHint = extractMailField("Category").ifBlank { subjectText }
-        val matchedCategory = CustomerServiceCategory.entries.firstOrNull {
-            it.label.equals(catHint, ignoreCase = true) ||
-                catHint.contains(it.label, ignoreCase = true)
-        } ?: CustomerServiceCategory.INTERNET_NOT_WORKING
-
-        return ScannedQrTicketData(
-            rawPayload = trimmed,
-            isMailtoUrl = true,
-            supportEmail = recipient,
-            customerId = extractMailField("Customer ID"),
-            customerName = extractMailField("Customer"),
-            customerMobile = extractMailField("Mobile"),
-            customerEmail = extractMailField("Customer Email"),
-            address = extractMailField("Address"),
-            category = matchedCategory,
-            complaintText = extractMailField("Issue").ifBlank {
-                bodyText.ifBlank { subjectText.ifBlank { "Service ticket via Mail QR ($recipient)" } }
-            }
-        )
-    }
 
     if (lower.startsWith("https://wa.me/") ||
         lower.startsWith("http://wa.me/") ||
@@ -615,20 +565,8 @@ fun ScannedQrTicketResultDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusBadge(
-                    text = when {
-                        scanned.isMailtoUrl -> "MAIL TICKET QR"
-                        scanned.isWhatsAppUrl -> "WHATSAPP QR"
-                        else -> "SERVICE QR"
-                    }
+                    text = if (scanned.isWhatsAppUrl) "WHATSAPP QR" else "SERVICE QR"
                 )
-                if (scanned.isMailtoUrl && scanned.supportEmail.isNotBlank()) {
-                    Text(
-                        "Mail To: ${scanned.supportEmail}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IndianGreen,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
                 if (scanned.customerName.isNotBlank() || scanned.customerId.isNotBlank()) {
                     Text(
                         "Customer: ${scanned.customerName.ifBlank { profile.name }} (${scanned.customerId.ifBlank { profile.employeeId }})",
@@ -662,17 +600,6 @@ fun ScannedQrTicketResultDialog(
                     Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Raise Ticket in App (2 Photos)", fontWeight = FontWeight.Bold)
-                }
-                if (scanned.isMailtoUrl && scanned.rawPayload.lowercase(Locale.US).startsWith("mailto:")) {
-                    Button(
-                        onClick = { launchMailTicketIntent(context, scanned.rawPayload, onFeedback) },
-                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("scanned_qr_open_mail_button")
-                    ) {
-                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open Email App & Send", fontWeight = FontWeight.Bold)
-                    }
                 }
                 if (waUrl.isNotBlank()) {
                     Button(

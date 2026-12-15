@@ -32,10 +32,28 @@ object DomainAppLinkRouter {
     const val PRIMARY_HTTPS_URL = "https://www.anamnetworks.com"
     const val PUBLIC_TICKETS_URL = "https://tickets.anamnetworks.com"
     const val CUSTOMER_PORTAL_URL = "https://tickets.anamnetworks.com/customer.html"
+    const val CUSTOMER_WEB_TICKET_URL = "https://tickets.anamnetworks.com/customer.html?view=raise"
+    const val CUSTOMER_TICKET_STATUS_QR_URL = "https://tickets.anamnetworks.com/customer.html?view=status"
     const val APK_PORTAL_URL = "https://www.anamnetworks.com/apk"
     const val APK_DOWNLOAD_URL = "https://www.anamnetworks.com/apk/highway-eye.apk"
     const val ASSET_LINKS_URL = "https://www.anamnetworks.com/.well-known/assetlinks.json"
     const val CUSTOM_SCHEME_URL = "highwayeye://app"
+
+    fun buildCustomerStatusCheckQrUrl(
+        ticketNumber: String = "",
+        customerQrUrl: String = ""
+    ): String {
+        val cleanTid = ticketNumber.trim()
+        val cleanQr = customerQrUrl.trim()
+        val builder = Uri.parse(cleanQr.ifBlank { CUSTOMER_PORTAL_URL }).buildUpon()
+        if (!cleanQr.contains("view=", ignoreCase = true)) {
+            builder.appendQueryParameter("view", "status")
+        }
+        if (cleanTid.isNotBlank()) {
+            builder.appendQueryParameter("tid", cleanTid)
+        }
+        return builder.build().toString()
+    }
 
     fun resolveRouteFromIntent(intent: Intent?): String? {
         if (intent == null) return null
@@ -81,12 +99,6 @@ object DomainAppLinkRouter {
             }
         } else {
             uri.pathSegments.firstOrNull()?.lowercase(Locale.US).orEmpty()
-        }
-
-        val modeParam = uri.getQueryParameter("mode").orEmpty()
-        val oobCodeParam = uri.getQueryParameter("oobCode").orEmpty()
-        if (segment == "auth" || (modeParam.equals("signIn", ignoreCase = true) && oobCodeParam.isNotBlank())) {
-            return "EMAIL_LINK_AUTH"
         }
 
         val moduleParam = uri.getQueryParameter("module")?.uppercase(Locale.US).orEmpty()

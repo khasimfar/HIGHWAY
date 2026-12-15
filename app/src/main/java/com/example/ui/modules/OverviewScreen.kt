@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,14 +101,9 @@ fun OverviewScreen(
     onMarkAlertRead: (String) -> Unit = {},
     onTrackEmployeeLocation: (String) -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
-    onFeedback: (String) -> Unit = {},
-    supportEmail: String = "admin@anamnetworks.com",
-    mailTicketEnabled: Boolean = true,
-    onSaveAdminSupportEmail: ((String) -> Unit)? = null,
-    onSaveAdminMailSettings: ((String, Boolean, Boolean) -> Unit)? = null,
-    lastMailSyncAtMs: Long = 0L,
-    onSyncMailNow: (() -> Unit)? = null
+    onFeedback: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val role = profile.userRole
     val availableModules = when (role) {
         UserRole.ADMIN -> listOf(
@@ -173,7 +169,6 @@ fun OverviewScreen(
     }
     val todayKey = remember(nowMs) { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs)) }
     var showWhatsAppTicketQrDialog by remember { mutableStateOf(false) }
-    var showMailTicketQrDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
 
@@ -195,26 +190,6 @@ fun OverviewScreen(
         )
     }
 
-    if (showMailTicketQrDialog) {
-        MailTicketQrDialog(
-            profile = profile,
-            companyName = companyName,
-            defaultSupportEmail = supportEmail,
-            mailTicketEnabled = mailTicketEnabled,
-            onDismiss = { showMailTicketQrDialog = false },
-            onProceedToInAppTicket = { prefill ->
-                showMailTicketQrDialog = false
-                onRaiseTicketFromQrPrefill(prefill)
-            },
-            onOpenScanner = {
-                showMailTicketQrDialog = false
-                showQrScannerDialog = true
-            },
-            onSaveAdminSupportEmail = onSaveAdminSupportEmail,
-            onFeedback = onFeedback
-        )
-    }
-
     if (showQrScannerDialog) {
         CameraXQrScannerDialog(
             title = "Scan App, Customer or WhatsApp QR",
@@ -223,7 +198,10 @@ fun OverviewScreen(
             onScanned = { raw ->
                 showQrScannerDialog = false
                 val domainRoute = DomainAppLinkRouter.resolveRouteFromRawQr(raw)
-                if (domainRoute != null) {
+                if (domainRoute == "CUSTOMER_QR_PORTAL") {
+                    onFeedback("Opening Customer Web Ticket / Status Portal...")
+                    DomainAppLinkRouter.openUrlInBrowser(context, raw)
+                } else if (domainRoute != null) {
                     onFeedback("Opening ${raw.trim()}")
                     onNavigateRoute(domainRoute)
                 } else {
@@ -411,81 +389,6 @@ fun OverviewScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-            }
-
-            if (role == UserRole.ADMIN) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.fillMaxWidth().testTag("overview_admin_mail_option_card")
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Ticket Mail Option & Customer Mail QR", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    val syncSuffix = remember(lastMailSyncAtMs) {
-                                        if (lastMailSyncAtMs > 0L) {
-                                            " • Synced ${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(lastMailSyncAtMs))} (15s)"
-                                        } else {
-                                            " • Auto-syncs every 15s"
-                                        }
-                                    }
-                                    Text(
-                                        "Active Mail ID: ${supportEmail.ifBlank { "admin@anamnetworks.com" }}$syncSuffix",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (onSyncMailNow != null) {
-                                        IconButton(
-                                            onClick = onSyncMailNow,
-                                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("overview_sync_mail_now_button")
-                                        ) {
-                                            Icon(Icons.Default.Sync, contentDescription = "Sync Mail ID now", tint = NavyBlue)
-                                        }
-                                    }
-                                    StatusBadge(text = if (mailTicketEnabled) "MAIL ON" else "MAIL PAUSED")
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                FilledTonalButton(
-                                    onClick = { showMailTicketQrDialog = true },
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("overview_admin_mail_qr_button")
-                                ) {
-                                    Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Mail Ticket QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                OutlinedButton(
-                                    onClick = { onOpenModule(AppModule.COMPANY_OFFICES) },
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("overview_admin_mail_settings_button")
-                                ) {
-                                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Mail Option", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (mailTicketEnabled) {
-                item {
-                    OutlinedButton(
-                        onClick = { showMailTicketQrDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("overview_staff_mail_qr_button")
-                    ) {
-                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Customer Mail Ticket QR (${supportEmail.ifBlank { "admin@anamnetworks.com" }})", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1201,22 +1104,49 @@ fun OverviewScreen(
                                 Text("Scan QR", fontWeight = FontWeight.Bold)
                             }
                         }
-                        if (mailTicketEnabled) {
-                            OutlinedButton(
-                                onClick = { showMailTicketQrDialog = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("customer_mail_qr_ticket_button")
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().testTag("overview_web_ticket_status_qr_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Customer Web Ticket & Ticket Status QR",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyBlue
+                        )
+                        Text(
+                            text = "Open the web ticket form or check your live ticket status via Mobile OTP & QR.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    DomainAppLinkRouter.openUrlInBrowser(context, DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL)
+                                        .onFailure { onFeedback(it.message ?: "Unable to open browser.") }
+                                },
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("overview_web_ticket_portal_button")
                             ) {
-                                Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "Mail Ticket QR (${supportEmail.ifBlank { "admin@anamnetworks.com" }})",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text("Web Ticket", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    DomainAppLinkRouter.openUrlInBrowser(context, DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL)
+                                        .onFailure { onFeedback(it.message ?: "Unable to open browser.") }
+                                },
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("overview_ticket_status_portal_button")
+                            ) {
+                                Text("Check Status", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

@@ -6,14 +6,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.*
@@ -29,18 +26,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.DomainAppLinkRouter
 import com.example.data.HighwayEyeRepository
-import com.example.data.PendingEmailLinkStore
 import com.example.data.UserRole
 import com.example.data.attemptAutoSignIn
-import com.example.data.completeEmailLinkSignIn
 import com.example.data.onGoogleSignInClicked
-import com.example.data.sendEmailSignInLink
 import com.example.ui.theme.IndianGreen
 import com.example.ui.theme.IndianWhite
 import com.example.ui.theme.NavyBlue
@@ -51,8 +44,6 @@ import com.example.ui.theme.TricolourAccentBar
 fun AuthScreen(
     selectedRole: UserRole,
     onRoleSelected: (UserRole) -> Unit,
-    pendingEmailSignInLink: String? = null,
-    onConsumeEmailSignInLink: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -61,51 +52,15 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var mailInfoMessage by remember { mutableStateOf<String?>(null) }
-    var mailLoginEmail by remember {
-        mutableStateOf(PendingEmailLinkStore.getPendingEmail(context))
-    }
-    var showPasteLinkField by remember { mutableStateOf(false) }
-    var pastedEmailLink by remember { mutableStateOf("") }
-
-    LaunchedEffect(pendingEmailSignInLink) {
-        val incomingLink = pendingEmailSignInLink?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        isLoading = true
-        errorMessage = null
-        completeEmailLinkSignIn(
-            context = context,
-            emailLink = incomingLink,
-            emailOverride = mailLoginEmail,
-            scope = scope,
-            onAuthSuccess = {
-                isLoading = false
-                onConsumeEmailSignInLink()
-                onAuthSuccess()
-            },
-            onNeedsEmail = {
-                isLoading = false
-                pastedEmailLink = incomingLink
-                showPasteLinkField = true
-                mailInfoMessage = "Confirm your email address above and tap Complete Mail Login."
-            },
-            onAuthError = { msg ->
-                isLoading = false
-                onConsumeEmailSignInLink()
-                errorMessage = msg
-            }
-        )
-    }
 
     LaunchedEffect(Unit) {
-        if (pendingEmailSignInLink.isNullOrBlank()) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = onAuthSuccess,
-                onUnauthenticated = { /* Interactive sign-in available below */ }
-            )
-        }
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = onAuthSuccess,
+            onUnauthenticated = { /* Interactive sign-in available below */ }
+        )
     }
 
     Scaffold(
@@ -233,11 +188,11 @@ fun AuthScreen(
 
                         val helperText = when (selectedRole) {
                             UserRole.ADMIN ->
-                                "Primary administrator (${HighwayEyeRepository.PRIMARY_ADMIN_EMAIL}) signs in with Google or Mail Link to manage field staff, maps & email tickets."
+                                "Primary administrator (${HighwayEyeRepository.PRIMARY_ADMIN_EMAIL}) signs in with Google to manage field staff, maps & service tickets."
                             UserRole.STAFF ->
                                 "Staff login uses Admin-authorized @gmail.com IDs and unlocks attendance, field maps & service ticket alerts."
                             UserRole.CUSTOMER ->
-                                "Customers sign in with Google or Mail ID to raise tickets, merge emailed complaints into Service Tickets, and track technicians live."
+                                "Customers sign in with Google (or scan their Customer QR for Mobile OTP) to raise tickets and track technicians live."
                         }
 
                         Surface(
@@ -323,152 +278,6 @@ fun AuthScreen(
                                     text = stringResource(R.string.sign_in_with_google),
                                     style = MaterialTheme.typography.labelLarge
                                 )
-                            }
-                        }
-
-                        HorizontalDivider()
-
-                        Text(
-                            text = stringResource(R.string.mail_login_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Sign in using your registered Email ID to automatically merge emailed complaints into your Service Tickets.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        OutlinedTextField(
-                            value = mailLoginEmail,
-                            onValueChange = {
-                                mailLoginEmail = it
-                                errorMessage = null
-                            },
-                            label = { Text(stringResource(R.string.mail_login_email_label)) },
-                            placeholder = { Text("customer@example.com") },
-                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("mail_login_email_input")
-                        )
-
-                        if (mailInfoMessage != null) {
-                            Surface(
-                                color = IndianGreen.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.MarkEmailRead,
-                                        contentDescription = null,
-                                        tint = IndianGreen,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = mailInfoMessage ?: "",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = IndianGreen
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                isLoading = true
-                                errorMessage = null
-                                mailInfoMessage = null
-                                sendEmailSignInLink(
-                                    context = context,
-                                    email = mailLoginEmail,
-                                    scope = scope,
-                                    onSent = { clean ->
-                                        isLoading = false
-                                        mailLoginEmail = clean
-                                        showPasteLinkField = true
-                                        mailInfoMessage = "Login link sent to $clean. Tap the link in your inbox or paste it below."
-                                    },
-                                    onError = { msg ->
-                                        isLoading = false
-                                        errorMessage = msg
-                                    }
-                                )
-                            },
-                            enabled = !isLoading,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("send_mail_login_link_button")
-                        ) {
-                            Icon(Icons.Default.Email, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.send_mail_login_link))
-                        }
-
-                        if (showPasteLinkField) {
-                            OutlinedTextField(
-                                value = pastedEmailLink,
-                                onValueChange = { pastedEmailLink = it },
-                                label = { Text("Paste Mail Login Link (optional)") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("mail_login_link_input")
-                            )
-                            Button(
-                                onClick = {
-                                    isLoading = true
-                                    errorMessage = null
-                                    completeEmailLinkSignIn(
-                                        context = context,
-                                        emailLink = pastedEmailLink,
-                                        emailOverride = mailLoginEmail,
-                                        scope = scope,
-                                        onAuthSuccess = {
-                                            isLoading = false
-                                            onConsumeEmailSignInLink()
-                                            onAuthSuccess()
-                                        },
-                                        onNeedsEmail = {
-                                            isLoading = false
-                                            errorMessage = "Enter the same email address you used to request the login link."
-                                        },
-                                        onAuthError = { msg ->
-                                            isLoading = false
-                                            errorMessage = msg
-                                        }
-                                    )
-                                },
-                                enabled = !isLoading && pastedEmailLink.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = IndianGreen,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("complete_mail_login_button")
-                            ) {
-                                Text(stringResource(R.string.complete_mail_login))
-                            }
-                        } else {
-                            TextButton(
-                                onClick = { showPasteLinkField = true },
-                                modifier = Modifier
-                                    .align(Alignment.End)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("toggle_paste_mail_link_button")
-                            ) {
-                                Text("Already have a Mail Login link?")
                             }
                         }
                     }

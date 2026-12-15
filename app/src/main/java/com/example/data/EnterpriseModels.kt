@@ -55,9 +55,6 @@ data class CompanyConfig(
     val anpId: String = "",
     val railwireApiAuthorized: Boolean = false,
     val whatsappSupportPhone: String = "",
-    val supportEmail: String = "admin@anamnetworks.com",
-    val mailTicketEnabled: Boolean = true,
-    val customerConfirmationMailEnabled: Boolean = true,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -5,6 +5,9 @@
       "rules": "firestore.rules"
     }
   ],
+  "storage": {
+    "rules": "storage.rules"
+  },
   "hosting": {
     "public": "public",
     "ignore": [
@@ -71,10 +74,6 @@
       {
         "source": "/customer",
         "destination": "/customer.html"
-      },
-      {
-        "source": "/auth/email-link",
-        "destination": "/index.html"
       }
     ]
   },

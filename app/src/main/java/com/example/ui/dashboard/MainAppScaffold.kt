@@ -417,7 +417,6 @@ private fun AuthenticatedWorkspace(
     var focusedStaffUid by remember { mutableStateOf<String?>(null) }
     var pendingQrTicketPrefill by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
-    val mailSyncStatus by smartViewModel.mailSyncStatus.collectAsStateWithLifecycle()
     val speedAlertPolicy by viewModel.speedAlertPolicyState.collectAsStateWithLifecycle()
 
     val onTrackEmployeeLocation: (String) -> Unit = { uid ->
@@ -439,6 +438,7 @@ private fun AuthenticatedWorkspace(
             "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
             "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
             "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
+            "CUSTOMER_QR_PORTAL" -> activeModule = AppModule.QR_ACCESS
             "QR_ACCESS" -> activeModule = AppModule.QR_ACCESS
             "OFFLINE_MAPS" -> activeModule = AppModule.OFFLINE_MAPS
             "MAP" -> {
@@ -795,15 +795,6 @@ private fun AuthenticatedWorkspace(
                                         },
                                         onNavigateRoute = navigateByRoute,
                                         onFeedback = onLocalFeedback,
-                                        supportEmail = companyConfig.supportEmail,
-                                        mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                        onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                                            smartViewModel.saveMailNotificationSettings(
-                                                supportEmail = newEmail,
-                                                mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                                customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                                            )
-                                        } else null,
                                         customerQrDirectory = custQrDir,
                                         generatedCustomerPortalQr = genCustQr,
                                         isCustomerQrBusy = custQrBusy,
@@ -854,19 +845,7 @@ private fun AuthenticatedWorkspace(
                                     onMarkAlertRead = smartViewModel::markNotificationRead,
                                     onTrackEmployeeLocation = onTrackEmployeeLocation,
                                     onNavigateRoute = navigateByRoute,
-                                    onFeedback = onLocalFeedback,
-                                    supportEmail = companyConfig.supportEmail,
-                                    mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                    onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                                        smartViewModel.saveMailNotificationSettings(
-                                            supportEmail = newEmail,
-                                            mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                            customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                                        )
-                                    } else null,
-                                    onSaveAdminMailSettings = if (profile.userRole == UserRole.ADMIN) smartViewModel::saveMailNotificationSettings else null,
-                                    lastMailSyncAtMs = mailSyncStatus.lastSyncedAtMs,
-                                    onSyncMailNow = smartViewModel::syncMailIdNow
+                                    onFeedback = onLocalFeedback
                                 )
                                 MainTab.MAP -> FieldMapScreen(
                                     fiberCuts = fiberCuts,
@@ -918,15 +897,6 @@ private fun AuthenticatedWorkspace(
                                         },
                                         onNavigateRoute = navigateByRoute,
                                         onFeedback = onLocalFeedback,
-                                        supportEmail = companyConfig.supportEmail,
-                                        mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                        onSaveAdminSupportEmail = if (profile.userRole == UserRole.ADMIN) { newEmail ->
-                                            smartViewModel.saveMailNotificationSettings(
-                                                supportEmail = newEmail,
-                                                mailTicketEnabled = companyConfig.mailTicketEnabled,
-                                                customerConfirmationMailEnabled = companyConfig.customerConfirmationMailEnabled
-                                            )
-                                        } else null,
                                         customerQrDirectory = custQrDir,
                                         generatedCustomerPortalQr = genCustQr,
                                         isCustomerQrBusy = custQrBusy,
