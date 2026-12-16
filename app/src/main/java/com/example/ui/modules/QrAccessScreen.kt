@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Logout
@@ -265,6 +267,149 @@ fun QrAccessScreen(
             }
         }
 
+        var customerWebQrMode by remember { mutableStateOf("raise") }
+        val customerWebQrUrl = if (customerWebQrMode == "status") {
+            DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL
+        } else {
+            DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL
+        }
+        val customerWebQrHeading = if (customerWebQrMode == "status") {
+            "Customer Ticket Status Check QR Code"
+        } else {
+            "Customer Web Ticket QR Code"
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("customer_web_ticket_status_qr_card")
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = NavyBlue)
+                    Text(
+                        "Customer Web Ticket & Status QR",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyBlue
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = customerWebQrMode == "raise",
+                        onClick = { customerWebQrMode = "raise" },
+                        label = { Text("Web Ticket QR") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("qr_chip_customer_web_ticket")
+                    )
+                    FilterChip(
+                        selected = customerWebQrMode == "status",
+                        onClick = { customerWebQrMode = "status" },
+                        label = { Text("Status Check QR") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("qr_chip_ticket_status_check")
+                    )
+                }
+                QrCodeImage(content = customerWebQrUrl, sizeDp = 176.dp)
+                Text(
+                    text = customerWebQrHeading,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = NavyBlue
+                )
+                Text(
+                    text = customerWebQrUrl,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = IndianGreen,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            DomainAppLinkRouter.openUrlInBrowser(context, customerWebQrUrl)
+                                .onFailure { onFeedback(it.message ?: "Unable to open portal.") }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("qr_open_web_ticket_portal_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Web")
+                    }
+                    Button(
+                        onClick = { showLiveQrScanner = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan QR")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = {
+                            DomainAppLinkRouter.exportDomainQrPngToCache(
+                                context = context,
+                                url = customerWebQrUrl,
+                                title = "HIGHWAY EYE • $customerWebQrHeading"
+                            ).onSuccess { png ->
+                                DomainAppLinkRouter.shareFileViaChooser(
+                                    context = context,
+                                    file = png,
+                                    mimeType = "image/png",
+                                    subject = "$customerWebQrHeading: $customerWebQrUrl"
+                                )
+                            }.onFailure { onFeedback(it.message ?: "Unable to export PNG.") }
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share PNG")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            DomainAppLinkRouter.exportDomainQrPdfPoster(
+                                context = context,
+                                url = customerWebQrUrl,
+                                title = "HIGHWAY EYE • $customerWebQrHeading"
+                            ).onSuccess { pdf ->
+                                DomainAppLinkRouter.shareFileViaChooser(
+                                    context = context,
+                                    file = pdf,
+                                    mimeType = "application/pdf",
+                                    subject = "Print $customerWebQrHeading"
+                                )
+                            }.onFailure { onFeedback(it.message ?: "Unable to export PDF.") }
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Print PDF")
+                    }
+                }
+            }
+        }
+
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -458,6 +603,17 @@ fun QrAccessScreen(
                     }
 
                     generatedCustomerPortalQr?.takeIf { it.qrUrl.isNotBlank() }?.let { qr ->
+                        var previewMode by remember(qr.qrUrl) { mutableStateOf("raise") }
+                        val activePreviewUrl = if (previewMode == "status") {
+                            DomainAppLinkRouter.buildCustomerStatusCheckQrUrl(customerQrUrl = qr.qrUrl)
+                        } else {
+                            qr.qrUrl
+                        }
+                        val previewTitle = if (previewMode == "status") {
+                            "HIGHWAY EYE • ${qr.name} (${qr.customerId}) STATUS QR"
+                        } else {
+                            "HIGHWAY EYE • ${qr.name} (${qr.customerId})"
+                        }
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -469,20 +625,34 @@ fun QrAccessScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = IndianGreen
                             )
-                            QrCodeImage(content = qr.qrUrl, sizeDp = 180.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FilterChip(
+                                    selected = previewMode == "raise",
+                                    onClick = { previewMode = "raise" },
+                                    label = { Text("Web Ticket QR") },
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                                )
+                                FilterChip(
+                                    selected = previewMode == "status",
+                                    onClick = { previewMode = "status" },
+                                    label = { Text("Status Check QR") },
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                                )
+                            }
+                            QrCodeImage(content = activePreviewUrl, sizeDp = 180.dp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 FilledTonalButton(
                                     onClick = {
                                         DomainAppLinkRouter.exportDomainQrPngToCache(
                                             context = context,
-                                            url = qr.qrUrl,
-                                            title = "HIGHWAY EYE • ${qr.name}"
+                                            url = activePreviewUrl,
+                                            title = previewTitle
                                         ).onSuccess { png ->
                                             DomainAppLinkRouter.shareFileViaChooser(
                                                 context = context,
                                                 file = png,
                                                 mimeType = "image/png",
-                                                subject = "Customer Portal QR - ${qr.name} (${qr.customerId})"
+                                                subject = "$previewTitle - $activePreviewUrl"
                                             )
                                         }.onFailure { onFeedback(it.message ?: "Unable to export PNG.") }
                                     },
@@ -494,8 +664,8 @@ fun QrAccessScreen(
                                     onClick = {
                                         DomainAppLinkRouter.exportDomainQrPdfPoster(
                                             context = context,
-                                            url = qr.qrUrl,
-                                            title = "HIGHWAY EYE • ${qr.name} (${qr.customerId})"
+                                            url = activePreviewUrl,
+                                            title = previewTitle
                                         ).onSuccess { pdf ->
                                             DomainAppLinkRouter.shareFileViaChooser(
                                                 context = context,

@@ -389,7 +389,13 @@ fun DomainAccessScreen(
                                     },
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("test_route_${shortcut.chipTag}")
+                                        .testTag(
+                                            if (shortcut.routeKey == "CUSTOMER_QR_PORTAL") {
+                                                "test_route_${shortcut.chipTag}"
+                                            } else {
+                                                "test_route_${shortcut.routeKey.lowercase()}"
+                                            }
+                                        )
                                 ) {
                                     Text("Open")
                                 }
