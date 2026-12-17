@@ -344,7 +344,8 @@ class SmartOperationsViewModel(
         latitude: Double,
         longitude: Double,
         preferredAppointmentTime: String,
-        aiCallConsent: Boolean
+        aiCallConsent: Boolean,
+        priority: String = TicketPriority.MEDIUM.value
     ) {
         val profile = _activeProfile.value ?: return
         viewModelScope.launch {
@@ -362,7 +363,8 @@ class SmartOperationsViewModel(
                 latitude = latitude,
                 longitude = longitude,
                 preferredAppointmentTime = preferredAppointmentTime,
-                aiCallConsent = aiCallConsent
+                aiCallConsent = aiCallConsent,
+                priority = priority
             ).onSuccess { ticketNo ->
                 _lastCreatedTicketConfirmation.value = CreatedTicketConfirmation(
                     ticketNumber = ticketNo,

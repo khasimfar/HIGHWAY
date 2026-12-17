@@ -3395,3 +3395,198 @@ test("Customer QR Portal security: isolates customer records, blocks qrTokenHash
   await assertFails(cust1Db.collection("qr_rate_limits").doc("rl_1").set({ count: 1 }));
 });
 
+test("Web Portal & Android Self-Ticket Generation: Customer, Staff, and Phone-only users create and claim tickets cleanly", async () => {
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: STAFF_EMAIL, email_verified: true })
+    .firestore();
+  const custDb = testEnv
+    .authenticatedContext(CUSTOMER_UID, { email: CUSTOMER_EMAIL, email_verified: true })
+    .firestore();
+  const phoneCustUid = "phone_web_cust_01";
+  const phoneCustDb = testEnv
+    .authenticatedContext(phoneCustUid, { phone_number: "+919811122233" })
+    .firestore();
+  const ts = nowPast();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set({
+      userId: STAFF_UID,
+      name: "Ravi Kumar",
+      email: STAFF_EMAIL,
+      phone: "9876543210",
+      role: "STAFF",
+      active: true,
+      employeeId: "EMP-101",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    // Pre-existing Admin QR customer directory doc for CUSTOMER_UID (must not block repeat tickets)
+    await db.collection("customers").doc(CUSTOMER_UID).set({
+      userId: CUSTOMER_UID,
+      customerCode: "CUST-100",
+      name: "Anil Sharma",
+      phone: "+919876543210",
+      address: "Plot 1",
+      planName: "Fiber 100",
+      aiCallConsent: true,
+      aiOptOut: false,
+      preferredLanguage: "English / Hindi",
+      qrTokenHash: "c".repeat(64),
+      qrStatus: "ACTIVE",
+      qrIssuedBy: ADMIN_UID,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Phone-only customer visiting web portal can create users/{uid} even with empty email
+  await assertSucceeds(
+    phoneCustDb.collection("users").doc(phoneCustUid).set({
+      userId: phoneCustUid,
+      name: "Customer 2233",
+      email: "",
+      phone: "+919811122233",
+      role: "CUSTOMER",
+      active: true,
+      employeeId: "CUST-PHONE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Exact public/app.js Web Portal ticket payload (Customer & Staff)
+  const webPayloadBase = {
+    ticketNumber: "HEN-2026-0001",
+    customerId: "CUST-003",
+    customerName: "Anil Sharma",
+    customerMobile: "9876543210",
+    address: "NH-44 Toll Plaza",
+    category: "New CCTV Installation",
+    description: "Install 4 IP cameras at gate",
+    photoUri1: "",
+    photoUri2: "",
+    photoUrls: [],
+    latitude: 28.6139,
+    longitude: 77.209,
+    preferredAppointmentTime: "As soon as possible",
+    assignedStaffUid: "",
+    assignedStaffName: "",
+    priority: "URGENT",
+    status: "NEW",
+    aiCallConsent: false,
+    aiOptOut: false,
+    aiConfirmationStatus: "PENDING",
+    arrivalNotified: false,
+    dailyWorkPhotoUris: [],
+    dailyWorkLogs: [],
+    dailyWorkNotes: "",
+    completionNotes: "",
+    completionPhotoUri1: "",
+    completionPhotoUri2: "",
+    customerSignatureData: "",
+    completedAtMs: 0,
+    reopenCount: 0,
+    pdfSharedWithCustomer: false,
+    railwireTicketId: "",
+    railwireSyncStatus: "NOT_CONNECTED",
+    sourceChannel: "WEB_PORTAL",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(
+    custDb.collection("app_settings").doc("ticket_counter").set({
+      nextNumber: 1,
+      updatedBy: CUSTOMER_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    custDb.collection("service_tickets").doc("web_cust_tkt_1").set({
+      ...webPayloadBase,
+      customerUid: CUSTOMER_UID,
+      customerEmail: CUSTOMER_EMAIL,
+      createdBy: CUSTOMER_UID,
+    })
+  );
+  await assertSucceeds(
+    phoneCustDb.collection("service_tickets").doc("web_phone_tkt_1").set({
+      ...webPayloadBase,
+      ticketNumber: "HEN-2026-0002",
+      customerUid: phoneCustUid,
+      createdBy: phoneCustUid,
+    })
+  );
+
+  // 3. Exact Android CustomerServiceRepository Staff self/on-site ticket payload
+  await assertSucceeds(
+    staffDb.collection("service_tickets").doc("android_staff_self_tkt").set({
+      ...webPayloadBase,
+      ticketNumber: "HEN-2026-00003",
+      customerUid: STAFF_UID,
+      customerId: "ONSITE-EMP-101",
+      customerEmail: "walkin@gmail.com",
+      photoUri1: "/files/p1.jpg",
+      photoUri2: "/files/p2.jpg",
+      beforePhotoUri1: "",
+      beforePhotoUri2: "",
+      status: "AVAILABLE",
+      aiCallConsent: true,
+      completionPhotoUris: [],
+      adminApprovalStatus: "PENDING",
+      adminApprovedBy: "",
+      railwireLastSyncMs: 0,
+      railwireError: "",
+      sourceChannel: "APK",
+      whatsappSenderPhone: "",
+      whatsappMessageId: "",
+      createdBy: STAFF_UID,
+    })
+  );
+
+  // 4. Staff can self-claim available ticket
+  await assertSucceeds(
+    staffDb.collection("service_tickets").doc("web_cust_tkt_1").update({
+      assignedStaffUid: STAFF_UID,
+      assignedStaffName: "Ravi Kumar",
+      status: "ASSIGNED",
+      updatedAt: ts,
+    })
+  );
+
+  // 5. Legacy tickets collection: Staff & Customer can create self/unassigned ticket and Staff can claim
+  await assertSucceeds(
+    staffDb.collection("tickets").doc("legacy_self_1").set({
+      customerId: STAFF_UID,
+      customerName: "Ravi Kumar",
+      employeeId: "",
+      assigneeName: "",
+      category: "FIBER_CUT",
+      title: "Self-reported Fiber Cut",
+      description: "Line snapped near pole 12",
+      locationLabel: "Pole 12 NH-44",
+      latitude: 28.61,
+      longitude: 77.20,
+      priority: "URGENT",
+      status: "PENDING",
+      photoUri1: "/files/1.jpg",
+      photoUri2: "/files/2.jpg",
+      completionPhotoUris: [],
+      createdBy: STAFF_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("tickets").doc("legacy_self_1").update({
+      employeeId: STAFF_UID,
+      assigneeName: "Ravi Kumar",
+      status: "IN_PROGRESS",
+      updatedAt: ts,
+    })
+  );
+});
+
+

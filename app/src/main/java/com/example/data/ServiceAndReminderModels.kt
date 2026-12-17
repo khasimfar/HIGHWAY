@@ -105,6 +105,25 @@ enum class CustomerServiceCategory(val label: String) {
     }
 }
 
+enum class TicketPriority(val value: String, val label: String) {
+    LOW("LOW", "Low"),
+    MEDIUM("MEDIUM", "Medium"),
+    HIGH("HIGH", "High"),
+    URGENT("URGENT", "Urgent");
+
+    companion object {
+        fun normalize(raw: String?): TicketPriority {
+            return when (raw?.trim()?.uppercase()) {
+                "LOW" -> LOW
+                "MEDIUM", "NORMAL" -> MEDIUM
+                "HIGH" -> HIGH
+                "URGENT", "CRITICAL" -> URGENT
+                else -> MEDIUM
+            }
+        }
+    }
+}
+
 enum class SatisfactionOption(val code: Int, val label: String, val triggersReopen: Boolean) {
     FULLY_SATISFIED(1, "1 - Fully satisfied", false),
     PARTIALLY_SATISFIED(2, "2 - Partially satisfied", false),
@@ -259,7 +278,10 @@ data class CustomerServiceTicket(
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isUrgentTicket(): Boolean =
+        priority.equals("URGENT", ignoreCase = true) || status.equals("URGENT", ignoreCase = true)
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -368,7 +368,7 @@ class OdometerBackgroundServiceTest {
                     hasActiveCheckIn = true,
                     aiState = UiState.Loading,
                     isBusy = false,
-                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onAssignTicket = { _, _, _ -> },
                     onNotifyArrival = {},
                     onCompleteTicket = { _, _, _, _, _ -> },
@@ -389,6 +389,10 @@ class OdometerBackgroundServiceTest {
             .performScrollToNode(hasTestTag("service_ticket_customer_name_input"))
         composeRule.onNodeWithText("Raise On-Site Service Ticket").assertIsDisplayed()
         composeRule.onNodeWithTag("service_ticket_customer_name_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_LOW").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_MEDIUM").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_HIGH").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_URGENT").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("submit_service_ticket_button").performScrollTo().assertIsDisplayed()
     }
 

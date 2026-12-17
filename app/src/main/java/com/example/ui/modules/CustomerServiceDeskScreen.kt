@@ -103,7 +103,8 @@ fun CustomerServiceDeskScreen(
         lat: Double,
         lng: Double,
         preferredAppointmentTime: String,
-        aiCallConsent: Boolean
+        aiCallConsent: Boolean,
+        priority: String
     ) -> Unit,
     onAssignTicket: (CustomerServiceTicket, UserProfile, String) -> Unit,
     onClaimTicket: (CustomerServiceTicket) -> Unit = {},
@@ -163,6 +164,7 @@ fun CustomerServiceDeskScreen(
     var lng by remember { mutableDoubleStateOf(0.0) }
     var gpsCaptured by remember { mutableStateOf(false) }
     var preferredTime by remember { mutableStateOf("Today 10:00 AM - 01:00 PM") }
+    var selectedPriority by remember { mutableStateOf(TicketPriority.MEDIUM) }
     var aiConsent by remember { mutableStateOf(true) }
 
     var activeAiDialog by remember { mutableStateOf<Pair<CustomerServiceTicket, String>?>(null) }
@@ -795,6 +797,71 @@ fun CustomerServiceDeskScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Priority *",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = NavyBlue
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TicketPriority.entries.forEach { prio ->
+                                    val isSelected = selectedPriority == prio
+                                    val selectedBg = when (prio) {
+                                        TicketPriority.URGENT -> StatusRed
+                                        TicketPriority.HIGH -> Saffron
+                                        TicketPriority.MEDIUM -> NavyBlue
+                                        TicketPriority.LOW -> IndianGreen
+                                    }
+                                    val selectedFg = when (prio) {
+                                        TicketPriority.HIGH -> NavyBlue
+                                        else -> IndianWhite
+                                    }
+                                    val borderStrokeColor = if (prio == TicketPriority.URGENT) StatusRed else OutlineLight
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { selectedPriority = prio },
+                                        leadingIcon = if (prio == TicketPriority.URGENT) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.PriorityHigh,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (isSelected) selectedFg else StatusRed
+                                                )
+                                            }
+                                        } else null,
+                                        label = {
+                                            Text(
+                                                text = prio.label,
+                                                fontWeight = if (isSelected || prio == TicketPriority.URGENT) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = selectedBg,
+                                            selectedLabelColor = selectedFg,
+                                            containerColor = if (prio == TicketPriority.URGENT) StatusRedContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+                                            labelColor = if (prio == TicketPriority.URGENT) StatusRed else MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = isSelected,
+                                            borderColor = borderStrokeColor,
+                                            selectedBorderColor = selectedBg
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("service_ticket_priority_${prio.value}")
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             "Mandatory proof: 2 live CameraX photos (Gallery option disabled) + live GPS location.",
                             style = MaterialTheme.typography.labelMedium,
@@ -847,44 +914,66 @@ fun CustomerServiceDeskScreen(
                             )
                         }
 
-                        val readyToSubmit = !isBusy &&
-                            address.trim().length >= 2 &&
-                            description.trim().length >= 3 &&
-                            photoUri1.isNotBlank() &&
-                            photoUri2.isNotBlank() &&
-                            gpsCaptured &&
-                            (lat != 0.0 || lng != 0.0)
+                        val missingHints = buildList {
+                            if (address.trim().length < 2) add("Address")
+                            if (description.trim().length < 3) add("Description (3+ chars)")
+                            if (photoUri1.isBlank()) add("Photo #1")
+                            if (photoUri2.isBlank()) add("Photo #2")
+                            if (!gpsCaptured || (lat == 0.0 && lng == 0.0)) add("Live GPS")
+                        }
+                        if (missingHints.isNotEmpty()) {
+                            Text(
+                                text = "Required to generate ticket: ${missingHints.joinToString(" • ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
 
                         Button(
                             onClick = {
-                                onCreateTicket(
-                                    customerName.ifBlank { profile.name },
-                                    customerId.ifBlank {
-                                        if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
-                                    },
-                                    customerMobile,
-                                    address,
-                                    selectedCategory.label,
-                                    description,
-                                    photoUri1,
-                                    photoUri2,
-                                    lat,
-                                    lng,
-                                    preferredTime,
-                                    aiConsent
-                                )
-                                description = ""
-                                photoUri1 = ""
-                                photoUri2 = ""
-                                lat = 0.0
-                                lng = 0.0
-                                gpsCaptured = false
-                                showCreate = false
+                                when {
+                                    address.trim().length < 2 ->
+                                        onFeedback("Enter the service address (at least 2 characters).")
+                                    description.trim().length < 3 ->
+                                        onFeedback("Enter a problem description (at least 3 characters).")
+                                    photoUri1.isBlank() || photoUri2.isBlank() ->
+                                        onFeedback("Capture 2 live CameraX photos before generating the ticket.")
+                                    !gpsCaptured || (lat == 0.0 && lng == 0.0) ->
+                                        onFeedback("Tap 'Capture GPS *' to lock live location before generating the ticket.")
+                                    else -> {
+                                        onCreateTicket(
+                                            customerName.ifBlank { profile.name }.ifBlank { "Walk-in Customer" },
+                                            customerId.ifBlank {
+                                                if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
+                                            },
+                                            customerMobile,
+                                            address,
+                                            selectedCategory.label,
+                                            description,
+                                            photoUri1,
+                                            photoUri2,
+                                            lat,
+                                            lng,
+                                            preferredTime,
+                                            aiConsent,
+                                            selectedPriority.value
+                                        )
+                                        description = ""
+                                        photoUri1 = ""
+                                        photoUri2 = ""
+                                        lat = 0.0
+                                        lng = 0.0
+                                        gpsCaptured = false
+                                        selectedPriority = TicketPriority.MEDIUM
+                                        showCreate = false
+                                    }
+                                }
                             },
-                            enabled = readyToSubmit,
+                            enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("submit_service_ticket_button")
                         ) {
-                            Text("Generate Ticket & Submit")
+                            Text(if (isBusy) "Generating Ticket..." else "Generate Ticket & Submit")
                         }
                     }
                 }
@@ -902,6 +991,7 @@ fun CustomerServiceDeskScreen(
         } else {
             items(serviceTickets, key = { it.id }) { ticket ->
                 val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE", "OPEN")
+                val isUrgent = ticket.isUrgentTicket()
                 val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
                 val hasPhotosOrSignature = attachedPhotos.isNotEmpty() || ticket.customerSignatureData.isNotBlank()
                 val canDownloadPdf = when {
@@ -911,14 +1001,55 @@ fun CustomerServiceDeskScreen(
                     else -> false
                 }
 
-                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isUrgent) StatusRedContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+                    ),
+                    border = if (isUrgent) BorderStroke(2.dp, StatusRed) else null,
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (isUrgent) 4.dp else 1.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("service_ticket_card_${ticket.ticketNumber}")
+                ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isUrgent) {
+                            Surface(
+                                color = StatusRed,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("urgent_ticket_highlight_${ticket.ticketNumber}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PriorityHigh,
+                                        contentDescription = "Urgent priority ticket",
+                                        tint = IndianWhite,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "URGENT PRIORITY • IMMEDIATE ACTION",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = IndianWhite
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(ticket.ticketNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyBlue)
+                            Text(
+                                text = ticket.ticketNumber,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isUrgent) StatusRed else NavyBlue
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (ticket.sourceChannel != "APK") {
                                     StatusBadge(text = "VIA ${ticket.sourceChannel}")

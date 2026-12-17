@@ -17,6 +17,7 @@ import {
   maskPhoneNumber,
   normalizeIndianPhone,
   normalizePortalCategory,
+  normalizePortalPriority,
   parseMandatoryGpsCoordinates,
   phonesMatch,
   sanitizePhotoDataUrls,
@@ -670,10 +671,7 @@ export const submitCustomerPortalTicket = onCall(
       photoUrls.push(`portal_photo/${photoRef.id}`);
     }
 
-    const priority =
-      category === "Fiber Cable Damage" || category === "Cameras Problem" || category === "Internet Problem"
-        ? "HIGH"
-        : "NORMAL";
+    const priority = normalizePortalPriority(payload.priority);
     const nowMs = Date.now();
     const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${coords.latitude},${coords.longitude}`;
     const gpsSummary = `GPS: ${coords.latitude}, ${coords.longitude}`;
@@ -734,13 +732,14 @@ export const submitCustomerPortalTicket = onCall(
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    const urgentPrefix = priority === "URGENT" ? "[URGENT] " : "";
     await db.collection("customer_notifications").add({
       targetUid: "ADMIN_BROADCAST",
       targetRole: "ADMIN",
       ticketId: ticketRef.id,
       ticketNumber,
-      title: `New Customer Ticket (${ticketNumber})`,
-      message: `${customerName} raised ${category} (${address}) • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
+      title: `${urgentPrefix}New Customer Ticket (${ticketNumber})`,
+      message: `${customerName} raised ${category} (${priority}) (${address}) • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
       type: "TICKET_NEW",
       read: false,
       createdBy: "CLOUD_FUNCTION",
@@ -753,8 +752,8 @@ export const submitCustomerPortalTicket = onCall(
       targetRole: "STAFF",
       ticketId: ticketRef.id,
       ticketNumber,
-      title: `Navigate Customer ${ticketNumber} (${category})`.slice(0, 120),
-      message: `${customerName} • ${address} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
+      title: `${urgentPrefix}Navigate Customer ${ticketNumber} (${category})`.slice(0, 120),
+      message: `${customerName} • ${address} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
       type: "TICKET_AVAILABLE",
       read: false,
       createdBy: "CLOUD_FUNCTION",
@@ -766,6 +765,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketDocId: ticketRef.id,
       ticketNumber,
       customerId,
+      priority,
       latitude: coords.latitude,
       longitude: coords.longitude,
     });
@@ -775,6 +775,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketDocId: ticketRef.id,
       ticketId: ticketNumber,
       ticketNumber,
+      priority,
       latitude: coords.latitude,
       longitude: coords.longitude,
       status: "OPEN",
@@ -856,6 +857,7 @@ export const getCustomerPortalTickets = onCall(
           category: String(t.category || "Other"),
           description: String(t.description || ""),
           address: String(t.address || ""),
+          priority: String(t.priority || "MEDIUM").toUpperCase(),
           status: mapInternalStatusToPortalStatus(t.status, t.assignedStaffUid),
           rawStatus: String(t.status || "OPEN"),
           assignedEmployee: String(t.assignedStaffName || ""),

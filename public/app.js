@@ -272,28 +272,34 @@ async function resolveProfile(user) {
   if (snap.exists()) {
     return { id: snap.id, ...snap.data() };
   }
-  const email = (user.email || "").trim().toLowerCase();
+  const rawEmail = (user.email || "").trim().toLowerCase();
+  const phone = (user.phoneNumber || "").trim().slice(0, 30);
+  const email = rawEmail || `${user.uid.slice(0, 12).toLowerCase()}@phone.anamnetworks.local`;
   let role = "CUSTOMER";
   let empId = `CUST-${user.uid.slice(0, 5).toUpperCase()}`;
-  let name = user.displayName || "Highway Eye User";
+  let name = (user.displayName || "").trim() || (phone ? `Customer ${phone.slice(-4)}` : "Highway Eye User");
 
-  if (email === PRIMARY_ADMIN_EMAIL) {
+  if (rawEmail && user.emailVerified && rawEmail === PRIMARY_ADMIN_EMAIL) {
     role = "ADMIN";
     empId = "ADM-01";
-  } else if (email) {
-    const regSnap = await getDoc(doc(db, "staff_registry", email));
-    if (regSnap.exists() && regSnap.data().active) {
-      role = "STAFF";
-      empId = regSnap.data().employeeId || `EMP-${user.uid.slice(0, 4).toUpperCase()}`;
-      name = regSnap.data().name || name;
+  } else if (rawEmail && user.emailVerified && rawEmail.endsWith("@gmail.com")) {
+    try {
+      const regSnap = await getDoc(doc(db, "staff_registry", rawEmail));
+      if (regSnap.exists() && regSnap.data().active) {
+        role = "STAFF";
+        empId = regSnap.data().employeeId || `EMP-${user.uid.slice(0, 4).toUpperCase()}`;
+        name = regSnap.data().name || name;
+      }
+    } catch (regErr) {
+      console.warn("staff_registry lookup skipped:", regErr);
     }
   }
 
   const profileData = {
     userId: user.uid,
-    name,
-    email,
-    phone: "",
+    name: name.slice(0, 100),
+    email: email.slice(0, 150),
+    phone,
     role,
     active: true,
     employeeId: empId,
@@ -707,7 +713,9 @@ function renderTickets() {
   }
   const role = state.profile?.role || "";
   for (const t of sorted.slice(0, 40)) {
-    const row = el("div", "list-row");
+    const prioRaw = String(t.priority || "MEDIUM").toUpperCase();
+    const isUrgent = prioRaw === "URGENT" || String(t.status || "").toUpperCase() === "URGENT";
+    const row = el("div", isUrgent ? "list-row ticket-urgent-highlight" : "list-row");
     const left = el("div");
     const mobilePart = t.customerMobile ? ` • ${t.customerMobile}` : "";
     const servicePart = t.serviceId ? ` • Service ID: ${t.serviceId}` : "";
@@ -725,11 +733,24 @@ function renderTickets() {
       : "";
     const hasGps = Number(t.latitude || 0) !== 0 || Number(t.longitude || 0) !== 0;
     const gpsPart = hasGps ? ` • GPS: ${Number(t.latitude).toFixed(5)}, ${Number(t.longitude).toFixed(5)}` : "";
+    if (isUrgent) {
+      left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY • IMMEDIATE ATTENTION"));
+    }
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
       el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
     );
     const right = el("div", "form-actions");
+    const prioClass =
+      prioRaw === "URGENT"
+        ? "pill-urgent"
+        : prioRaw === "HIGH"
+          ? "pill-high"
+          : prioRaw === "LOW"
+            ? "pill-low"
+            : "pill-medium";
+    const prioLabel = prioRaw === "NORMAL" ? "MEDIUM" : prioRaw;
+    right.append(el("span", `pill ${prioClass}`, prioLabel));
     const statusClass = t.status === "CLOSED" ? "pill-green" : (t.status === "OPEN" ? "pill-open" : "pill-amber");
     right.append(el("span", `pill ${statusClass}`, String(t.status || "NEW").replaceAll("_", " ")));
 
@@ -1447,102 +1468,123 @@ function bindEvents() {
 
     try {
       if (!state.profile) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        state.profile = await resolveProfile(cred.user);
+        if (auth.currentUser) {
+          state.profile = await resolveProfile(auth.currentUser);
+        } else {
+          const cred = await signInWithPopup(auth, googleProvider);
+          state.profile = await resolveProfile(cred.user);
+        }
       }
 
       const activeProfile = state.profile;
+      const uid = auth.currentUser?.uid || activeProfile.userId;
+      const verifiedEmail = auth.currentUser?.emailVerified && auth.currentUser?.email
+        ? String(auth.currentUser.email).trim().toLowerCase().slice(0, 150)
+        : "";
       const uploadedPhotoUrls = [];
 
       const lat = state.ticketGps.lat;
       const lng = state.ticketGps.lng;
-      const priority =
-        category === "Fiber cable cut" || category === "Cameras Problem" || category === "Internet Problem"
-          ? "HIGH"
-          : "NORMAL";
+      const rawPriority = String($("ticketPriorityInput")?.value || "MEDIUM").trim().toUpperCase();
+      const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(rawPriority) ? rawPriority : "MEDIUM";
 
       const counterRef = doc(db, "app_settings", "ticket_counter");
       const tRef = doc(collection(db, "service_tickets"));
       const year = new Date().getFullYear();
       let ticketNo = "";
-      await runTransaction(db, async (tx) => {
-        const cSnap = await tx.get(counterRef);
-        const seq = cSnap.exists() ? Number(cSnap.data().nextNumber || 0) + 1 : 1;
-        ticketNo = `HEN-${year}-${String(seq).padStart(4, "0")}`;
-        tx.set(counterRef, { nextNumber: seq, updatedBy: activeProfile.userId, updatedAt: serverTimestamp() });
-        tx.set(tRef, {
-          ticketNumber: ticketNo,
-          customerUid: activeProfile.userId,
-          customerId: activeProfile.employeeId || activeProfile.userId.slice(0, 10),
-          customerName: (customerNameInput || activeProfile.name || "Customer").slice(0, 100),
-          customerMobile: (customerPhoneInput || activeProfile.phone || "").slice(0, 24),
-          address: address.slice(0, 250),
-          category,
-          description: description.slice(0, 1200),
-          photoUri1: String(uploadedPhotoUrls[0] || "").slice(0, 500),
-          photoUri2: String(uploadedPhotoUrls[1] || "").slice(0, 500),
-          photoUrls: uploadedPhotoUrls,
-          latitude: lat,
-          longitude: lng,
-          preferredAppointmentTime: preferredTime,
-          assignedStaffUid: "",
-          assignedStaffName: "",
-          priority,
-          status: "NEW",
-          aiCallConsent: false,
-          aiOptOut: false,
-          aiConfirmationStatus: "PENDING",
-          arrivalNotified: false,
-          dailyWorkPhotoUris: [],
-          dailyWorkLogs: [],
-          dailyWorkNotes: "",
-          completionNotes: "",
-          completionPhotoUri1: "",
-          completionPhotoUri2: "",
-          customerSignatureData: "",
-          completedAtMs: 0,
-          reopenCount: 0,
-          pdfSharedWithCustomer: false,
-          railwireTicketId: "",
-          railwireSyncStatus: "NOT_CONNECTED",
-          sourceChannel: "WEB_PORTAL",
-          createdBy: activeProfile.userId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
+      try {
+        await runTransaction(db, async (tx) => {
+          const cSnap = await tx.get(counterRef);
+          const seq = cSnap.exists() ? Number(cSnap.data().nextNumber || 0) + 1 : 1;
+          ticketNo = `HEN-${year}-${String(seq).padStart(4, "0")}`;
+          tx.set(counterRef, { nextNumber: seq, updatedBy: uid, updatedAt: serverTimestamp() });
         });
-      });
+      } catch (counterErr) {
+        console.warn("ticket_counter fallback:", counterErr);
+        const fallbackSeq = Math.max(1000, Math.floor(Date.now() / 1000) % 99999);
+        ticketNo = `HEN-${year}-${String(fallbackSeq).padStart(5, "0")}`;
+      }
+
+      const ticketPayload = {
+        ticketNumber: ticketNo,
+        customerUid: uid,
+        customerId: String(activeProfile.employeeId || uid.slice(0, 10)).slice(0, 60),
+        customerName: (customerNameInput || activeProfile.name || "Customer").slice(0, 100),
+        customerMobile: (customerPhoneInput || activeProfile.phone || "").slice(0, 24),
+        ...(verifiedEmail ? { customerEmail: verifiedEmail } : {}),
+        address: address.slice(0, 250),
+        category,
+        description: description.slice(0, 1200),
+        photoUri1: String(uploadedPhotoUrls[0] || "").slice(0, 500),
+        photoUri2: String(uploadedPhotoUrls[1] || "").slice(0, 500),
+        photoUrls: uploadedPhotoUrls,
+        latitude: lat,
+        longitude: lng,
+        preferredAppointmentTime: preferredTime,
+        assignedStaffUid: "",
+        assignedStaffName: "",
+        priority,
+        status: "NEW",
+        aiCallConsent: false,
+        aiOptOut: false,
+        aiConfirmationStatus: "PENDING",
+        arrivalNotified: false,
+        dailyWorkPhotoUris: [],
+        dailyWorkLogs: [],
+        dailyWorkNotes: "",
+        completionNotes: "",
+        completionPhotoUri1: "",
+        completionPhotoUri2: "",
+        customerSignatureData: "",
+        completedAtMs: 0,
+        reopenCount: 0,
+        pdfSharedWithCustomer: false,
+        railwireTicketId: "",
+        railwireSyncStatus: "NOT_CONNECTED",
+        sourceChannel: "WEB_PORTAL",
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      await setDoc(tRef, ticketPayload);
 
       const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
       const customerLabel = (customerNameInput || activeProfile.name || "Customer").slice(0, 80);
-      await addDoc(collection(db, "customer_notifications"), {
-        targetUid: "STAFF_BROADCAST",
-        targetRole: "STAFF",
-        ticketId: tRef.id,
-        ticketNumber: ticketNo,
-        title: `Navigate Customer ${ticketNo} (${category})`.slice(0, 120),
-        message: `${customerLabel} • ${address} • GPS: ${lat}, ${lng} • Navigate: ${navUrl}`.slice(0, 500),
-        type: "TICKET_AVAILABLE",
-        read: false,
-        createdBy: activeProfile.userId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-      await addDoc(collection(db, "customer_notifications"), {
-        targetUid: "ADMIN_BROADCAST",
-        targetRole: "ADMIN",
-        ticketId: tRef.id,
-        ticketNumber: ticketNo,
-        title: `New Customer Web Ticket (${ticketNo})`.slice(0, 120),
-        message: `${customerLabel} raised ${category} (${address}) • GPS: ${lat}, ${lng} • Nav: ${navUrl}`.slice(0, 500),
-        type: "TICKET_NEW",
-        read: false,
-        createdBy: activeProfile.userId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
+      const urgentPrefix = priority === "URGENT" ? "[URGENT] " : "";
+      try {
+        await addDoc(collection(db, "customer_notifications"), {
+          targetUid: "STAFF_BROADCAST",
+          targetRole: "STAFF",
+          ticketId: tRef.id,
+          ticketNumber: ticketNo,
+          title: `${urgentPrefix}Navigate Customer ${ticketNo} (${category})`.slice(0, 120),
+          message: `${customerLabel} • ${address} • Priority: ${priority} • GPS: ${lat}, ${lng} • Navigate: ${navUrl}`.slice(0, 500),
+          type: "TICKET_AVAILABLE",
+          read: false,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        await addDoc(collection(db, "customer_notifications"), {
+          targetUid: "ADMIN_BROADCAST",
+          targetRole: "ADMIN",
+          ticketId: tRef.id,
+          ticketNumber: ticketNo,
+          title: `${urgentPrefix}New Customer Web Ticket (${ticketNo})`.slice(0, 120),
+          message: `${customerLabel} raised ${category} (${priority}) (${address}) • GPS: ${lat}, ${lng} • Nav: ${navUrl}`.slice(0, 500),
+          type: "TICKET_NEW",
+          read: false,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      } catch (notifErr) {
+        console.warn("customer_notifications write skipped:", notifErr);
+      }
 
       if ($("ticketAddressInput")) $("ticketAddressInput").value = "";
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
+      if ($("ticketPriorityInput")) $("ticketPriorityInput").value = "MEDIUM";
       state.ticketGps = { captured: false, lat: 0, lng: 0 };
       updateWebTicketGpsUi();
 

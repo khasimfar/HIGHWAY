@@ -109,10 +109,12 @@ fun StatusBadge(
     val (bg, fg) = when (text.uppercase()) {
         "COMPLETED", "RESTORED", "APPROVED", "VERIFIED", "PAID", "ISSUED", "CHECKED_OUT", "ACTIVE", "ADMIN" ->
             IndianGreenContainer to OnIndianGreenContainer
-        "IN_PROGRESS", "PARTIALLY_COMPLETED", "CHECKED_IN", "STAFF" ->
+        "IN_PROGRESS", "PARTIALLY_COMPLETED", "CHECKED_IN", "STAFF", "HIGH" ->
             SaffronContainer to OnSaffronContainer
-        "REJECTED", "FAILED", "CRITICAL", "REPORTED", "INACTIVE" ->
+        "REJECTED", "FAILED", "CRITICAL", "URGENT", "REPORTED", "INACTIVE" ->
             StatusRedContainer to StatusRed
+        "LOW" ->
+            SurfaceVariantLight to TextMuted
         else ->
             NavyContainer to OnNavyContainer
     }

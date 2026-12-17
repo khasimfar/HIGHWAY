@@ -30,6 +30,18 @@ export type PortalTicketStatus =
   | "COMPLETED"
   | "CLOSED";
 
+export const PORTAL_TICKET_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"] as const;
+
+export type PortalTicketPriority = (typeof PORTAL_TICKET_PRIORITIES)[number];
+
+export function normalizePortalPriority(rawPriority: unknown): PortalTicketPriority {
+  const clean = String(rawPriority || "").trim().toUpperCase();
+  if (clean === "LOW") return "LOW";
+  if (clean === "HIGH") return "HIGH";
+  if (clean === "URGENT" || clean === "CRITICAL") return "URGENT";
+  return "MEDIUM";
+}
+
 export type CustomerQrStatus = "ACTIVE" | "REVOKED";
 
 export interface RateLimitRecord {

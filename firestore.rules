@@ -81,7 +81,7 @@ service cloud.firestore {
              data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.email is string && data.email.size() <= 150 && (data.email.size() >= 3 || (data.role == 'CUSTOMER' && data.phone.size() >= 6)) &&
              data.phone is string && data.phone.size() <= 30 &&
              data.role in ['ADMIN', 'STAFF', 'CUSTOMER'] &&
              data.active is bool &&
@@ -163,7 +163,7 @@ service cloud.firestore {
              data.description is string && data.description.size() >= 2 && data.description.size() <= 1000 &&
              data.locationLabel is string && data.locationLabel.size() <= 200 &&
              data.latitude is number && data.longitude is number &&
-             data.priority in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL'] &&
              data.status in ['PENDING', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'COMPLETED'] &&
              (!('photoUri1' in data) || (data.photoUri1 is string && data.photoUri1.size() <= 500)) &&
              (!('photoUri2' in data) || (data.photoUri2 is string && data.photoUri2.size() <= 500)) &&
@@ -175,27 +175,28 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function hasValidServiceTicketOptionalFields(data) {
+      return (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
+             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
+             (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
+             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
+             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
+             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
+             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
+             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL']));
+    }
+
     function isValidServiceTicket(data) {
-      return data.keys().hasAll([
-               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
-               'address', 'category', 'description', 'photoUri1', 'photoUri2',
-               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
-               'assignedStaffName', 'priority', 'status', 'aiCallConsent', 'aiOptOut',
-               'aiConfirmationStatus', 'arrivalNotified', 'completionNotes',
-               'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
-               'completedAtMs', 'reopenCount', 'createdBy', 'createdAt', 'updatedAt'
-             ]) &&
-             data.keys().hasOnly([
+      return data.keys().hasOnly([
                'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
                'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
                'beforePhotoUri1', 'beforePhotoUri2',
                'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
                'assignedStaffName', 'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
                'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
-               'completionNotes',
-               'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
-               'customerSignaturePhotoUri',
-               'completedAtMs', 'reopenCount', 'adminApprovalStatus', 'adminApprovedBy',
+               'completionNotes', 'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
+               'customerSignaturePhotoUri', 'completedAtMs', 'reopenCount', 'adminApprovalStatus', 'adminApprovedBy',
                'pdfSharedWithCustomer', 'completionPhotoUris', 'railwireTicketId',
                'railwireSyncStatus', 'railwireLastSyncMs', 'railwireError',
                'sourceChannel', 'whatsappSenderPhone', 'whatsappMessageId',
@@ -204,12 +205,8 @@ service cloud.firestore {
              ]) &&
              data.ticketNumber is string && data.ticketNumber.matches('^HEN-[0-9]{4}-(WA|RW|SBX|EM)?[0-9]{2,6}$') &&
              data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
-             data.customerId is string && data.customerId.size() <= 60 &&
-             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
-             data.customerMobile is string && data.customerMobile.size() <= 24 &&
-             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
-             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
-             data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
+             data.customerId is string && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.customerMobile is string && data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
              data.category in [
                'New CCTV Installation', 'New Internet Connection', 'Site Visit & Maintenance',
                'Cameras Problem', 'Internet Problem',
@@ -220,113 +217,41 @@ service cloud.firestore {
                'Router Problem', 'Fiber Cable Damage', 'Wi-Fi Problem', 'Other'
              ] &&
              data.description is string && data.description.size() >= 3 && data.description.size() <= 1200 &&
-             data.photoUri1 is string && data.photoUri1.size() <= 500 &&
-             data.photoUri2 is string && data.photoUri2.size() <= 500 &&
-             (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
-             (!('beforePhotoUri1' in data) || (data.beforePhotoUri1 is string && data.beforePhotoUri1.size() <= 500)) &&
-             (!('beforePhotoUri2' in data) || (data.beforePhotoUri2 is string && data.beforePhotoUri2.size() <= 500)) &&
+             data.photoUri1 is string && data.photoUri2 is string &&
              data.latitude is number && data.longitude is number &&
-             data.preferredAppointmentTime is string && data.preferredAppointmentTime.size() <= 80 &&
-             data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
-             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
-             data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+             data.preferredAppointmentTime is string &&
+             data.assignedStaffUid is string && data.assignedStaffName is string &&
+             data.priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
                'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
                'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
-             (!('resolutionRemarks' in data) || (data.resolutionRemarks is string && data.resolutionRemarks.size() <= 1000)) &&
-             data.aiCallConsent is bool &&
-             data.aiOptOut is bool &&
+             data.aiCallConsent is bool && data.aiOptOut is bool &&
              data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
              data.arrivalNotified is bool &&
-             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
-             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
-             (!('dailyWorkNotes' in data) || (data.dailyWorkNotes is string && data.dailyWorkNotes.size() <= 1000)) &&
-             data.completionNotes is string && data.completionNotes.size() <= 1000 &&
-             data.completionPhotoUri1 is string && data.completionPhotoUri1.size() <= 500 &&
-             data.completionPhotoUri2 is string && data.completionPhotoUri2.size() <= 500 &&
-             data.customerSignatureData is string && data.customerSignatureData.size() <= 8000 &&
-             (!('customerSignaturePhotoUri' in data) || (data.customerSignaturePhotoUri is string && data.customerSignaturePhotoUri.size() <= 500)) &&
+             data.completionNotes is string && data.completionPhotoUri1 is string && data.completionPhotoUri2 is string &&
+             data.customerSignatureData is string &&
              data.completedAtMs is int && data.completedAtMs >= 0 &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
-             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
-             (!('adminApprovedBy' in data) || (data.adminApprovedBy is string && data.adminApprovedBy.size() <= 128)) &&
-             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
-             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
-             (!('railwireTicketId' in data) || (data.railwireTicketId is string && data.railwireTicketId.size() <= 80)) &&
-             (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
-             (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
-             (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
-             (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
-             (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
-             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
-             (!('emailSubject' in data) || (data.emailSubject is string && data.emailSubject.size() <= 250)) &&
-             (!('emailMessageId' in data) || (data.emailMessageId is string && data.emailMessageId.size() <= 160)) &&
-             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             data.createdBy is string && data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             hasValidServiceTicketOptionalFields(data);
     }
 
-    function isValidServiceTicketUpdate(data) {
-      return data.keys().hasOnly([
-               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
-               'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
-               'beforePhotoUri1', 'beforePhotoUri2',
-               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
-               'assignedStaffName', 'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
-               'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
-               'completionNotes',
-               'completionPhotoUri1', 'completionPhotoUri2', 'completionPhotoUris',
-               'customerSignatureData', 'customerSignaturePhotoUri', 'completedAtMs', 'reopenCount', 'adminApprovalStatus',
-               'adminApprovedBy', 'pdfSharedWithCustomer', 'railwireTicketId',
-               'railwireSyncStatus', 'railwireLastSyncMs', 'railwireError',
-               'sourceChannel', 'whatsappSenderPhone', 'whatsappMessageId',
-               'senderEmail', 'emailSubject', 'emailMessageId',
-               'createdBy', 'createdAt', 'updatedAt'
-             ]) &&
-             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
-             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
-             (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
-             data.assignedStaffUid is string && data.assignedStaffUid.size() <= 128 &&
-             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
-             data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+    function isValidServiceTicketAdminUpdate(data) {
+      return data.priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
                'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
                'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
-             (!('resolutionRemarks' in data) || (data.resolutionRemarks is string && data.resolutionRemarks.size() <= 1000)) &&
-             data.aiCallConsent is bool &&
-             data.aiOptOut is bool &&
-             data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
-             data.arrivalNotified is bool &&
-             (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
-             (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
-             (!('dailyWorkNotes' in data) || (data.dailyWorkNotes is string && data.dailyWorkNotes.size() <= 1000)) &&
-             data.completionNotes is string && data.completionNotes.size() <= 1000 &&
-             data.completionPhotoUri1 is string && data.completionPhotoUri1.size() <= 500 &&
-             data.completionPhotoUri2 is string && data.completionPhotoUri2.size() <= 500 &&
-             data.customerSignatureData is string && data.customerSignatureData.size() <= 8000 &&
-             (!('customerSignaturePhotoUri' in data) || (data.customerSignaturePhotoUri is string && data.customerSignaturePhotoUri.size() <= 500)) &&
-             data.completedAtMs is int && data.completedAtMs >= 0 &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
-             (!('beforePhotoUri1' in data) || (data.beforePhotoUri1 is string && data.beforePhotoUri1.size() <= 500)) &&
-             (!('beforePhotoUri2' in data) || (data.beforePhotoUri2 is string && data.beforePhotoUri2.size() <= 500)) &&
              (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
-             (!('adminApprovedBy' in data) || (data.adminApprovedBy is string && data.adminApprovedBy.size() <= 128)) &&
-             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
-             (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
-             (!('railwireTicketId' in data) || (data.railwireTicketId is string && data.railwireTicketId.size() <= 80)) &&
-             (!('railwireSyncStatus' in data) || (data.railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE', 'CREATE_SENT', 'CREATE_CONFIRMED', 'PENDING_CLOSE', 'CLOSE_SENT', 'CLOSE_CONFIRMED', 'FAILED', 'CONFLICT_REVIEW'])) &&
-             (!('railwireLastSyncMs' in data) || (data.railwireLastSyncMs is int && data.railwireLastSyncMs >= 0)) &&
-             (!('railwireError' in data) || (data.railwireError is string && data.railwireError.size() <= 300)) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
-             (!('whatsappSenderPhone' in data) || (data.whatsappSenderPhone is string && data.whatsappSenderPhone.size() <= 30)) &&
-             (!('whatsappMessageId' in data) || (data.whatsappMessageId is string && data.whatsappMessageId.size() <= 160)) &&
-             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
-             (!('emailSubject' in data) || (data.emailSubject is string && data.emailSubject.size() <= 250)) &&
-             (!('emailMessageId' in data) || (data.emailMessageId is string && data.emailMessageId.size() <= 160)) &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool);
+    }
+
+    function hasValidServiceTicketEmailAuth(data) {
+      return (!('customerEmail' in data) || data.customerEmail == '' || (isVerifiedEmail() && data.customerEmail == userEmailLower()) || isActiveStaffOrAdmin()) &&
+             (!('senderEmail' in data) || data.senderEmail == '' || (isVerifiedEmail() && data.senderEmail == userEmailLower()) || isActiveStaffOrAdmin());
     }
 
     function isValidPortalPhoto(data, ticketId) {
@@ -1755,11 +1680,9 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(ticketId) &&
-                       isValidServiceTicket(incoming()) &&
                        incoming().createdBy == request.auth.uid &&
-                       hasValidTimestampsOnCreate(incoming()) &&
-                       (!('customerEmail' in incoming()) || incoming().customerEmail == '' || isActiveStaffOrAdmin() || (isVerifiedEmail() && incoming().customerEmail == userEmailLower())) &&
-                       (!('senderEmail' in incoming()) || incoming().senderEmail == '' || isActiveStaffOrAdmin() || (isVerifiedEmail() && incoming().senderEmail == userEmailLower())) && (
+                       isValidServiceTicket(incoming()) &&
+                       hasValidServiceTicketEmailAuth(incoming()) && (
                          isAdmin() ||
                          (incoming().customerUid == request.auth.uid &&
                           incoming().assignedStaffUid == '' &&
@@ -1777,17 +1700,21 @@ service cloud.firestore {
                        incoming().createdBy == existing().createdBy &&
                        incoming().customerUid == existing().customerUid &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidServiceTicketUpdate(incoming()) && (
-                         isAdmin() ||
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time && (
+                         (isAdmin() && isValidServiceTicketAdminUpdate(incoming())) ||
                          (existing().assignedStaffUid == '' &&
                           existing().status in ['NEW', 'AVAILABLE', 'OPEN'] &&
                           incoming().assignedStaffUid == request.auth.uid &&
+                          incoming().assignedStaffName is string && incoming().assignedStaffName.size() <= 100 &&
                           incoming().status == 'ASSIGNED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffUid', 'assignedStaffName', 'status', 'updatedAt']) &&
                           isActiveStaffOrAdmin()) ||
                          (existing().assignedStaffUid == request.auth.uid &&
                           existing().status != 'CLOSED' &&
-                          incoming().status != 'CLOSED' &&
+                          incoming().status in ['ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL'] &&
+                          incoming().completedAtMs is int && incoming().completedAtMs >= 0 &&
+                          (!('adminApprovalStatus' in incoming()) || incoming().adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED']) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'status', 'arrivalNotified', 'beforePhotoUri1', 'beforePhotoUri2',
                             'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
@@ -1796,11 +1723,17 @@ service cloud.firestore {
                             'completedAtMs', 'adminApprovalStatus', 'updatedAt'
                           ])) ||
                          ((existing().customerUid == request.auth.uid || existing().createdBy == request.auth.uid || (isVerifiedEmail() && existing().customerEmail == userEmailLower())) && (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'aiConfirmationStatus', 'aiOptOut', 'aiCallConsent', 'preferredAppointmentTime', 'updatedAt'
-                           ]) ||
+                           (incoming().aiCallConsent is bool &&
+                            incoming().aiOptOut is bool &&
+                            incoming().aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
+                            incoming().preferredAppointmentTime is string && incoming().preferredAppointmentTime.size() <= 80 &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'aiConfirmationStatus', 'aiOptOut', 'aiCallConsent', 'preferredAppointmentTime', 'updatedAt'
+                            ])) ||
                            (incoming().status in ['CLOSED', 'REOPENED', 'URGENT'] &&
                             (incoming().status != 'REOPENED' || incoming().priority == 'URGENT') &&
+                            incoming().priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
+                            incoming().reopenCount is int && incoming().reopenCount >= 0 && incoming().reopenCount <= 100 &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'reopenCount', 'updatedAt']))
                          ))
                        );

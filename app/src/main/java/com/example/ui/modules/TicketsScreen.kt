@@ -1,5 +1,6 @@
 package com.example.ui.modules
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PanToolAlt
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,17 +25,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ServiceTicket
+import com.example.data.TicketPriority
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.theme.CameraXPhotoCaptureDialog
 import com.example.ui.theme.EmptyStateView
 import com.example.ui.theme.IndianGreen
+import com.example.ui.theme.IndianWhite
 import com.example.ui.theme.LocationCaptureButton
 import com.example.ui.theme.NavyBlue
 import com.example.ui.theme.OnSaffronContainer
 import com.example.ui.theme.SaffronContainer
 import com.example.ui.theme.StatusBadge
 import com.example.ui.theme.StatusRed
+import com.example.ui.theme.StatusRedContainer
 
 @Composable
 fun TicketsScreen(
@@ -74,7 +79,7 @@ fun TicketsScreen(
         mutableStateOf(if (role == UserRole.CUSTOMER) profile.name else "")
     }
     var category by remember { mutableStateOf("FIBER_CUT") }
-    var priority by remember { mutableStateOf("HIGH") }
+    var priority by remember { mutableStateOf(TicketPriority.MEDIUM.value) }
     var locationLabel by remember { mutableStateOf("Highway Corridor") }
     var lat by remember { mutableStateOf(28.6139) }
     var lng by remember { mutableStateOf(77.2090) }
@@ -303,13 +308,30 @@ fun TicketsScreen(
                             }
                         }
                         Text("Priority", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("LOW", "MEDIUM", "HIGH", "CRITICAL").forEach { prio ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TicketPriority.entries.forEach { prio ->
+                                val isSelected = priority == prio.value
                                 FilterChip(
-                                    selected = priority == prio,
-                                    onClick = { priority = prio },
-                                    label = { Text(prio) },
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    selected = isSelected,
+                                    onClick = { priority = prio.value },
+                                    label = {
+                                        Text(
+                                            text = prio.label,
+                                            fontWeight = if (prio == TicketPriority.URGENT || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = if (prio == TicketPriority.URGENT) StatusRed else NavyBlue,
+                                        selectedLabelColor = IndianWhite
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("ticket_priority_${prio.value}")
                                 )
                             }
                         }
@@ -397,7 +419,7 @@ fun TicketsScreen(
                                 } else {
                                     onCreateTicket(
                                         if (role == UserRole.CUSTOMER || role == UserRole.STAFF) profile.userId else "WALKIN",
-                                        customerName.ifBlank { profile.name },
+                                        customerName.ifBlank { profile.name }.ifBlank { "Walk-in Customer" },
                                         selectedStaff?.userId ?: "",
                                         selectedStaff?.name ?: "",
                                         category,
@@ -417,13 +439,13 @@ fun TicketsScreen(
                                     showCreateForm = false
                                 }
                             },
-                            enabled = !isSubmitting && photoUri1.isNotBlank() && photoUri2.isNotBlank(),
+                            enabled = !isSubmitting,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("submit_ticket_button")
                         ) {
-                            Text("Submit Ticket (2 Live Photos)")
+                            Text(if (isSubmitting) "Submitting..." else "Submit Ticket (2 Live Photos)")
                         }
                     }
                 }
@@ -441,14 +463,48 @@ fun TicketsScreen(
             }
         } else {
             items(tickets, key = { it.id }) { ticket ->
+                val isUrgent = ticket.priority.equals("URGENT", ignoreCase = true) ||
+                    ticket.priority.equals("CRITICAL", ignoreCase = true)
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isUrgent) StatusRedContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+                    ),
+                    border = if (isUrgent) BorderStroke(2.dp, StatusRed) else null,
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (isUrgent) 4.dp else 1.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (isUrgent) {
+                            Surface(
+                                color = StatusRed,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("legacy_urgent_ticket_highlight_${ticket.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PriorityHigh,
+                                        contentDescription = "Urgent ticket",
+                                        tint = IndianWhite,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "URGENT PRIORITY",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = IndianWhite
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -458,6 +514,7 @@ fun TicketsScreen(
                                 text = ticket.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                color = if (isUrgent) StatusRed else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             StatusBadge(text = ticket.status)

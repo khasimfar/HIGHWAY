@@ -171,18 +171,36 @@ fun AdminTicketAiDashboardScreen(
                     }
                 }
                 items(filteredTickets, key = { it.id }) { t ->
-                    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    val isUrgent = t.isUrgentTicket()
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isUrgent) StatusRedContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+                        ),
+                        border = if (isUrgent) androidx.compose.foundation.BorderStroke(2.dp, StatusRed) else null
+                    ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("${t.ticketNumber} • ${t.customerName}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "${t.ticketNumber} • ${t.customerName}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isUrgent) StatusRed else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     if (t.sourceChannel != "APK") {
                                         StatusBadge(text = t.sourceChannel)
                                     }
+                                    StatusBadge(text = t.priority)
                                     StatusBadge(text = t.status)
                                 }
                             }
-                            Text("${t.category} • Priority: ${t.priority}", style = MaterialTheme.typography.labelMedium, color = NavyBlue)
+                            Text(
+                                text = "${t.category} • Priority: ${t.priority}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isUrgent) StatusRed else NavyBlue
+                            )
                             Text("Tech: ${t.assignedStaffName.ifBlank { "Unassigned" }} | AI: ${t.aiConfirmationStatus} | RW: ${t.railwireSyncStatus}", style = MaterialTheme.typography.bodySmall)
                         }
                     }

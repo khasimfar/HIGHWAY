@@ -190,9 +190,9 @@ fun SmartModuleRouter(
             hasActiveCheckIn = hasActiveCheckIn,
             aiState = aiAssistantState,
             isBusy = isBusy || isBillingBusy,
-            onCreateTicket = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent ->
+            onCreateTicket = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent, prio ->
                 smartViewModel.createCustomerServiceTicket(
-                    cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent
+                    cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent, prio
                 )
             },
             lastCreatedTicketConfirmation = lastCreatedTicketConfirmation,

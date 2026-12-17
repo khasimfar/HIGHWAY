@@ -15,6 +15,7 @@ import {
   maskPhoneNumber,
   normalizeIndianPhone,
   normalizePortalCategory,
+  normalizePortalPriority,
   parseMandatoryGpsCoordinates,
   phonesMatch,
   sanitizePhotoDataUrls,
@@ -140,4 +141,14 @@ test("Firebase Storage photo URL sanitizer validates complaint_photos bucket URL
 
   const sanitized = sanitizeStoragePhotoUrls([badHost, wrongBucket, valid1, valid2, third]);
   assert.deepEqual(sanitized, [valid1, valid2]);
+});
+
+test("Portal ticket priority normalizes Low, Medium, High, and Urgent safely", () => {
+  assert.equal(normalizePortalPriority("low"), "LOW");
+  assert.equal(normalizePortalPriority("MEDIUM"), "MEDIUM");
+  assert.equal(normalizePortalPriority("normal"), "MEDIUM");
+  assert.equal(normalizePortalPriority("high"), "HIGH");
+  assert.equal(normalizePortalPriority("urgent"), "URGENT");
+  assert.equal(normalizePortalPriority("critical"), "URGENT");
+  assert.equal(normalizePortalPriority(""), "MEDIUM");
 });

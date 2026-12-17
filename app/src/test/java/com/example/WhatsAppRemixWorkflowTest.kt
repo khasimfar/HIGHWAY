@@ -169,7 +169,7 @@ class WhatsAppRemixWorkflowTest {
                     staffMembers = listOf(staffProfile),
                     aiState = UiState.Loading,
                     isBusy = false,
-                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onAssignTicket = { _, _, _ -> },
                     onNotifyArrival = {},
                     onCompleteTicket = { _, _, _, _, _ -> },

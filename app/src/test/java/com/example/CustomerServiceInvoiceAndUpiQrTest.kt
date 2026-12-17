@@ -154,7 +154,7 @@ class CustomerServiceInvoiceAndUpiQrTest {
                     companyConfig = CompanyConfig(),
                     aiState = UiState.Loading,
                     isBusy = false,
-                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onAssignTicket = { _, _, _ -> },
                     onNotifyArrival = {},
                     onCompleteTicket = { _, _, _, _, _ -> },
@@ -249,7 +249,7 @@ class CustomerServiceInvoiceAndUpiQrTest {
                     companyConfig = CompanyConfig(),
                     aiState = UiState.Loading,
                     isBusy = false,
-                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onAssignTicket = { _, _, _ -> },
                     onNotifyArrival = {},
                     onCompleteTicket = { _, _, _, _, _ -> },
@@ -301,7 +301,7 @@ class CustomerServiceInvoiceAndUpiQrTest {
                     companyConfig = CompanyConfig(),
                     aiState = UiState.Loading,
                     isBusy = false,
-                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onAssignTicket = { _, _, _ -> },
                     onNotifyArrival = {},
                     onCompleteTicket = { _, _, _, _, _ -> },
@@ -363,5 +363,67 @@ class CustomerServiceInvoiceAndUpiQrTest {
 
         composeRule.onNodeWithTag("focused_customer_ticket_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Start Turn-by-Turn Navigation").assertIsDisplayed()
+    }
+
+    @Test
+    fun `service desk form exposes priority selector and highlights urgent tickets`() {
+        val urgentTicket = CustomerServiceTicket(
+            id = "tkt_urg_1",
+            ticketNumber = "HEN-2026-00960",
+            customerName = "Highway Toll Main",
+            address = "NH44 Gate 1",
+            category = CustomerServiceCategory.INTERNET_PROBLEM.label,
+            description = "Backbone link down",
+            priority = "URGENT",
+            status = "OPEN"
+        )
+        val mediumTicket = CustomerServiceTicket(
+            id = "tkt_med_1",
+            ticketNumber = "HEN-2026-00961",
+            customerName = "Anam Guest House",
+            address = "Sector 9",
+            category = CustomerServiceCategory.SITE_VISIT_MAINTENANCE.label,
+            description = "Routine check",
+            priority = "MEDIUM",
+            status = "OPEN"
+        )
+
+        composeRule.setContent {
+            HighwayEyeTheme {
+                CustomerServiceDeskScreen(
+                    profile = staffProfile,
+                    serviceTickets = listOf(urgentTicket, mediumTicket),
+                    staffMembers = listOf(staffProfile),
+                    aiState = UiState.Loading,
+                    isBusy = false,
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onAssignTicket = { _, _, _ -> },
+                    onNotifyArrival = {},
+                    onCompleteTicket = { _, _, _, _, _ -> },
+                    onStartOpeningVoicePrompt = { _, _ -> "" },
+                    onEvaluateVoice = { _, _, _, _ -> },
+                    onDirectDtmf = { _, _, _, _, _, _, _ -> },
+                    onSubmitSatisfaction = { _, _, _ -> },
+                    onStopVoice = {},
+                    onFeedback = {}
+                )
+            }
+        }
+
+        // Urgent ticket is highlighted in the service desk list; medium ticket is not
+        composeRule.onNodeWithTag("urgent_ticket_highlight_HEN-2026-00960")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("URGENT PRIORITY • IMMEDIATE ACTION")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("urgent_ticket_highlight_HEN-2026-00961")
+            .assertDoesNotExist()
+
+        // Priority selector offers Low, Medium, High, Urgent in the creation form
+        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("service_ticket_priority_LOW").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_MEDIUM").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_HIGH").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_ticket_priority_URGENT").performScrollTo().performClick()
     }
 }

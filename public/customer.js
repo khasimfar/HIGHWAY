@@ -165,6 +165,14 @@ function statusPillClass(status) {
   return "pill-open";
 }
 
+function priorityPillClass(priority) {
+  const p = String(priority || "MEDIUM").toUpperCase();
+  if (p === "URGENT") return "pill-urgent";
+  if (p === "HIGH") return "pill-high";
+  if (p === "LOW") return "pill-low";
+  return "pill-medium";
+}
+
 function switchPortalView(view) {
   const isRaise = view === "raise";
   $("panelRaiseTicket")?.classList.toggle("hidden", !isRaise);
@@ -450,7 +458,9 @@ function renderMyTickets() {
     return;
   }
   for (const t of state.tickets) {
-    const card = el("div", "list-row ticket-card-row");
+    const prioRaw = String(t.priority || "MEDIUM").toUpperCase();
+    const isUrgent = prioRaw === "URGENT" || String(t.rawStatus || "").toUpperCase() === "URGENT";
+    const card = el("div", isUrgent ? "list-row ticket-card-row ticket-urgent-highlight" : "list-row ticket-card-row");
     const left = el("div");
     const empLabel = t.assignedEmployee
       ? `Assigned: ${t.assignedEmployee}`
@@ -458,6 +468,9 @@ function renderMyTickets() {
     const remarksLabel = t.resolutionRemarks
       ? ` • Remarks: ${t.resolutionRemarks}`
       : "";
+    if (isUrgent) {
+      left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY"));
+    }
     left.append(
       el("strong", "", `${t.ticketId} • ${t.category}`),
       el("div", "muted", `${t.description}`),
@@ -465,7 +478,10 @@ function renderMyTickets() {
     );
 
     const right = el("div", "form-actions");
-    right.append(el("span", `pill ${statusPillClass(t.status)}`, t.status));
+    right.append(
+      el("span", `pill ${priorityPillClass(prioRaw)}`, prioRaw === "NORMAL" ? "MEDIUM" : prioRaw),
+      el("span", `pill ${statusPillClass(t.status)}`, t.status)
+    );
     const viewBtn = el("button", "btn btn-outline", "Status & QR");
     viewBtn.type = "button";
     viewBtn.addEventListener("click", () => openTicketDetailModal(t));
@@ -486,6 +502,7 @@ async function openTicketDetailModal(ticket) {
   const hasGps = Number(ticket.latitude || 0) !== 0 || Number(ticket.longitude || 0) !== 0;
   const rows = [
     ["Ticket ID", ticket.ticketId],
+    ["Priority", String(ticket.priority || "MEDIUM").toUpperCase()],
     ["Status", ticket.status],
     ["Service ID / Broadband ID", ticket.serviceId || "N/A"],
     ["Complaint Category", ticket.category],
@@ -574,6 +591,8 @@ async function handleSubmitTicket(ev) {
   ev.preventDefault();
   const serviceId = $("portalServiceId")?.value.trim() || "";
   const category = $("portalCategory")?.value || "New CCTV Installation";
+  const rawPriority = String($("portalPriority")?.value || "MEDIUM").trim().toUpperCase();
+  const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(rawPriority) ? rawPriority : "MEDIUM";
   const address = $("portalAddress")?.value.trim() || "";
   const description = $("portalDescription")?.value.trim() || "";
 
@@ -601,6 +620,7 @@ async function handleSubmitTicket(ev) {
       qt: state.qrToken || "",
       serviceId,
       category,
+      priority,
       address,
       description,
       latitude: state.latitude,
@@ -609,6 +629,7 @@ async function handleSubmitTicket(ev) {
     });
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
     $("portalDescription").value = "";
+    if ($("portalPriority")) $("portalPriority").value = "MEDIUM";
     state.latitude = 0;
     state.longitude = 0;
     state.gpsCaptured = false;

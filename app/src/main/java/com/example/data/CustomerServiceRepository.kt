@@ -203,12 +203,13 @@ class CustomerServiceRepository(
         latitude: Double,
         longitude: Double,
         preferredAppointmentTime: String,
-        aiCallConsent: Boolean
+        aiCallConsent: Boolean,
+        priority: String = TicketPriority.MEDIUM.value
     ): Result<String> {
         var path = "service_tickets"
         return try {
             val uid = requireUid()
-            require(customerName.trim().isNotEmpty()) { "Customer name is required." }
+            val resolvedCustomerName = customerName.trim().ifBlank { profile.name.trim() }.ifBlank { "Customer" }.take(100)
             require(address.trim().length >= 2) { "Service address is required." }
             require(description.trim().length >= 3) { "Complaint description is required (3+ characters)." }
             require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
@@ -218,6 +219,7 @@ class CustomerServiceRepository(
                 "Capture live GPS location before submitting a complaint."
             }
 
+            val resolvedPriority = TicketPriority.normalize(priority).value
             val ticketNumber = allocateNextTicketNumber(uid)
             val docRef = db.collection("service_tickets").document()
             path = docRef.path
@@ -226,7 +228,7 @@ class CustomerServiceRepository(
                 "ticketNumber" to ticketNumber,
                 "customerUid" to uid,
                 "customerId" to customerId.ifBlank { profile.employeeId }.take(60),
-                "customerName" to customerName.trim().take(100),
+                "customerName" to resolvedCustomerName,
                 "customerMobile" to customerMobile.trim().take(24),
                 "address" to address.trim().take(250),
                 "category" to category,
@@ -240,11 +242,7 @@ class CustomerServiceRepository(
                 "preferredAppointmentTime" to preferredAppointmentTime.ifBlank { "Today 10:00 AM - 01:00 PM" }.take(80),
                 "assignedStaffUid" to "",
                 "assignedStaffName" to "",
-                "priority" to if (
-                    category.equals(CustomerServiceCategory.FIBER_CABLE_CUT.label, ignoreCase = true) ||
-                    category.equals(CustomerServiceCategory.CAMERAS_PROBLEM.label, ignoreCase = true) ||
-                    category.equals(CustomerServiceCategory.INTERNET_PROBLEM.label, ignoreCase = true)
-                ) "HIGH" else "NORMAL",
+                "priority" to resolvedPriority,
                 "status" to "AVAILABLE",
                 "aiCallConsent" to aiCallConsent,
                 "aiOptOut" to !aiCallConsent,
@@ -276,35 +274,57 @@ class CustomerServiceRepository(
             )
             docRef.set(payload).await()
 
-            // Register/refresh customer AI consent directory record
-            val customerDocId = if (profile.userRole == UserRole.CUSTOMER) uid else docRef.id
-            val customerUserId = if (profile.userRole == UserRole.CUSTOMER) uid else "onsite_${docRef.id.take(24)}"
-            db.collection("customers").document(customerDocId).set(
-                mapOf(
-                    "userId" to customerUserId,
-                    "customerCode" to customerId.ifBlank { profile.employeeId }.take(40),
-                    "name" to customerName.trim().take(100),
-                    "phone" to customerMobile.trim().take(24),
-                    "address" to address.trim().take(250),
-                    "planName" to "Fiber Broadband",
-                    "aiCallConsent" to aiCallConsent,
-                    "aiOptOut" to !aiCallConsent,
-                    "preferredLanguage" to "English / Hindi",
-                    "createdBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            // Register/refresh customer AI consent directory record without violating immutable createdBy/createdAt/QR fields
+            runCatching {
+                val customerDocId = if (profile.userRole == UserRole.CUSTOMER) uid else docRef.id
+                val customerUserId = if (profile.userRole == UserRole.CUSTOMER) uid else "onsite_${docRef.id.take(24)}"
+                val customerRef = db.collection("customers").document(customerDocId)
+                val existingSnap = customerRef.get().await()
+                if (!existingSnap.exists()) {
+                    customerRef.set(
+                        mapOf(
+                            "userId" to customerUserId,
+                            "customerCode" to customerId.ifBlank { profile.employeeId }.take(40),
+                            "name" to resolvedCustomerName,
+                            "phone" to customerMobile.trim().take(24),
+                            "address" to address.trim().take(250),
+                            "planName" to "Fiber Broadband",
+                            "aiCallConsent" to aiCallConsent,
+                            "aiOptOut" to !aiCallConsent,
+                            "preferredLanguage" to "English / Hindi",
+                            "createdBy" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    val ownerUid = existingSnap.getString("userId").orEmpty()
+                    val creatorUid = existingSnap.getString("createdBy").orEmpty()
+                    if (profile.userRole == UserRole.ADMIN || ownerUid == uid || creatorUid == uid) {
+                        customerRef.update(
+                            mapOf(
+                                "name" to resolvedCustomerName,
+                                "phone" to customerMobile.trim().take(24),
+                                "address" to address.trim().take(250),
+                                "aiCallConsent" to aiCallConsent,
+                                "aiOptOut" to !aiCallConsent,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
 
             val navLink = "https://www.google.com/maps/dir/?api=1&destination=${"%.6f".format(Locale.US, latitude)},${"%.6f".format(Locale.US, longitude)}"
             val gpsText = "GPS: ${"%.5f".format(Locale.US, latitude)}, ${"%.5f".format(Locale.US, longitude)}"
+            val urgentPrefix = if (resolvedPriority == "URGENT") "[URGENT] " else ""
             postAlert(
                 targetUid = "ADMIN_BROADCAST",
                 targetRole = "ADMIN",
                 ticketId = docRef.id,
                 ticketNumber = ticketNumber,
-                title = "New Service Ticket $ticketNumber",
-                message = "$customerName reported $category at $address • $gpsText • Nav: $navLink".take(490),
+                title = "${urgentPrefix}New Service Ticket $ticketNumber",
+                message = "$customerName reported $category ($resolvedPriority) at $address • $gpsText • Nav: $navLink".take(490),
                 type = "TICKET_NEW"
             )
             postAlert(
