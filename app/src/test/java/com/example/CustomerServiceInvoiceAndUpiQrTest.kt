@@ -14,6 +14,7 @@ import com.example.ui.dashboard.resolveEffectiveModuleForRole
 import com.example.ui.dashboard.shouldShowMainNavChrome
 import com.example.ui.modules.AppModule
 import com.example.ui.modules.CustomerServiceDeskScreen
+import com.example.ui.modules.FieldMapScreen
 import com.example.ui.theme.HighwayEyeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -272,5 +273,95 @@ class CustomerServiceInvoiceAndUpiQrTest {
         composeRule.onNodeWithTag("upi_qr_collection_card").assertIsDisplayed()
         composeRule.onNodeWithText("Payee: SYED KHASIM • UPI: 7300100108@ptaxis", substring = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun `highlighted service options appear in ticket form and staff can navigate customer gps`() {
+        val gpsTicket = CustomerServiceTicket(
+            id = "tkt_gps_nav_1",
+            ticketNumber = "HEN-2026-00950",
+            customerUid = "cust_nav_1",
+            customerName = "Ravi Shankar",
+            customerMobile = "9876543210",
+            address = "Shop 8, Highway Plaza",
+            category = CustomerServiceCategory.NEW_CCTV_INSTALLATION.label,
+            description = "Need 4 dome cameras installed",
+            latitude = 28.61395,
+            longitude = 77.20905,
+            status = "OPEN"
+        )
+        var shownOnMapId = ""
+
+        composeRule.setContent {
+            HighwayEyeTheme {
+                CustomerServiceDeskScreen(
+                    profile = staffProfile,
+                    serviceTickets = listOf(gpsTicket),
+                    staffMembers = listOf(staffProfile),
+                    companyConfig = CompanyConfig(),
+                    aiState = UiState.Loading,
+                    isBusy = false,
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onAssignTicket = { _, _, _ -> },
+                    onNotifyArrival = {},
+                    onCompleteTicket = { _, _, _, _, _ -> },
+                    onStartOpeningVoicePrompt = { _, _ -> "" },
+                    onEvaluateVoice = { _, _, _, _ -> },
+                    onDirectDtmf = { _, _, _, _, _, _, _ -> },
+                    onSubmitSatisfaction = { _, _, _ -> },
+                    onStopVoice = {},
+                    onFeedback = {},
+                    onShowTicketOnMap = { t -> shownOnMapId = t.id }
+                )
+            }
+        }
+
+        // Staff sees Navigate Customer and Map Pin actions on ticket with GPS
+        composeRule.onNodeWithTag("navigate_customer_location_HEN-2026-00950")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("show_ticket_map_HEN-2026-00950")
+            .performScrollTo()
+            .performClick()
+        assertEquals("tkt_gps_nav_1", shownOnMapId)
+
+        // Open new ticket creation form and verify all 5 highlighted options
+        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performClick()
+        composeRule.onNodeWithTag("highlighted_service_options_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_category_NEW_CCTV_INSTALLATION").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_category_NEW_INTERNET_CONNECTION").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_category_SITE_VISIT_MAINTENANCE").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_category_CAMERAS_PROBLEM").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("highlighted_category_INTERNET_PROBLEM").performScrollTo().performClick()
+        composeRule.onNodeWithText("Category: Internet Problem").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `field map focuses customer ticket location banner for staff navigation`() {
+        val gpsTicket = CustomerServiceTicket(
+            id = "tkt_gps_map_2",
+            ticketNumber = "HEN-2026-00951",
+            customerName = "Meena Kumari",
+            address = "Sector 14 Main Road",
+            category = CustomerServiceCategory.CAMERAS_PROBLEM.label,
+            latitude = 28.53551,
+            longitude = 77.39102,
+            status = "OPEN"
+        )
+
+        composeRule.setContent {
+            HighwayEyeTheme {
+                FieldMapScreen(
+                    fiberCuts = emptyList(),
+                    tickets = emptyList(),
+                    attendance = emptyList(),
+                    serviceTickets = listOf(gpsTicket),
+                    focusedTicketId = "tkt_gps_map_2"
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("focused_customer_ticket_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Start Turn-by-Turn Navigation").assertIsDisplayed()
     }
 }

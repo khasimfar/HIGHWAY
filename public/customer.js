@@ -51,20 +51,22 @@ const auth = getAuth(app);
 const storage = getStorage(app);
 const functions = getFunctions(app, "us-central1");
 
-async function uploadComplaintPhoto(file) {
+async function uploadComplaintPhoto(file, slotIndex = 0) {
   const user = auth.currentUser;
 
   if (!user) {
     throw new Error("Customer is not logged in");
   }
 
+  const rawExt = String(file.name || "photo.jpg").split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+  const ext = ["jpg", "jpeg", "png", "webp"].includes(rawExt) ? rawExt : "jpg";
   const filePath =
-    `complaint_photos/${user.uid}/${Date.now()}_${file.name}`;
+    `complaint_photos/${user.uid}/${Date.now()}_p${slotIndex + 1}.${ext}`;
 
   const photoRef = ref(storage, filePath);
 
   await uploadBytes(photoRef, file, {
-    contentType: file.type
+    contentType: file.type || "image/jpeg"
   });
 
   const photoURL = await getDownloadURL(photoRef);
@@ -103,6 +105,9 @@ const state = {
   customer: null,
   tickets: [],
   selectedPhotoFiles: [],
+  latitude: 0,
+  longitude: 0,
+  gpsCaptured: false,
   lastStatusQrUrl: "",
   lastTicketId: ""
 };
@@ -409,8 +414,76 @@ function compressImageToDataUrl(file) {
   });
 }
 
+function syncPortalHighlightChips(categoryValue) {
+  const wrap = $("portalHighlightedOptions");
+  if (!wrap) return;
+  wrap.querySelectorAll(".highlight-option-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.category === categoryValue);
+  });
+}
+
+function updatePortalGpsUi() {
+  const box = $("portalGpsBox");
+  const statusEl = $("portalGpsStatus");
+  const mapLink = $("portalGpsMapLink");
+  const btn = $("portalCaptureGpsBtn");
+  const ready = state.gpsCaptured && (state.latitude !== 0 || state.longitude !== 0);
+  if (box) box.classList.toggle("ready", ready);
+  if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location *";
+  if (statusEl) {
+    statusEl.textContent = ready
+      ? `Live GPS Locked: ${state.latitude.toFixed(6)}, ${state.longitude.toFixed(6)}`
+      : "Required: Capture live GPS coordinates so our staff can navigate to your location.";
+  }
+  if (mapLink) {
+    if (ready) {
+      mapLink.href = `https://www.google.com/maps/dir/?api=1&destination=${state.latitude},${state.longitude}`;
+      mapLink.textContent = `Open Captured Location (${state.latitude.toFixed(5)}, ${state.longitude.toFixed(5)})`;
+      mapLink.classList.remove("hidden");
+    } else {
+      mapLink.classList.add("hidden");
+    }
+  }
+}
+
+function capturePortalGpsLocation() {
+  if (!navigator.geolocation) {
+    showBanner("GPS geolocation is not supported on this browser. Please enable Location.", true);
+    return;
+  }
+  const btn = $("portalCaptureGpsBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Capturing GPS...";
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      state.latitude = Number(pos.coords.latitude.toFixed(6));
+      state.longitude = Number(pos.coords.longitude.toFixed(6));
+      state.gpsCaptured = state.latitude !== 0 || state.longitude !== 0;
+      if (btn) btn.disabled = false;
+      updatePortalGpsUi();
+      showBanner(`GPS captured (${state.latitude.toFixed(5)}, ${state.longitude.toFixed(5)}).`);
+    },
+    (err) => {
+      if (btn) btn.disabled = false;
+      updatePortalGpsUi();
+      showBanner(err?.message || "Unable to read GPS location. Allow browser location permission and try again.", true);
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+}
+
 function renderPhotoPreviews() {
   const grid = $("portalPhotoPreviewGrid");
+  const pill = $("portalPhotoCountPill");
+  const box = $("portalPhotoBox");
+  const count = state.selectedPhotoFiles.length;
+  if (pill) {
+    pill.textContent = count >= 2 ? "2 / 2 photos ready ✓" : `${count} / 2 photos *`;
+    pill.className = `pill ${count >= 2 ? "pill-green" : "pill-amber"}`;
+  }
+  if (box) box.classList.toggle("ready", count >= 2);
   if (!grid) return;
   grid.replaceChildren();
   state.selectedPhotoFiles.forEach((item, idx) => {
@@ -504,6 +577,7 @@ async function openTicketDetailModal(ticket) {
   $("detailModalTitle").textContent = `Ticket ${ticket.ticketId}`;
   body.replaceChildren();
 
+  const hasGps = Number(ticket.latitude || 0) !== 0 || Number(ticket.longitude || 0) !== 0;
   const rows = [
     ["Ticket ID", ticket.ticketId],
     ["Status", ticket.status],
@@ -511,6 +585,7 @@ async function openTicketDetailModal(ticket) {
     ["Complaint Category", ticket.category],
     ["Description", ticket.description],
     ["Address", ticket.address],
+    ...(hasGps ? [["Customer GPS", `${Number(ticket.latitude).toFixed(5)}, ${Number(ticket.longitude).toFixed(5)}`]] : []),
     ["Created Date", formatDateTime(ticket.createdAtMs)],
     ["Assigned Employee", ticket.assignedEmployee || "Awaiting Technician Pickup"],
     ["Resolution Remarks", ticket.resolutionRemarks || "No remarks added yet"]
@@ -591,7 +666,7 @@ async function openTicketDetailModal(ticket) {
 async function handleSubmitTicket(ev) {
   ev.preventDefault();
   const serviceId = $("portalServiceId")?.value.trim() || "";
-  const category = $("portalCategory")?.value || "Internet Not Working";
+  const category = $("portalCategory")?.value || "New CCTV Installation";
   const address = $("portalAddress")?.value.trim() || "";
   const description = $("portalDescription")?.value.trim() || "";
 
@@ -603,16 +678,27 @@ async function handleSubmitTicket(ev) {
     showBanner("Please enter your service address.", true);
     return;
   }
+  if (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0)) {
+    showBanner("GPS location is mandatory. Tap 'Capture GPS Location' before submitting.", true);
+    $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  if (state.selectedPhotoFiles.length < 2) {
+    showBanner(`2 photos are mandatory before raising a ticket (${state.selectedPhotoFiles.length}/2 uploaded).`, true);
+    $("portalPhotosInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = state.selectedPhotoFiles.length > 0 ? "Uploading Photos..." : "Submitting...";
+    btn.textContent = "Uploading 2 Photos...";
   }
   try {
     const uploadedPhotoUrls = [];
-    for (const item of state.selectedPhotoFiles.slice(0, 2)) {
-      const uploaded = await uploadComplaintPhoto(item.file);
+    for (let i = 0; i < 2; i++) {
+      const item = state.selectedPhotoFiles[i];
+      const uploaded = await uploadComplaintPhoto(item.file, i);
       uploadedPhotoUrls.push(uploaded.photoURL);
     }
     if (btn) btn.textContent = "Submitting...";
@@ -622,6 +708,8 @@ async function handleSubmitTicket(ev) {
       category,
       address,
       description,
+      latitude: state.latitude,
+      longitude: state.longitude,
       photoUrls: uploadedPhotoUrls
     });
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
@@ -630,6 +718,10 @@ async function handleSubmitTicket(ev) {
       if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
     }
     state.selectedPhotoFiles = [];
+    state.latitude = 0;
+    state.longitude = 0;
+    state.gpsCaptured = false;
+    updatePortalGpsUi();
     if ($("portalPhotosInput")) $("portalPhotosInput").value = "";
     renderPhotoPreviews();
 
@@ -637,7 +729,7 @@ async function handleSubmitTicket(ev) {
     state.lastStatusQrUrl = buildStatusCheckQrUrl(ticketId);
     $("ticketSuccessTitle").textContent = `Ticket Registered: ${ticketId}`;
     $("ticketSuccessBody").textContent =
-      `Your complaint (${category}) has been saved with status OPEN. Scan the Status Check QR below anytime to track updates.`;
+      `Your ticket (${category}) has been registered with live GPS & 2 photos. Staff members can navigate directly to your GPS location.`;
     if ($("successStatusQrUrl")) {
       $("successStatusQrUrl").textContent = state.lastStatusQrUrl;
     }
@@ -688,7 +780,19 @@ function bindEvents() {
   $("tabBtnMyTickets")?.addEventListener("click", () => switchPortalView("status"));
   $("viewMyTicketsAfterSubmitBtn")?.addEventListener("click", () => switchPortalView("status"));
   $("refreshMyTicketsBtn")?.addEventListener("click", loadCustomerTickets);
+  $("portalCaptureGpsBtn")?.addEventListener("click", capturePortalGpsLocation);
   $("portalTicketForm")?.addEventListener("submit", handleSubmitTicket);
+  $("portalCategory")?.addEventListener("change", (ev) => {
+    syncPortalHighlightChips(ev.target.value);
+  });
+  $("portalHighlightedOptions")?.addEventListener("click", (ev) => {
+    const chip = ev.target.closest(".highlight-option-chip");
+    if (!chip) return;
+    const cat = chip.dataset.category;
+    if (!cat) return;
+    if ($("portalCategory")) $("portalCategory").value = cat;
+    syncPortalHighlightChips(cat);
+  });
   $("closeDetailModalBtn")?.addEventListener("click", () => {
     $("ticketDetailModal")?.classList.add("hidden");
   });
@@ -702,12 +806,18 @@ function bindEvents() {
   });
 
   $("portalPhotosInput")?.addEventListener("change", async (ev) => {
-    const files = [...(ev.target?.files || [])].slice(0, 2);
-    for (const oldItem of state.selectedPhotoFiles) {
-      if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
+    const incoming = [...(ev.target?.files || [])];
+    if (incoming.length === 0) return;
+
+    const existing = state.selectedPhotoFiles.length >= 2 ? [] : [...state.selectedPhotoFiles];
+    if (state.selectedPhotoFiles.length >= 2) {
+      for (const oldItem of state.selectedPhotoFiles) {
+        if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
+      }
     }
-    const next = [];
-    for (const file of files) {
+
+    for (const file of incoming) {
+      if (existing.length >= 2) break;
       if (!file.type || !file.type.startsWith("image/")) {
         showBanner("Only image files can be uploaded.", true);
         continue;
@@ -718,13 +828,14 @@ function bindEvents() {
       }
       try {
         const previewUrl = URL.createObjectURL(file);
-        next.push({ file, name: file.name, previewUrl });
+        existing.push({ file, name: file.name, previewUrl });
       } catch {
         const dataUrl = await compressImageToDataUrl(file);
-        next.push({ file, name: file.name, previewUrl: dataUrl });
+        existing.push({ file, name: file.name, previewUrl: dataUrl });
       }
     }
-    state.selectedPhotoFiles = next;
+    state.selectedPhotoFiles = existing.slice(0, 2);
+    if (ev.target) ev.target.value = "";
     renderPhotoPreviews();
   });
 }

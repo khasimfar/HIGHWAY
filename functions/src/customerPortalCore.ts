@@ -2,7 +2,16 @@ import * as crypto from "node:crypto";
 
 export const CUSTOMER_PORTAL_BASE_URL = "https://tickets.anamnetworks.com/customer.html";
 
+export const HIGHLIGHTED_PORTAL_CATEGORIES = [
+  "New CCTV Installation",
+  "New Internet Connection",
+  "Site Visit & Maintenance",
+  "Cameras Problem",
+  "Internet Problem",
+] as const;
+
 export const PORTAL_COMPLAINT_CATEGORIES = [
+  ...HIGHLIGHTED_PORTAL_CATEGORIES,
   "Internet Not Working",
   "Slow Internet",
   "Frequent Disconnection",
@@ -160,6 +169,11 @@ export function normalizePortalCategory(raw: unknown): PortalComplaintCategory |
   if (match) return match;
 
   const lower = clean.toLowerCase();
+  if (lower.includes("cctv") && (lower.includes("install") || lower.includes("new"))) return "New CCTV Installation";
+  if ((lower.includes("new") || lower.includes("conn")) && lower.includes("internet")) return "New Internet Connection";
+  if (lower.includes("site visit") || lower.includes("maintenance") || lower.includes("mantanace")) return "Site Visit & Maintenance";
+  if (lower.includes("camera")) return "Cameras Problem";
+  if (lower === "internet problem") return "Internet Problem";
   if (lower.includes("not working") || lower.includes("no internet")) return "Internet Not Working";
   if (lower.includes("slow")) return "Slow Internet";
   if (lower.includes("disconnect") || lower.includes("drop")) return "Frequent Disconnection";
@@ -168,6 +182,24 @@ export function normalizePortalCategory(raw: unknown): PortalComplaintCategory |
   if (lower.includes("wi-fi") || lower.includes("wifi")) return "Wi-Fi Problem";
   if (lower.includes("other")) return "Other";
   return null;
+}
+
+export function parseMandatoryGpsCoordinates(
+  rawLat: unknown,
+  rawLng: unknown
+): { latitude: number; longitude: number } | null {
+  if (rawLat === null || rawLat === undefined || rawLat === "" || rawLng === null || rawLng === undefined || rawLng === "") {
+    return null;
+  }
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat === 0 && lng === 0) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return {
+    latitude: Number(lat.toFixed(6)),
+    longitude: Number(lng.toFixed(6)),
+  };
 }
 
 export function mapInternalStatusToPortalStatus(

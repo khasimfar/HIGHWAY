@@ -22,7 +22,8 @@ fun SmartModuleRouter(
     onFeedback: (String) -> Unit,
     onTrackEmployeeLocation: (String) -> Unit = {},
     prefillQrData: ScannedQrTicketData? = null,
-    onClearPrefillQr: () -> Unit = {}
+    onClearPrefillQr: () -> Unit = {},
+    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {}
 ) {
     val context = LocalContext.current
     val remindersState by smartViewModel.remindersState.collectAsStateWithLifecycle()
@@ -248,7 +249,8 @@ fun SmartModuleRouter(
                     onSaved = onSaved
                 )
             },
-            onRecordInvoicePayment = billingIspViewModel::recordGstBillPayment
+            onRecordInvoicePayment = billingIspViewModel::recordGstBillPayment,
+            onShowTicketOnMap = onShowTicketOnMap
         )
         AppModule.AI_DASHBOARD -> AdminTicketAiDashboardScreen(
             metrics = adminAiMetrics,

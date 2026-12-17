@@ -240,7 +240,11 @@ class CustomerServiceRepository(
                 "preferredAppointmentTime" to preferredAppointmentTime.ifBlank { "Today 10:00 AM - 01:00 PM" }.take(80),
                 "assignedStaffUid" to "",
                 "assignedStaffName" to "",
-                "priority" to if (category == CustomerServiceCategory.FIBER_CABLE_CUT.label) "HIGH" else "NORMAL",
+                "priority" to if (
+                    category.equals(CustomerServiceCategory.FIBER_CABLE_CUT.label, ignoreCase = true) ||
+                    category.equals(CustomerServiceCategory.CAMERAS_PROBLEM.label, ignoreCase = true) ||
+                    category.equals(CustomerServiceCategory.INTERNET_PROBLEM.label, ignoreCase = true)
+                ) "HIGH" else "NORMAL",
                 "status" to "AVAILABLE",
                 "aiCallConsent" to aiCallConsent,
                 "aiOptOut" to !aiCallConsent,
@@ -292,13 +296,15 @@ class CustomerServiceRepository(
                 )
             ).await()
 
+            val navLink = "https://www.google.com/maps/dir/?api=1&destination=${"%.6f".format(Locale.US, latitude)},${"%.6f".format(Locale.US, longitude)}"
+            val gpsText = "GPS: ${"%.5f".format(Locale.US, latitude)}, ${"%.5f".format(Locale.US, longitude)}"
             postAlert(
                 targetUid = "ADMIN_BROADCAST",
                 targetRole = "ADMIN",
                 ticketId = docRef.id,
                 ticketNumber = ticketNumber,
                 title = "New Service Ticket $ticketNumber",
-                message = "$customerName reported $category at $address",
+                message = "$customerName reported $category at $address • $gpsText • Nav: $navLink".take(490),
                 type = "TICKET_NEW"
             )
             postAlert(
@@ -306,8 +312,8 @@ class CustomerServiceRepository(
                 targetRole = "STAFF",
                 ticketId = docRef.id,
                 ticketNumber = ticketNumber,
-                title = "Available Ticket $ticketNumber",
-                message = "$category at $address is ready for self-pickup.",
+                title = "Navigate Customer $ticketNumber ($category)".take(115),
+                message = "$customerName • $address • $gpsText • Navigate: $navLink".take(490),
                 type = "TICKET_AVAILABLE"
             )
             Result.success(ticketNumber)

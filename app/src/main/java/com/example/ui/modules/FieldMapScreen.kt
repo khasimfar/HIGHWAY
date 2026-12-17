@@ -1,7 +1,9 @@
 package com.example.ui.modules
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -70,7 +72,9 @@ fun FieldMapScreen(
     onFocusStaff: (String) -> Unit = {},
     onClearFocusedStaff: () -> Unit = {},
     onOpenOfflineMaps: () -> Unit = {},
-    onRequestLocationPermission: () -> Unit = {}
+    onRequestLocationPermission: () -> Unit = {},
+    focusedTicketId: String? = null,
+    onClearFocusedTicket: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf("ALL") }
@@ -80,6 +84,11 @@ fun FieldMapScreen(
 
     LaunchedEffect(focusedStaffUid) {
         if (!focusedStaffUid.isNullOrBlank() && filter !in listOf("ALL", "STAFF")) {
+            filter = "ALL"
+        }
+    }
+    LaunchedEffect(focusedTicketId) {
+        if (!focusedTicketId.isNullOrBlank() && filter !in listOf("ALL", "COMPLAINTS")) {
             filter = "ALL"
         }
     }
@@ -174,8 +183,17 @@ fun FieldMapScreen(
         )
     }
 
-    val effectiveCenterLat = focusedTarget?.lat?.takeIf { it != 0.0 } ?: currentGpsLat.takeIf { it != 0.0 }
-    val effectiveCenterLng = focusedTarget?.lng?.takeIf { it != 0.0 } ?: currentGpsLng.takeIf { it != 0.0 }
+    val focusedTicket = remember(focusedTicketId, serviceTickets) {
+        val tid = focusedTicketId?.takeIf { it.isNotBlank() } ?: return@remember null
+        serviceTickets.firstOrNull { it.id == tid || it.ticketNumber == tid }
+    }
+
+    val effectiveCenterLat = focusedTicket?.latitude?.takeIf { it != 0.0 }
+        ?: focusedTarget?.lat?.takeIf { it != 0.0 }
+        ?: currentGpsLat.takeIf { it != 0.0 }
+    val effectiveCenterLng = focusedTicket?.longitude?.takeIf { it != 0.0 }
+        ?: focusedTarget?.lng?.takeIf { it != 0.0 }
+        ?: currentGpsLng.takeIf { it != 0.0 }
     val effectiveStyleUrl = remember(isOnline, packs, mapConfig.styleUrl, effectiveCenterLat, effectiveCenterLng) {
         offlineMapRepo?.resolveEffectiveStyleUrl(
             configuredRemoteUrl = mapConfig.styleUrl,
@@ -543,6 +561,71 @@ fun FieldMapScreen(
             }
         }
 
+        if (focusedTicket != null && (focusedTicket.latitude != 0.0 || focusedTicket.longitude != 0.0)) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = IndianGreen),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("focused_customer_ticket_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Customer Location: ${focusedTicket.ticketNumber} (${focusedTicket.customerName})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IndianWhite
+                                )
+                                Text(
+                                    text = "${focusedTicket.category} • ${focusedTicket.address}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IndianWhite.copy(alpha = 0.9f)
+                                )
+                                Text(
+                                    text = "${"%.5f".format(Locale.US, focusedTicket.latitude)}, ${"%.5f".format(Locale.US, focusedTicket.longitude)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IndianWhite
+                                )
+                            }
+                            TextButton(onClick = onClearFocusedTicket) {
+                                Text("Clear", color = IndianWhite)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val navUri = Uri.parse("google.navigation:q=${focusedTicket.latitude},${focusedTicket.longitude}")
+                                val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${focusedTicket.latitude},${focusedTicket.longitude}")).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                try {
+                                    context.startActivity(navIntent)
+                                } catch (_: Exception) {
+                                    try { context.startActivity(fallback) } catch (_: Exception) {}
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Start Turn-by-Turn Navigation")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             CorridorMapCard(
                 pins = validPins,
@@ -552,7 +635,10 @@ fun FieldMapScreen(
                 attributionText = mapConfig.attributionText.ifBlank { "© OpenStreetMap contributors" },
                 centerLat = effectiveCenterLat,
                 centerLng = effectiveCenterLng,
-                initialZoom = if (focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0)) 15.0 else 11.0
+                initialZoom = if (
+                    (focusedTicket != null && (focusedTicket.latitude != 0.0 || focusedTicket.longitude != 0.0)) ||
+                    (focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0))
+                ) 15.0 else 11.0
             )
         }
 
@@ -634,6 +720,31 @@ fun FieldMapScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (pin.category == MapPinCategory.COMPLAINT) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        val navIntent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("google.navigation:q=${pin.lat},${pin.lng}")
+                                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                        val fallbackIntent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${pin.lat},${pin.lng}")
+                                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                        try {
+                                            context.startActivity(navIntent)
+                                        } catch (_: Exception) {
+                                            try { context.startActivity(fallbackIntent) } catch (_: Exception) {}
+                                        }
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(16.dp), tint = IndianGreen)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Navigate Customer", color = IndianGreen)
+                                }
+                            }
                         }
                     }
                 }

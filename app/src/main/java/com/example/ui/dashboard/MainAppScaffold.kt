@@ -216,18 +216,24 @@ fun MainAppScaffold(
             val key: String,
             val title: String,
             val message: String,
-            val createdSec: Long
+            val createdSec: Long,
+            val lat: Double = 0.0,
+            val lng: Double = 0.0
         )
         val currentPool = buildList {
             svcList.orEmpty()
                 .filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE", "OPEN") }
                 .forEach { t ->
+                    val hasGps = t.latitude != 0.0 || t.longitude != 0.0
+                    val gpsInfo = if (hasGps) " • GPS: ${"%.5f".format(t.latitude)}, ${"%.5f".format(t.longitude)}" else ""
                     add(
                         TicketPushCandidate(
                             key = "SVC_${t.id}",
                             title = "New Customer Ticket: ${t.ticketNumber.ifBlank { t.category }}",
-                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }} — Tap to View / Assign",
-                            createdSec = t.createdAt?.seconds ?: 0L
+                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }}$gpsInfo — Tap to Navigate / Assign",
+                            createdSec = t.createdAt?.seconds ?: 0L,
+                            lat = t.latitude,
+                            lng = t.longitude
                         )
                     )
                 }
@@ -239,7 +245,9 @@ fun MainAppScaffold(
                             key = "LEG_${t.id}",
                             title = "New Customer Ticket: ${t.title.ifBlank { t.category }}",
                             message = "${t.customerName.ifBlank { "Customer" }} • ${t.locationLabel.ifBlank { t.category }} — Tap to View / Assign",
-                            createdSec = t.createdAt?.seconds ?: 0L
+                            createdSec = t.createdAt?.seconds ?: 0L,
+                            lat = t.latitude,
+                            lng = t.longitude
                         )
                     )
                 }
@@ -272,7 +280,9 @@ fun MainAppScaffold(
                     message = item.message,
                     route = if (item.key.startsWith("SVC_")) "SERVICE_DESK" else "TICKETS",
                     isAlarm = false,
-                    isTicketAlert = true
+                    isTicketAlert = true,
+                    navLat = item.lat.takeIf { it != 0.0 || item.lng != 0.0 },
+                    navLng = item.lng.takeIf { it != 0.0 || item.lat != 0.0 }
                 )
             }
             ReminderAlarmReceiver.markPushedAlertKeys(context, pushedPoolKeys)
@@ -482,13 +492,23 @@ private fun AuthenticatedWorkspace(
         mutableStateOf<AppModule?>(if (isCustomerOnly) AppModule.SERVICE_DESK else null)
     }
     var focusedStaffUid by remember { mutableStateOf<String?>(null) }
+    var focusedTicketId by remember { mutableStateOf<String?>(null) }
     var pendingQrTicketPrefill by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
     val speedAlertPolicy by viewModel.speedAlertPolicyState.collectAsStateWithLifecycle()
 
     val onTrackEmployeeLocation: (String) -> Unit = { uid ->
         if (!isCustomerOnly && uid.isNotBlank()) {
+            focusedTicketId = null
             focusedStaffUid = uid
+            activeModule = null
+            currentTab = MainTab.MAP
+        }
+    }
+    val onShowTicketOnMap: (CustomerServiceTicket) -> Unit = { ticket ->
+        if (!isCustomerOnly && (ticket.latitude != 0.0 || ticket.longitude != 0.0)) {
+            focusedStaffUid = null
+            focusedTicketId = ticket.id.ifBlank { ticket.ticketNumber }
             activeModule = null
             currentTab = MainTab.MAP
         }
@@ -775,7 +795,8 @@ private fun AuthenticatedWorkspace(
                                         onTrackEmployeeLocation = onTrackEmployeeLocation,
                                         onFeedback = onLocalFeedback,
                                         prefillQrData = pendingQrTicketPrefill,
-                                        onClearPrefillQr = { pendingQrTicketPrefill = null }
+                                        onClearPrefillQr = { pendingQrTicketPrefill = null },
+                                        onShowTicketOnMap = onShowTicketOnMap
                                     )
                                 AppModule.EMPLOYEES -> StaffManagementScreen(
                                     staffRegistry = staffRegistry,
@@ -975,7 +996,9 @@ private fun AuthenticatedWorkspace(
                                     onFocusStaff = { focusedStaffUid = it },
                                     onClearFocusedStaff = { focusedStaffUid = null },
                                     onOpenOfflineMaps = { activeModule = AppModule.OFFLINE_MAPS },
-                                    onRequestLocationPermission = requestLocationPerm
+                                    onRequestLocationPermission = requestLocationPerm,
+                                    focusedTicketId = focusedTicketId,
+                                    onClearFocusedTicket = { focusedTicketId = null }
                                 )
                                 MainTab.TICKETS -> TicketsScreen(
                                     profile = profile,

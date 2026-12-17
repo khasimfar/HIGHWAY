@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -246,7 +247,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             route: String = "REMINDERS",
             isAlarm: Boolean = false,
             isTicketAlert: Boolean = false,
-            isSpeedAlert: Boolean = false
+            isSpeedAlert: Boolean = false,
+            navLat: Double? = null,
+            navLng: Double? = null
         ) {
             ReminderScheduler.ensureNotificationChannels(context)
             when {
@@ -285,7 +288,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 else -> longArrayOf(0, 250, 150, 250)
             }
 
-            val notification = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(message)
@@ -298,10 +301,25 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 .setCategory(if (isSpeedAlert || isAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(openPending)
                 .setAutoCancel(true)
-                .build()
+
+            if (navLat != null && navLng != null && (navLat != 0.0 || navLng != 0.0)) {
+                val navIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("geo:$navLat,$navLng?q=$navLat,$navLng")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                val navPending = PendingIntent.getActivity(
+                    context,
+                    notifId + 900,
+                    navIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, "Navigate Customer", navPending)
+            }
 
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(notifId, notification)
+            manager.notify(notifId, builder.build())
         }
 
         private fun actionBroadcast(

@@ -1,7 +1,11 @@
 package com.example.ui.modules
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,8 +36,51 @@ import coil.compose.AsyncImage
 import com.example.data.*
 import com.example.ui.theme.*
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private fun openCustomerLocationNavigation(
+    context: Context,
+    latitude: Double,
+    longitude: Double,
+    customerLabel: String,
+    onError: (String) -> Unit
+) {
+    if (latitude == 0.0 && longitude == 0.0) {
+        onError("Customer GPS coordinates are missing for this ticket.")
+        return
+    }
+    val navUri = Uri.parse("google.navigation:q=$latitude,$longitude")
+    val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val geoIntent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude(${Uri.encode(customerLabel)})")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val webIntent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(navIntent)
+    } catch (_: Exception) {
+        try {
+            context.startActivity(geoIntent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(webIntent)
+            } catch (_: Exception) {
+                onError("No Maps or Browser app found to open GPS navigation.")
+            }
+        }
+    }
+}
 
 @Composable
 fun CustomerServiceDeskScreen(
@@ -95,7 +142,8 @@ fun CustomerServiceDeskScreen(
         notes: String,
         onSaved: (GstDocument) -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
-    onRecordInvoicePayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit = { _, _, _ -> }
+    onRecordInvoicePayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit = { _, _, _ -> },
+    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {}
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -649,6 +697,69 @@ fun CustomerServiceDeskScreen(
                             modifier = Modifier.fillMaxWidth().testTag("service_ticket_address_input")
                         )
 
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SaffronContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.5.dp, Saffron),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("highlighted_service_options_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Highlighted Service Options (Tap to Select)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    CustomerServiceCategory.HIGHLIGHTED_CATEGORIES.chunked(2).forEach { rowCats ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowCats.forEach { cat ->
+                                                val isSelected = selectedCategory == cat
+                                                FilterChip(
+                                                    selected = isSelected,
+                                                    onClick = { selectedCategory = cat },
+                                                    label = {
+                                                        Text(
+                                                            cat.label,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = Saffron,
+                                                        selectedLabelColor = NavyBlue
+                                                    ),
+                                                    border = FilterChipDefaults.filterChipBorder(
+                                                        enabled = true,
+                                                        selected = isSelected,
+                                                        borderColor = Saffron,
+                                                        selectedBorderColor = NavyBlue
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("highlighted_category_${cat.name}")
+                                                )
+                                            }
+                                            if (rowCats.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Box {
                             OutlinedButton(
                                 onClick = { categoryDropdownOpen = true },
@@ -822,6 +933,54 @@ fun CustomerServiceDeskScreen(
                         }
                         Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
                         Text("Address: ${ticket.address} • Slot: ${ticket.preferredAppointmentTime}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ticket.latitude != 0.0 || ticket.longitude != 0.0) {
+                            Text(
+                                text = "Customer GPS: ${"%.5f".format(Locale.US, ticket.latitude)}, ${"%.5f".format(Locale.US, ticket.longitude)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = IndianGreen
+                            )
+                            if (role == UserRole.STAFF || role == UserRole.ADMIN) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            openCustomerLocationNavigation(
+                                                context = context,
+                                                latitude = ticket.latitude,
+                                                longitude = ticket.longitude,
+                                                customerLabel = "${ticket.ticketNumber} ${ticket.customerName}",
+                                                onError = onFeedback
+                                            )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = IndianGreen,
+                                            contentColor = IndianWhite
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("navigate_customer_location_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Navigate Customer")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onShowTicketOnMap(ticket) },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("show_ticket_map_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Map Pin")
+                                    }
+                                }
+                            }
+                        }
                         if (ticket.completionNotes.isNotBlank()) {
                             Text(
                                 "Done Work: ${ticket.completionNotes}",

@@ -54,7 +54,13 @@ class CustomerQrPortalTest {
     }
 
     @Test
-    fun `all 7 customer portal complaint categories map cleanly`() {
+    fun `all 7 customer portal complaint categories and 5 highlighted options map cleanly`() {
+        assertEquals(CustomerServiceCategory.NEW_CCTV_INSTALLATION, CustomerServiceCategory.fromLabel("New CCTV Installation"))
+        assertEquals(CustomerServiceCategory.NEW_INTERNET_CONNECTION, CustomerServiceCategory.fromLabel("New Internet Connection"))
+        assertEquals(CustomerServiceCategory.SITE_VISIT_MAINTENANCE, CustomerServiceCategory.fromLabel("Site Visit & Maintenance"))
+        assertEquals(CustomerServiceCategory.CAMERAS_PROBLEM, CustomerServiceCategory.fromLabel("Cameras Problem"))
+        assertEquals(CustomerServiceCategory.INTERNET_PROBLEM, CustomerServiceCategory.fromLabel("Internet Problem"))
+        assertEquals(5, CustomerServiceCategory.HIGHLIGHTED_CATEGORIES.size)
         assertEquals(CustomerServiceCategory.INTERNET_NOT_WORKING, CustomerServiceCategory.fromLabel("Internet Not Working"))
         assertEquals(CustomerServiceCategory.SLOW_INTERNET, CustomerServiceCategory.fromLabel("Slow Internet"))
         assertEquals(CustomerServiceCategory.FREQUENT_DISCONNECTION, CustomerServiceCategory.fromLabel("Frequent Disconnection"))

@@ -17,6 +17,7 @@ import {
   maskPhoneNumber,
   normalizeIndianPhone,
   normalizePortalCategory,
+  parseMandatoryGpsCoordinates,
   phonesMatch,
   sanitizePhotoDataUrls,
   sanitizeStoragePhotoUrls,
@@ -622,8 +623,18 @@ export const submitCustomerPortalTicket = onCall(
       .trim()
       .slice(0, 80);
 
+    const coords = parseMandatoryGpsCoordinates(payload.latitude, payload.longitude);
+    if (!coords) {
+      throw new HttpsError("invalid-argument", "Live GPS location is mandatory to raise a ticket.");
+    }
+
     const sanitizedStorageUrls = sanitizeStoragePhotoUrls(payload.photoUrls);
-    const sanitizedPhotos = sanitizedStorageUrls.length > 0 ? [] : sanitizePhotoDataUrls(payload.photoUploads);
+    const sanitizedPhotos = sanitizedStorageUrls.length >= 2
+      ? []
+      : sanitizePhotoDataUrls(payload.photoUploads).slice(0, 2 - sanitizedStorageUrls.length);
+    if (sanitizedStorageUrls.length + sanitizedPhotos.length < 2) {
+      throw new HttpsError("invalid-argument", "2 photos are mandatory before submitting a ticket.");
+    }
     const ticketRef = db.collection("service_tickets").doc();
     const year = new Date().getFullYear();
     const counterRef = db.collection("app_settings").doc("ticket_counter");
@@ -662,8 +673,13 @@ export const submitCustomerPortalTicket = onCall(
       photoUrls.push(`portal_photo/${photoRef.id}`);
     }
 
-    const priority = category === "Fiber Cable Damage" ? "HIGH" : "NORMAL";
+    const priority =
+      category === "Fiber Cable Damage" || category === "Cameras Problem" || category === "Internet Problem"
+        ? "HIGH"
+        : "NORMAL";
     const nowMs = Date.now();
+    const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${coords.latitude},${coords.longitude}`;
+    const gpsSummary = `GPS: ${coords.latitude}, ${coords.longitude}`;
 
     await ticketRef.set({
       ticketNumber,
@@ -676,13 +692,13 @@ export const submitCustomerPortalTicket = onCall(
       address,
       category,
       description,
-      photoUri1: photoUrls[0] || "",
-      photoUri2: photoUrls[1] || "",
+      photoUri1: String(photoUrls[0] || "").slice(0, 500),
+      photoUri2: String(photoUrls[1] || "").slice(0, 500),
       photoUrls,
       beforePhotoUri1: "",
       beforePhotoUri2: "",
-      latitude: 0.0,
-      longitude: 0.0,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
       preferredAppointmentTime: "As soon as possible",
       assignedStaffUid: "",
       assignedStaffName: "",
@@ -726,9 +742,23 @@ export const submitCustomerPortalTicket = onCall(
       targetRole: "ADMIN",
       ticketId: ticketRef.id,
       ticketNumber,
-      title: `New Customer QR Ticket (${ticketNumber})`,
-      message: `${customerName} raised ${category} via Customer QR Portal (${address}).`,
+      title: `New Customer Ticket (${ticketNumber})`,
+      message: `${customerName} raised ${category} (${address}) • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
       type: "TICKET_NEW",
+      read: false,
+      createdBy: "CLOUD_FUNCTION",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await db.collection("customer_notifications").add({
+      targetUid: "STAFF_BROADCAST",
+      targetRole: "STAFF",
+      ticketId: ticketRef.id,
+      ticketNumber,
+      title: `Navigate Customer ${ticketNumber} (${category})`.slice(0, 120),
+      message: `${customerName} • ${address} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
+      type: "TICKET_AVAILABLE",
       read: false,
       createdBy: "CLOUD_FUNCTION",
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -739,6 +769,8 @@ export const submitCustomerPortalTicket = onCall(
       ticketDocId: ticketRef.id,
       ticketNumber,
       customerId,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
     });
 
     return {
@@ -746,6 +778,8 @@ export const submitCustomerPortalTicket = onCall(
       ticketDocId: ticketRef.id,
       ticketId: ticketNumber,
       ticketNumber,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
       status: "OPEN",
       createdAtMs: nowMs,
     };
@@ -829,6 +863,8 @@ export const getCustomerPortalTickets = onCall(
           rawStatus: String(t.status || "OPEN"),
           assignedEmployee: String(t.assignedStaffName || ""),
           resolutionRemarks: String(t.resolutionRemarks || t.completionNotes || ""),
+          latitude: Number(t.latitude || 0),
+          longitude: Number(t.longitude || 0),
           photoUrls: Array.isArray(t.photoUrls) ? t.photoUrls : [],
           createdAtMs,
           updatedAtMs,

@@ -70,6 +70,11 @@ enum class ReminderType(
 }
 
 enum class CustomerServiceCategory(val label: String) {
+    NEW_CCTV_INSTALLATION("New CCTV Installation"),
+    NEW_INTERNET_CONNECTION("New Internet Connection"),
+    SITE_VISIT_MAINTENANCE("Site Visit & Maintenance"),
+    CAMERAS_PROBLEM("Cameras Problem"),
+    INTERNET_PROBLEM("Internet Problem"),
     INTERNET_NOT_WORKING("Internet not working"),
     SLOW_INTERNET("Slow internet"),
     FREQUENT_DISCONNECTION("Frequent Disconnection"),
@@ -80,10 +85,17 @@ enum class CustomerServiceCategory(val label: String) {
     FIBER_CABLE_CUT("Fiber cable cut"),
     FIBER_MAINTENANCE("Fiber maintenance"),
     WIFI_PROBLEM("Wi-Fi Problem"),
-    NEW_INTERNET_CONNECTION("New internet connection"),
     OTHER_COMPLAINTS("Other complaints");
 
     companion object {
+        val HIGHLIGHTED_CATEGORIES: List<CustomerServiceCategory> = listOf(
+            NEW_CCTV_INSTALLATION,
+            NEW_INTERNET_CONNECTION,
+            SITE_VISIT_MAINTENANCE,
+            CAMERAS_PROBLEM,
+            INTERNET_PROBLEM
+        )
+
         fun fromLabel(label: String?): CustomerServiceCategory {
             val clean = label?.trim().orEmpty()
             if (clean.equals("Fiber Cable Damage", ignoreCase = true)) return FIBER_CABLE_CUT

@@ -10,6 +10,7 @@ import {
   getFirestore,
   collection,
   doc,
+  addDoc,
   getDoc,
   setDoc,
   updateDoc,
@@ -19,6 +20,12 @@ import {
   runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+import {
+  getStorage,
+  ref,
+  uploadBytes,
+  getDownloadURL
+} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-storage.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
@@ -71,9 +78,11 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
+const storage = getStorage(app);
 const functions = getFunctions(app, "us-central1");
 const manageCustomerQrFn = httpsCallable(functions, "manageCustomerQr");
 const googleProvider = new GoogleAuthProvider();
+const MAX_WEB_PHOTO_BYTES = 5 * 1024 * 1024;
 
 const state = {
   user: null,
@@ -91,6 +100,8 @@ const state = {
   customerQrDirectory: [],
   activeCustomerQr: null,
   activeCustomerQrMode: "raise",
+  ticketGps: { captured: false, lat: 0, lng: 0 },
+  ticketPhotoFiles: [],
   unsubs: [],
   map: null,
   mapLayerGroup: null
@@ -449,10 +460,24 @@ function renderMapMarkers() {
     }
   }
   for (const t of state.tickets) {
-    if (t.latitude && t.longitude) {
-      const c = window.L.circleMarker([t.latitude, t.longitude], { radius: 7, color: "#ff9933" }).addTo(state.mapLayerGroup);
-      c.bindPopup(`${t.ticketNumber || "Ticket"} • ${t.customerName || ""}`);
-      points.push([t.latitude, t.longitude]);
+    const lat = Number(t.latitude || 0);
+    const lng = Number(t.longitude || 0);
+    if (lat !== 0 || lng !== 0) {
+      const c = window.L.circleMarker([lat, lng], { radius: 8, color: "#ff9933", fillColor: "#ff9933", fillOpacity: 0.7 }).addTo(state.mapLayerGroup);
+      const wrap = document.createElement("div");
+      const titleEl = document.createElement("strong");
+      titleEl.textContent = `${t.ticketNumber || "Ticket"} • ${t.customerName || "Customer"}`;
+      const descEl = document.createElement("div");
+      descEl.textContent = `${t.category || ""} • ${t.address || ""}`;
+      const navAnchor = document.createElement("a");
+      navAnchor.href = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+      navAnchor.target = "_blank";
+      navAnchor.rel = "noopener noreferrer";
+      navAnchor.textContent = "Navigate Customer Location";
+      navAnchor.style.cssText = "display:inline-block;margin-top:6px;font-weight:700;color:#138808;";
+      wrap.append(titleEl, descEl, navAnchor);
+      c.bindPopup(wrap);
+      points.push([lat, lng]);
     }
   }
   if (points.length > 0) {
@@ -699,13 +724,35 @@ function renderTickets() {
     const invSummary = linkedInv
       ? ` • Invoice ${linkedInv.docNumber}: ₹${Number(linkedInv.grandTotal || 0).toFixed(2)} (Pay UPI: ${resolveEffectiveUpiId()})`
       : "";
+    const hasGps = Number(t.latitude || 0) !== 0 || Number(t.longitude || 0) !== 0;
+    const gpsPart = hasGps ? ` • GPS: ${Number(t.latitude).toFixed(5)}, ${Number(t.longitude).toFixed(5)}` : "";
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
     );
     const right = el("div", "form-actions");
     const statusClass = t.status === "CLOSED" ? "pill-green" : (t.status === "OPEN" ? "pill-open" : "pill-amber");
     right.append(el("span", `pill ${statusClass}`, String(t.status || "NEW").replaceAll("_", " ")));
+
+    if ((role === "ADMIN" || role === "STAFF") && hasGps) {
+      const navLink = el("a", "btn btn-navigate", "Navigate Customer");
+      navLink.href = `https://www.google.com/maps/dir/?api=1&destination=${Number(t.latitude)},${Number(t.longitude)}`;
+      navLink.target = "_blank";
+      navLink.rel = "noopener noreferrer";
+      right.append(navLink);
+
+      const mapFocusBtn = el("button", "btn btn-outline", "Map Pin");
+      mapFocusBtn.type = "button";
+      mapFocusBtn.addEventListener("click", () => {
+        switchTab("overview");
+        ensureMapInitialized();
+        renderMapMarkers();
+        if (state.map) {
+          state.map.setView([Number(t.latitude), Number(t.longitude)], 16);
+        }
+      });
+      right.append(mapFocusBtn);
+    }
 
     if (role === "ADMIN" || role === "STAFF") {
       const phoneDigits = String(t.whatsappSenderPhone || t.customerMobile || "").replace(/[^\d]/g, "");
@@ -1287,6 +1334,134 @@ function bindEvents() {
     }
   });
 
+  function syncWebHighlightChips(cat) {
+    $("webHighlightedOptions")?.querySelectorAll(".highlight-option-chip").forEach((chip) => {
+      chip.classList.toggle("active", chip.dataset.category === cat);
+    });
+  }
+
+  function updateWebTicketGpsUi() {
+    const ready = state.ticketGps.captured && (state.ticketGps.lat !== 0 || state.ticketGps.lng !== 0);
+    const box = $("webGpsBox");
+    const statusEl = $("webGpsStatus");
+    const mapLink = $("webGpsMapLink");
+    const btn = $("webCaptureGpsBtn");
+    if (box) box.classList.toggle("ready", ready);
+    if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location *";
+    if (statusEl) {
+      statusEl.textContent = ready
+        ? `Live GPS Locked: ${state.ticketGps.lat.toFixed(6)}, ${state.ticketGps.lng.toFixed(6)}`
+        : "Required: Capture live GPS so assigned staff can navigate directly to your location.";
+    }
+    if (mapLink) {
+      if (ready) {
+        mapLink.href = `https://www.google.com/maps/dir/?api=1&destination=${state.ticketGps.lat},${state.ticketGps.lng}`;
+        mapLink.textContent = `Open Captured Location (${state.ticketGps.lat.toFixed(5)}, ${state.ticketGps.lng.toFixed(5)})`;
+        mapLink.classList.remove("hidden");
+      } else {
+        mapLink.classList.add("hidden");
+      }
+    }
+  }
+
+  function renderWebPhotoPreviews() {
+    const grid = $("webPhotoPreviewGrid");
+    const pill = $("webPhotoCountPill");
+    const box = $("webPhotoBox");
+    const count = state.ticketPhotoFiles.length;
+    if (pill) {
+      pill.textContent = count >= 2 ? "2 / 2 photos ready ✓" : `${count} / 2 photos *`;
+      pill.className = `pill ${count >= 2 ? "pill-green" : "pill-amber"}`;
+    }
+    if (box) box.classList.toggle("ready", count >= 2);
+    if (!grid) return;
+    grid.replaceChildren();
+    state.ticketPhotoFiles.forEach((item, idx) => {
+      const wrap = el("div", "photo-preview-item");
+      const img = document.createElement("img");
+      img.src = item.previewUrl;
+      img.alt = `Ticket photo ${idx + 1}`;
+      const rmBtn = el("button", "btn btn-outline btn-xs", "Remove");
+      rmBtn.type = "button";
+      rmBtn.addEventListener("click", () => {
+        if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
+        state.ticketPhotoFiles.splice(idx, 1);
+        renderWebPhotoPreviews();
+      });
+      wrap.append(img, rmBtn);
+      grid.append(wrap);
+    });
+  }
+
+  $("ticketCategoryInput")?.addEventListener("change", (ev) => {
+    syncWebHighlightChips(ev.target.value);
+  });
+  $("webHighlightedOptions")?.addEventListener("click", (ev) => {
+    const chip = ev.target.closest(".highlight-option-chip");
+    if (!chip) return;
+    const cat = chip.dataset.category;
+    if (!cat) return;
+    if ($("ticketCategoryInput")) $("ticketCategoryInput").value = cat;
+    syncWebHighlightChips(cat);
+  });
+
+  $("webCaptureGpsBtn")?.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      showBanner("GPS geolocation is not supported on this browser.");
+      return;
+    }
+    const btn = $("webCaptureGpsBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Capturing GPS...";
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        state.ticketGps = {
+          captured: true,
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6))
+        };
+        if (btn) btn.disabled = false;
+        updateWebTicketGpsUi();
+        showBanner(`GPS captured (${state.ticketGps.lat.toFixed(5)}, ${state.ticketGps.lng.toFixed(5)}).`);
+      },
+      (err) => {
+        if (btn) btn.disabled = false;
+        updateWebTicketGpsUi();
+        showBanner(err?.message || "Enable browser location permission and try again.");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+
+  $("webTicketPhotosInput")?.addEventListener("change", (ev) => {
+    const incoming = [...(ev.target?.files || [])];
+    if (incoming.length === 0) return;
+
+    const existing = state.ticketPhotoFiles.length >= 2 ? [] : [...state.ticketPhotoFiles];
+    if (state.ticketPhotoFiles.length >= 2) {
+      for (const oldItem of state.ticketPhotoFiles) {
+        if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
+      }
+    }
+    for (const file of incoming) {
+      if (existing.length >= 2) break;
+      if (!file.type || !file.type.startsWith("image/")) {
+        showBanner("Only image files are allowed.");
+        continue;
+      }
+      if (file.size <= 0 || file.size > MAX_WEB_PHOTO_BYTES) {
+        showBanner(`${file.name} exceeds 5 MB limit.`);
+        continue;
+      }
+      existing.push({ file, name: file.name, previewUrl: URL.createObjectURL(file) });
+    }
+    state.ticketPhotoFiles = existing.slice(0, 2);
+    if (ev.target) ev.target.value = "";
+    renderWebPhotoPreviews();
+  });
+
   $("newTicketForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const submitBtn = $("submitTicketBtn");
@@ -1298,7 +1473,7 @@ function bindEvents() {
 
     const customerNameInput = $("ticketCustomerNameInput")?.value.trim() || "";
     const customerPhoneInput = $("ticketPhoneInput")?.value.trim() || "";
-    const category = $("ticketCategoryInput")?.value || "Internet not working";
+    const category = $("ticketCategoryInput")?.value || "New CCTV Installation";
     const preferredTime = ($("ticketPreferredTimeInput")?.value || "As soon as possible").trim().slice(0, 80);
     const address = $("ticketAddressInput")?.value.trim() || "";
     const description = $("ticketDescInput")?.value.trim() || "";
@@ -1312,9 +1487,29 @@ function bindEvents() {
       return;
     }
 
+    if (!state.ticketGps.captured || (state.ticketGps.lat === 0 && state.ticketGps.lng === 0)) {
+      if (statusDiv) {
+        statusDiv.classList.add("error");
+        statusDiv.textContent = "GPS location is mandatory. Click 'Capture GPS Location' first.";
+      }
+      showBanner("GPS location is mandatory before raising a ticket.");
+      $("webCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
+    if (state.ticketPhotoFiles.length < 2) {
+      if (statusDiv) {
+        statusDiv.classList.add("error");
+        statusDiv.textContent = `2 photos are mandatory before submitting (${state.ticketPhotoFiles.length}/2 selected).`;
+      }
+      showBanner("2 photos are mandatory before raising a ticket.");
+      $("webTicketPhotosInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Submitting...";
+      submitBtn.textContent = "Uploading 2 Photos...";
     }
 
     try {
@@ -1324,6 +1519,27 @@ function bindEvents() {
       }
 
       const activeProfile = state.profile;
+      const uploadedPhotoUrls = [];
+      for (let i = 0; i < 2; i++) {
+        const file = state.ticketPhotoFiles[i].file;
+        const rawExt = String(file.name || "photo.jpg").split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+        const ext = ["jpg", "jpeg", "png", "webp"].includes(rawExt) ? rawExt : "jpg";
+        const path = `complaint_photos/${activeProfile.userId}/${Date.now()}_p${i + 1}.${ext}`;
+        const photoRef = ref(storage, path);
+        await uploadBytes(photoRef, file, { contentType: file.type || "image/jpeg" });
+        const url = await getDownloadURL(photoRef);
+        uploadedPhotoUrls.push(url);
+      }
+
+      if (submitBtn) submitBtn.textContent = "Submitting Ticket...";
+
+      const lat = state.ticketGps.lat;
+      const lng = state.ticketGps.lng;
+      const priority =
+        category === "Fiber cable cut" || category === "Cameras Problem" || category === "Internet Problem"
+          ? "HIGH"
+          : "NORMAL";
+
       const counterRef = doc(db, "app_settings", "ticket_counter");
       const tRef = doc(collection(db, "service_tickets"));
       const year = new Date().getFullYear();
@@ -1342,14 +1558,15 @@ function bindEvents() {
           address: address.slice(0, 250),
           category,
           description: description.slice(0, 1200),
-          photoUri1: "",
-          photoUri2: "",
-          latitude: 0,
-          longitude: 0,
+          photoUri1: String(uploadedPhotoUrls[0] || "").slice(0, 500),
+          photoUri2: String(uploadedPhotoUrls[1] || "").slice(0, 500),
+          photoUrls: uploadedPhotoUrls,
+          latitude: lat,
+          longitude: lng,
           preferredAppointmentTime: preferredTime,
           assignedStaffUid: "",
           assignedStaffName: "",
-          priority: "NORMAL",
+          priority,
           status: "NEW",
           aiCallConsent: false,
           aiOptOut: false,
@@ -1373,11 +1590,50 @@ function bindEvents() {
           updatedAt: serverTimestamp()
         });
       });
+
+      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+      const customerLabel = (customerNameInput || activeProfile.name || "Customer").slice(0, 80);
+      await addDoc(collection(db, "customer_notifications"), {
+        targetUid: "STAFF_BROADCAST",
+        targetRole: "STAFF",
+        ticketId: tRef.id,
+        ticketNumber: ticketNo,
+        title: `Navigate Customer ${ticketNo} (${category})`.slice(0, 120),
+        message: `${customerLabel} • ${address} • GPS: ${lat}, ${lng} • Navigate: ${navUrl}`.slice(0, 500),
+        type: "TICKET_AVAILABLE",
+        read: false,
+        createdBy: activeProfile.userId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      await addDoc(collection(db, "customer_notifications"), {
+        targetUid: "ADMIN_BROADCAST",
+        targetRole: "ADMIN",
+        ticketId: tRef.id,
+        ticketNumber: ticketNo,
+        title: `New Customer Web Ticket (${ticketNo})`.slice(0, 120),
+        message: `${customerLabel} raised ${category} (${address}) • GPS: ${lat}, ${lng} • Nav: ${navUrl}`.slice(0, 500),
+        type: "TICKET_NEW",
+        read: false,
+        createdBy: activeProfile.userId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
       if ($("ticketAddressInput")) $("ticketAddressInput").value = "";
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
+      for (const item of state.ticketPhotoFiles) {
+        if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
+      }
+      state.ticketPhotoFiles = [];
+      state.ticketGps = { captured: false, lat: 0, lng: 0 };
+      if ($("webTicketPhotosInput")) $("webTicketPhotosInput").value = "";
+      updateWebTicketGpsUi();
+      renderWebPhotoPreviews();
+
       if (statusDiv) {
         statusDiv.classList.remove("error");
-        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Synced live with Service Desk.`;
+        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Live GPS & 2 photos saved. Staff can navigate to your location.`;
       }
       showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com.`);
     } catch (err) {

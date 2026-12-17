@@ -190,6 +190,16 @@
           <span id="ticketsCountPill" class="pill">0 tickets</span>
         </div>
         <form id="newTicketForm" class="support-form">
+          <div class="highlighted-options-wrap">
+            <div class="highlighted-options-title">Highlighted Service Options (Tap to Select)</div>
+            <div id="webHighlightedOptions" class="highlighted-options-grid">
+              <button type="button" class="highlight-option-chip active" data-category="New CCTV Installation">New CCTV Installation</button>
+              <button type="button" class="highlight-option-chip" data-category="New Internet Connection">New Internet Connection</button>
+              <button type="button" class="highlight-option-chip" data-category="Site Visit & Maintenance">Site Visit &amp; Maintenance</button>
+              <button type="button" class="highlight-option-chip" data-category="Cameras Problem">Cameras Problem</button>
+              <button type="button" class="highlight-option-chip" data-category="Internet Problem">Internet Problem</button>
+            </div>
+          </div>
           <div class="form-grid">
             <div>
               <label for="ticketCustomerNameInput">Customer Name</label>
@@ -200,17 +210,19 @@
               <input id="ticketPhoneInput" type="tel" required placeholder="Enter phone number" />
             </div>
             <div>
-              <label for="ticketCategoryInput">Issue Type</label>
+              <label for="ticketCategoryInput">Issue Type *</label>
               <select id="ticketCategoryInput">
+                <option value="New CCTV Installation">New CCTV Installation</option>
+                <option value="New Internet Connection">New Internet Connection</option>
+                <option value="Site Visit & Maintenance">Site Visit &amp; Maintenance</option>
+                <option value="Cameras Problem">Cameras Problem</option>
+                <option value="Internet Problem">Internet Problem</option>
                 <option value="Internet not working">No Internet</option>
                 <option value="Slow internet">Slow Speed</option>
                 <option value="Router problem">Router / Cable Issue</option>
                 <option value="Other complaints">Billing / Other</option>
                 <option value="Fiber cable cut">Fiber cable cut</option>
                 <option value="Fiber maintenance">Fiber maintenance</option>
-                <option value="New internet connection">New internet connection</option>
-                <option value="CCTV camera problem">CCTV camera problem</option>
-                <option value="CCTV installation">CCTV installation</option>
                 <option value="Networking problem">Networking problem</option>
               </select>
             </div>
@@ -224,12 +236,33 @@
               </select>
             </div>
             <div>
-              <label for="ticketAddressInput">Service Address</label>
+              <label for="ticketAddressInput">Service Address *</label>
               <input id="ticketAddressInput" type="text" required placeholder="Flat / Street Address" />
             </div>
           </div>
-          <label for="ticketDescInput">Details / Issue Description</label>
-          <textarea id="ticketDescInput" rows="3" required placeholder="Describe issue and landmark"></textarea>
+          <label for="ticketDescInput">Details / Issue Description *</label>
+          <textarea id="ticketDescInput" rows="3" required placeholder="Describe issue, installation request, and landmark"></textarea>
+
+          <div id="webGpsBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <div>
+                <label style="margin:0;">Customer GPS Location (Mandatory *)</label>
+                <div id="webGpsStatus" class="muted" style="font-size:13px;">Required: Capture live GPS so assigned staff can navigate directly to your location.</div>
+              </div>
+              <button id="webCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location *</button>
+            </div>
+            <a id="webGpsMapLink" class="hidden muted" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;">View Captured Location on Map</a>
+          </div>
+
+          <div id="webPhotoBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <label for="webTicketPhotosInput" style="margin:0;">2 Site / Fault Photos (Mandatory * — max 5 MB each)</label>
+              <span id="webPhotoCountPill" class="pill pill-amber">0 / 2 photos *</span>
+            </div>
+            <input id="webTicketPhotosInput" type="file" accept="image/*" multiple />
+            <div id="webPhotoPreviewGrid" class="photo-preview-grid"></div>
+          </div>
+
           <div class="form-actions">
             <button id="submitTicketBtn" class="btn btn-primary" type="submit">Submit Ticket</button>
           </div>

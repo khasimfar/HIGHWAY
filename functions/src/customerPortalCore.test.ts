@@ -15,6 +15,7 @@ import {
   maskPhoneNumber,
   normalizeIndianPhone,
   normalizePortalCategory,
+  parseMandatoryGpsCoordinates,
   phonesMatch,
   sanitizePhotoDataUrls,
   sanitizeStoragePhotoUrls,
@@ -60,15 +61,30 @@ test("Phone normalization, matching, and masking", () => {
   assert.equal(maskCustomerName("Ramesh Sharma"), "Ra**** Sh****");
 });
 
-test("Portal category validation supports all 7 required categories", () => {
-  assert.equal(PORTAL_COMPLAINT_CATEGORIES.length, 7);
+test("Portal category validation supports highlighted and standard categories", () => {
+  assert.equal(PORTAL_COMPLAINT_CATEGORIES.length, 12);
   for (const cat of PORTAL_COMPLAINT_CATEGORIES) {
     assert.equal(normalizePortalCategory(cat), cat);
   }
+  assert.equal(normalizePortalCategory("new cctv installation"), "New CCTV Installation");
+  assert.equal(normalizePortalCategory("new internet connection"), "New Internet Connection");
+  assert.equal(normalizePortalCategory("site visit & maintenance"), "Site Visit & Maintenance");
+  assert.equal(normalizePortalCategory("cameras problem"), "Cameras Problem");
+  assert.equal(normalizePortalCategory("internet problem"), "Internet Problem");
   assert.equal(normalizePortalCategory("wifi problem"), "Wi-Fi Problem");
   assert.equal(normalizePortalCategory("frequent disconnection"), "Frequent Disconnection");
   assert.equal(normalizePortalCategory("fiber cable damage"), "Fiber Cable Damage");
   assert.equal(normalizePortalCategory(""), null);
+});
+
+test("Mandatory GPS coordinate validation rejects missing or zero coordinates", () => {
+  assert.equal(parseMandatoryGpsCoordinates(0, 0), null);
+  assert.equal(parseMandatoryGpsCoordinates("", ""), null);
+  assert.equal(parseMandatoryGpsCoordinates(95, 77), null);
+  assert.deepEqual(parseMandatoryGpsCoordinates(28.6139123, 77.2090123), {
+    latitude: 28.613912,
+    longitude: 77.209012,
+  });
 });
 
 test("Portal ticket status normalizes internal workflow statuses cleanly", () => {

@@ -151,6 +151,17 @@
         </div>
 
         <form id="portalTicketForm" class="support-form">
+          <div class="highlighted-options-wrap" id="portalHighlightedOptionsWrap">
+            <div class="highlighted-options-title">Highlighted Service Options (Tap to Select)</div>
+            <div id="portalHighlightedOptions" class="highlighted-options-grid">
+              <button type="button" class="highlight-option-chip active" data-category="New CCTV Installation">New CCTV Installation</button>
+              <button type="button" class="highlight-option-chip" data-category="New Internet Connection">New Internet Connection</button>
+              <button type="button" class="highlight-option-chip" data-category="Site Visit & Maintenance">Site Visit &amp; Maintenance</button>
+              <button type="button" class="highlight-option-chip" data-category="Cameras Problem">Cameras Problem</button>
+              <button type="button" class="highlight-option-chip" data-category="Internet Problem">Internet Problem</button>
+            </div>
+          </div>
+
           <div class="form-grid">
             <div>
               <label for="portalCustName">Customer Name</label>
@@ -169,8 +180,13 @@
               <input id="portalServiceId" type="text" placeholder="Enter Service / Broadband ID" />
             </div>
             <div>
-              <label for="portalCategory">Complaint Category</label>
+              <label for="portalCategory">Service / Complaint Category *</label>
               <select id="portalCategory" required>
+                <option value="New CCTV Installation">New CCTV Installation</option>
+                <option value="New Internet Connection">New Internet Connection</option>
+                <option value="Site Visit & Maintenance">Site Visit &amp; Maintenance</option>
+                <option value="Cameras Problem">Cameras Problem</option>
+                <option value="Internet Problem">Internet Problem</option>
                 <option value="Internet Not Working">Internet Not Working</option>
                 <option value="Slow Internet">Slow Internet</option>
                 <option value="Frequent Disconnection">Frequent Disconnection</option>
@@ -181,18 +197,32 @@
               </select>
             </div>
             <div>
-              <label for="portalAddress">Address</label>
+              <label for="portalAddress">Address *</label>
               <input id="portalAddress" type="text" required placeholder="Service installation address" />
             </div>
           </div>
 
           <div>
-            <label for="portalDescription">Complaint Description</label>
-            <textarea id="portalDescription" rows="3" required placeholder="Describe your broadband or router problem (e.g. red LOS light blinking, slow speed)..."></textarea>
+            <label for="portalDescription">Complaint / Site Details *</label>
+            <textarea id="portalDescription" rows="3" required placeholder="Describe your CCTV installation, new internet, site visit, camera or internet issue..."></textarea>
           </div>
 
-          <div>
-            <label for="portalPhotosInput">Optional Photo Upload (Up to 2 images, max 5 MB each)</label>
+          <div id="portalGpsBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <div>
+                <label style="margin:0;">Live GPS Location (Mandatory *)</label>
+                <div id="portalGpsStatus" class="muted" style="font-size:13px;">Required: Capture live GPS coordinates so our staff can navigate to your location.</div>
+              </div>
+              <button id="portalCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location *</button>
+            </div>
+            <a id="portalGpsMapLink" class="hidden muted" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;">View Captured Location on Map</a>
+          </div>
+
+          <div id="portalPhotoBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <label for="portalPhotosInput" style="margin:0;">2 Site / Fault Photos (Mandatory * — max 5 MB each)</label>
+              <span id="portalPhotoCountPill" class="pill pill-amber">0 / 2 photos *</span>
+            </div>
             <input id="portalPhotosInput" type="file" accept="image/*" multiple />
             <div id="portalPhotoPreviewGrid" class="photo-preview-grid"></div>
           </div>

@@ -211,6 +211,8 @@ service cloud.firestore {
              (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 80)) &&
              data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
              data.category in [
+               'New CCTV Installation', 'New Internet Connection', 'Site Visit & Maintenance',
+               'Cameras Problem', 'Internet Problem',
                'Internet not working', 'Slow internet', 'Router problem',
                'CCTV camera problem', 'CCTV installation', 'Networking problem',
                'Fiber cable cut', 'Fiber maintenance', 'New internet connection', 'Other complaints',
