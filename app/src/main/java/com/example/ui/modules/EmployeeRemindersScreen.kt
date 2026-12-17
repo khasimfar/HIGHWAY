@@ -124,21 +124,21 @@ fun EmployeeRemindersScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "08:00 AM — WAKE UP ALARM (Plays 60s then auto-stops)",
+                                "08:00 AM — WAKE UP ALARM (Plays 30s then auto-stops)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Saffron
                             )
                             Text(ReminderType.WAKE_UP_8AM.message, color = IndianWhite, style = MaterialTheme.typography.bodyMedium)
                             if (isAlarmRinging) {
                                 Text(
-                                    "Alarm playing — stops automatically after 60 sec",
+                                    "Alarm playing — stops automatically after 30 sec",
                                     color = Saffron,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                        StatusBadge(text = if (isAlarmRinging) "RINGING (60s)" else (todayStatus?.wakeUpStatus ?: "PENDING"))
+                        StatusBadge(text = if (isAlarmRinging) "RINGING (30s)" else (todayStatus?.wakeUpStatus ?: "PENDING"))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -161,7 +161,7 @@ fun EmployeeRemindersScreen(
                         ) {
                             Icon(Icons.Default.Alarm, contentDescription = null, tint = Saffron, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Test 60s Alarm", color = Saffron)
+                            Text("Test 30s Alarm", color = Saffron)
                         }
                         TextButton(
                             onClick = {

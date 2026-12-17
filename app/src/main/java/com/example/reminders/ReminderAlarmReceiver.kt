@@ -91,6 +91,42 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             ) == PackageManager.PERMISSION_GRANTED
         }
 
+        fun isCustomerTicketPushType(
+            type: String,
+            ticketId: String = "",
+            ticketNumber: String = ""
+        ): Boolean {
+            val normalized = type.trim().uppercase()
+            if (normalized == "SPEED_ALERT" ||
+                normalized == "GPS_DISABLED_ALERT" ||
+                normalized == "ATTENDANCE_SITE_APPROVAL"
+            ) {
+                return false
+            }
+            return normalized.contains("TICKET") ||
+                ticketId.isNotBlank() ||
+                ticketNumber.isNotBlank()
+        }
+
+        internal fun hasPushedAlertKey(context: Context, key: String): Boolean {
+            if (key.isBlank()) return false
+            val prefs = context.getSharedPreferences("highway_eye_pushed_alerts", Context.MODE_PRIVATE)
+            val saved = prefs.getString("keys_csv", "").orEmpty()
+            if (saved.isBlank()) return false
+            return saved.split('|').contains(key)
+        }
+
+        internal fun markPushedAlertKeys(context: Context, keys: Collection<String>) {
+            val clean = keys.filter { it.isNotBlank() }
+            if (clean.isEmpty()) return
+            val prefs = context.getSharedPreferences("highway_eye_pushed_alerts", Context.MODE_PRIVATE)
+            val existing = prefs.getString("keys_csv", "").orEmpty()
+                .split('|')
+                .filter { it.isNotBlank() }
+            val merged = (existing + clean).distinct().takeLast(200)
+            prefs.edit().putString("keys_csv", merged.joinToString("|")).apply()
+        }
+
         fun showReminderNotification(
             context: Context,
             type: ReminderType,
@@ -243,12 +279,19 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val vibratePattern = when {
+                isSpeedAlert || isAlarm -> longArrayOf(0, 500, 250, 500)
+                isTicketAlert -> longArrayOf(0, 350, 150, 350)
+                else -> longArrayOf(0, 250, 150, 250)
+            }
+
             val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 .setSound(soundUri)
+                .setVibrate(vibratePattern)
                 .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(if (isSpeedAlert || isAlarm || isTicketAlert) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)

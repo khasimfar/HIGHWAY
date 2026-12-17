@@ -313,7 +313,7 @@ fun AuthScreen(
                     ) {
                         Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("www.anamnetworks.com")
+                        Text("tickets.anamnetworks.com")
                     }
                 }
 
@@ -338,7 +338,7 @@ fun AuthScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Scan this QR code from any phone camera to open www.anamnetworks.com, download the APK, or launch the app.",
+                                    text = "Scan this QR code from any phone camera to open tickets.anamnetworks.com, download the APK, or launch the app.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

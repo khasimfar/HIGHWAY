@@ -98,6 +98,8 @@ fun AttendanceScreen(
     onRequestLocationPermission: () -> Unit = {},
     onMarkAlertRead: (String) -> Unit = {},
     onTrackEmployeeLocation: (String) -> Unit = {},
+    standaloneSpeedGuardEnabled: Boolean = false,
+    onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,30 +180,12 @@ fun AttendanceScreen(
         records.filter { it.userId == profile.userId }
     }
     val activeShift = myRecords.firstOrNull { it.status == "CHECKED_IN" }
-    val nowMs by produceState(initialValue = System.currentTimeMillis(), myRecords, records) {
-        while (true) {
-            value = System.currentTimeMillis()
-            kotlinx.coroutines.delay(15_000L)
-        }
-    }
-    val windowMs = SHIFT_DURATION_MS
-    val recentShiftCheckIn = myRecords
-        .filter { it.checkInTimeMs > 0L && nowMs - it.checkInTimeMs < windowMs }
-        .maxByOrNull { it.checkInTimeMs }
-    val recentShiftCheckOut = myRecords
-        .filter { it.checkOutTimeMs > 0L && nowMs - it.checkOutTimeMs < windowMs }
-        .maxByOrNull { it.checkOutTimeMs }
-    val checkInLockedByShift = activeShift == null && (recentShiftCheckIn != null || recentShiftCheckOut != null)
-    val checkOutLockedByShift = activeShift != null && recentShiftCheckOut != null
-    val latestShiftTimestamp = maxOf(
-        recentShiftCheckIn?.checkInTimeMs ?: 0L,
-        recentShiftCheckOut?.checkOutTimeMs ?: 0L
-    )
-    val remainingLabel = remember(latestShiftTimestamp, nowMs) {
-        if (latestShiftTimestamp <= 0L) ""
-        else {
-            val rem = (latestShiftTimestamp + windowMs - nowMs).coerceAtLeast(60_000L)
-            "${rem / 3_600_000L}h ${(rem % 3_600_000L) / 60_000L}m"
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activeShift?.id) {
+        nowMs = System.currentTimeMillis()
+        while (activeShift != null) {
+            kotlinx.coroutines.delay(30_000L)
+            nowMs = System.currentTimeMillis()
         }
     }
     val timeFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
@@ -485,14 +469,17 @@ fun AttendanceScreen(
             }
         }
 
-        if (!isAdmin || activeShift != null) {
+        if (!isAdmin || activeShift != null || standaloneSpeedGuardEnabled) {
             item {
                 ActiveGpsOdometerCard(
                     activeShift = activeShift,
                     liveTelemetry = liveTelemetry,
                     onRequestLocationPermission = onRequestLocationPermission,
                     nowMs = nowMs,
-                    speedAlertPolicy = speedAlertPolicy
+                    speedAlertPolicy = speedAlertPolicy,
+                    showBackgroundGuardToggle = true,
+                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard
                 )
             }
         }
@@ -588,41 +575,11 @@ fun AttendanceScreen(
                         text = if (takingForOtherStaff) {
                             "Admin direct attendance entry for ${adminSelectedStaff?.name}. Auto-approved immediately."
                         } else {
-                            "Office 1 & Office 2 (${office1.radiusMeters.toInt()}m / ${office2.radiusMeters.toInt()}m geofence) allow automatic check-in. Site check-ins require Admin approval."
+                            "Office 1 & Office 2 (${office1.radiusMeters.toInt()}m / ${office2.radiusMeters.toInt()}m geofence) accept check-in automatically. Active shifts auto check-out after 10 hours with no 24h re-check-in lock."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    if (checkInLockedByShift) {
-                        Surface(
-                            color = IndianGreenContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("attendance_shift_locked_banner")
-                        ) {
-                            Text(
-                                text = "10-hour shift Check-In & Check-Out already completed (1 per 10 hrs). Next Check-In unlocks in $remainingLabel.",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OnIndianGreenContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    } else if (checkOutLockedByShift) {
-                        Surface(
-                            color = SaffronContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Check-Out already used within this 10-hour shift window. Next Check-Out unlocks in $remainingLabel.",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OnSaffronContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
 
                     if (activeShift == null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -818,7 +775,7 @@ fun AttendanceScreen(
                                 val outLng = if (liveTelemetry.hasGpsFix && liveTelemetry.liveLongitude != 0.0) liveTelemetry.liveLongitude else lng
                                 onCheckOut(activeShift.id, outLat, outLng, locationLabel, finalTripDist, finalMaxSpd)
                             },
-                            enabled = !isSubmitting && !checkOutLockedByShift,
+                            enabled = !isSubmitting,
                             colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -827,10 +784,7 @@ fun AttendanceScreen(
                         ) {
                             Icon(Icons.Default.Logout, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (checkOutLockedByShift) "Check-Out Locked (10h Limit: $remainingLabel)"
-                                else "Check Out & Save ${"%.2f".format(Locale.US, finalTripDist)} km GPS (10h Shift)"
-                            )
+                            Text("Check Out & Save ${"%.2f".format(Locale.US, finalTripDist)} km GPS (Auto Check-Out at 10h)")
                         }
                     } else {
                         Button(
@@ -849,7 +803,7 @@ fun AttendanceScreen(
                                     gpsCaptured
                                 )
                             },
-                            enabled = !isSubmitting && !mockFlagged && !checkInLockedByShift,
+                            enabled = !isSubmitting && !mockFlagged,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (withinOfficeGeofence) IndianGreen else MaterialTheme.colorScheme.primary
                             ),
@@ -862,9 +816,8 @@ fun AttendanceScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 when {
-                                    checkInLockedByShift -> "Shift Done (Unlocks in $remainingLabel)"
-                                    withinOfficeGeofence -> "Check In at Office (Allowed • 10h Shift)"
-                                    selectedType == AttendanceLocationType.CUSTOMER_SITE -> "Check In at Site (Admin Approval • 10h Shift)"
+                                    withinOfficeGeofence -> "Check In at Office (Accepted • Auto Out 10h)"
+                                    selectedType == AttendanceLocationType.CUSTOMER_SITE -> "Check In at Site (Admin Approval • Auto Out 10h)"
                                     !gpsCaptured -> "Check In (Capture GPS or Admin Approval)"
                                     else -> "Check In at Site / Outside Office (Admin Approval)"
                                 }

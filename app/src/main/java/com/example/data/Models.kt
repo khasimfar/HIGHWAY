@@ -248,9 +248,9 @@ data class ExpenseRecord(
 @IgnoreExtraProperties
 data class UpiConfig(
     @DocumentId val id: String = "",
-    val companyUpiId: String = "anamnetworks@okaxis",
-    val payeeName: String = "HIGHWAY EYE NETWORK",
-    val defaultNote: String = "HIGHWAY EYE NETWORK Staff Expense",
+    val companyUpiId: String = "7300100108@ptaxis",
+    val payeeName: String = "SYED KHASIM",
+    val defaultNote: String = "HIGHWAY EYE NETWORK",
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

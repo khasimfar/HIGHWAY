@@ -29,6 +29,7 @@ import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AttendanceRecord
 import com.example.data.SpeedAlertPolicy
+import com.example.data.UserProfile
 import com.example.ui.theme.distanceMetersBetween
 import com.google.android.gms.location.LocationAvailability
 import com.google.android.gms.location.LocationCallback
@@ -127,7 +128,9 @@ data class LiveDutyTelemetryUi(
     val isOverspeed: Boolean = false,
     val overspeedAlertCount: Int = 0,
     val lastFixTimeMs: Long = 0L,
-    val statusNote: String = "Check in to start live GPS odometer & 60 km/h speed monitoring"
+    val statusNote: String = "Check in to start live GPS odometer & 60 km/h speed monitoring",
+    val hasBackgroundLocationPermission: Boolean = true,
+    val isStandaloneSpeedGuardActive: Boolean = false
 )
 
 object OdometerTelemetryBus {
@@ -330,6 +333,8 @@ fun rememberLiveDutyGpsTelemetry(
     activeShift: AttendanceRecord?,
     speedAlertPolicy: SpeedAlertPolicy = SpeedAlertPolicy(),
     userRole: String = "STAFF",
+    currentUserProfile: UserProfile? = null,
+    standaloneSpeedGuardEnabled: Boolean = false,
     onPersistTelemetry: (
         shiftId: String,
         gpsDistanceKm: Double,
@@ -375,6 +380,7 @@ fun rememberLiveDutyGpsTelemetry(
     }
 
     var hasPermission by remember { mutableStateOf(checkPermission()) }
+    var hasBgPermission by remember { mutableStateOf(OdometerForegroundService.hasBackgroundLocationPermission(context)) }
     var gpsEnabledState by remember { mutableStateOf(isDeviceGpsEnabled(context)) }
     var telemetry by remember(activeShift?.id) {
         mutableStateOf(
@@ -382,6 +388,7 @@ fun rememberLiveDutyGpsTelemetry(
                 isTracking = activeShift != null && hasPermission && gpsEnabledState,
                 isBackgroundServiceActive = serviceRunning,
                 hasLocationPermission = hasPermission,
+                hasBackgroundLocationPermission = hasBgPermission,
                 isGpsEnabled = gpsEnabledState,
                 hasGpsFix = (activeShift?.liveLatitude ?: 0.0) != 0.0 || (activeShift?.liveLongitude ?: 0.0) != 0.0,
                 isMockDetected = activeShift?.mockLocationFlagged == true,
@@ -394,6 +401,7 @@ fun rememberLiveDutyGpsTelemetry(
                 overspeedAlertCount = activeShift?.overspeedCount ?: 0,
                 lastFixTimeMs = activeShift?.lastTelemetryAtMs ?: 0L,
                 statusNote = when {
+                    activeShift == null && standaloneSpeedGuardEnabled -> "Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard ready"
                     activeShift == null -> "Check in to start active GPS odometer & speed monitoring"
                     !gpsEnabledState -> "GPS disabled during Check-In! Admin alerted — enable GPS now"
                     !hasPermission -> "Grant GPS location permission for live odometer & speed alerts"
@@ -406,9 +414,13 @@ fun rememberLiveDutyGpsTelemetry(
     fun evaluateGpsStatus(shift: AttendanceRecord?) {
         val enabledNow = isDeviceGpsEnabled(context)
         val permNow = checkPermission()
+        val bgPermNow = OdometerForegroundService.hasBackgroundLocationPermission(context)
         gpsEnabledState = enabledNow
         if (permNow != hasPermission) {
             hasPermission = permNow
+        }
+        if (bgPermNow != hasBgPermission) {
+            hasBgPermission = bgPermNow
         }
         if (shift == null) {
             gpsAlertTracker.reset()
@@ -484,6 +496,8 @@ fun rememberLiveDutyGpsTelemetry(
         hasPermission,
         gpsEnabledState,
         userRole,
+        currentUserProfile?.userId,
+        standaloneSpeedGuardEnabled,
         speedAlertPolicy.odometerTrackingEnabled,
         speedAlertPolicy.speedAlertsEnabled,
         speedAlertPolicy.steppedAlertsEnabled,
@@ -493,8 +507,18 @@ fun rememberLiveDutyGpsTelemetry(
         speedAlertPolicy.disabledStaffUids
     ) {
         val shift = activeShift
+        val canStandaloneGuard = shift == null &&
+            standaloneSpeedGuardEnabled &&
+            currentUserProfile != null &&
+            currentUserProfile.role in setOf("STAFF", "ADMIN") &&
+            speedAlertPolicy.odometerTrackingEnabled &&
+            speedAlertPolicy.speedAlertsEnabled &&
+            hasPermission &&
+            gpsEnabledState
         if (shift != null && speedAlertPolicy.odometerTrackingEnabled && hasPermission && gpsEnabledState) {
             OdometerForegroundService.startTracking(context, shift, speedAlertPolicy, userRole)
+        } else if (canStandaloneGuard) {
+            OdometerForegroundService.startStandaloneSpeedGuard(context, currentUserProfile!!, speedAlertPolicy)
         } else {
             OdometerForegroundService.stopTracking(context)
         }
@@ -557,14 +581,21 @@ fun rememberLiveDutyGpsTelemetry(
             gpsEnabledState = gpsNow
         }
 
-        if (shift == null) {
-            OdometerTelemetryBus.reset()
+        if (shift == null && !(serviceRunning && standaloneSpeedGuardEnabled)) {
+            if (!serviceRunning) {
+                OdometerTelemetryBus.reset()
+            }
             telemetry = LiveDutyTelemetryUi(
                 isTracking = false,
                 isBackgroundServiceActive = false,
                 hasLocationPermission = permNow,
+                hasBackgroundLocationPermission = hasBgPermission,
                 isGpsEnabled = gpsNow,
-                statusNote = "Check in to start active GPS odometer & speed monitoring"
+                statusNote = if (standaloneSpeedGuardEnabled && !permNow) {
+                    "Grant location permission for background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard"
+                } else {
+                    "Check in to start active GPS odometer & speed monitoring"
+                }
             )
             onDispose { }
         } else if (serviceRunning) {
@@ -597,6 +628,8 @@ fun rememberLiveDutyGpsTelemetry(
                 isGpsEnabled = gpsNow,
                 statusNote = "Location permission required for live GPS odometer & speed alerts"
             )
+            onDispose { }
+        } else if (shift == null) {
             onDispose { }
         } else {
             val client = LocationServices.getFusedLocationProviderClient(context)
@@ -656,14 +689,20 @@ fun rememberLiveDutyGpsTelemetry(
         }
     }
 
-    val effectiveTelemetry = if (activeShift != null && serviceRunning) {
+    val effectiveTelemetry = if (serviceRunning && (activeShift != null || standaloneSpeedGuardEnabled)) {
         serviceTelemetry.copy(
             isBackgroundServiceActive = true,
             hasLocationPermission = hasPermission,
-            isGpsEnabled = gpsEnabledState
+            hasBackgroundLocationPermission = hasBgPermission,
+            isGpsEnabled = gpsEnabledState,
+            isStandaloneSpeedGuardActive = activeShift == null && standaloneSpeedGuardEnabled
         )
     } else {
-        telemetry
+        telemetry.copy(
+            hasLocationPermission = hasPermission,
+            hasBackgroundLocationPermission = hasBgPermission,
+            isGpsEnabled = gpsEnabledState
+        )
     }
 
     return effectiveTelemetry to requestPermission

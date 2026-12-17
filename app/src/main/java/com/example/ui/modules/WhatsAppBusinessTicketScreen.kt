@@ -956,10 +956,10 @@ fun WhatsAppBusinessTicketScreen(
                                 )
                                 val quickPresets = remember(companyName) {
                                     listOf(
-                                        "partial" to ("Partial Work" to "$companyName: Today's field work is PARTIALLY COMPLETED with live progress photos uploaded. Work continues tomorrow. Track: https://www.anamnetworks.com/ticket"),
-                                        "enroute" to ("Tech En Route" to "$companyName: Our assigned fiber engineer is on the way to your site. Track status: https://www.anamnetworks.com/ticket"),
-                                        "bill" to ("Invoice Due" to "$companyName: Your broadband/service GST invoice is ready. View & pay online: https://www.anamnetworks.com/bill"),
-                                        "apk" to ("APK Portal" to "$companyName: Install or open the Highway Eye App & Customer Portal at https://www.anamnetworks.com/apk")
+                                        "partial" to ("Partial Work" to "$companyName: Today's field work is PARTIALLY COMPLETED with live progress photos uploaded. Work continues tomorrow. Track: https://tickets.anamnetworks.com/ticket"),
+                                        "enroute" to ("Tech En Route" to "$companyName: Our assigned fiber engineer is on the way to your site. Track status: https://tickets.anamnetworks.com/ticket"),
+                                        "bill" to ("Invoice Due" to "$companyName: Your broadband/service GST invoice is ready. View & pay online: https://tickets.anamnetworks.com/bill"),
+                                        "apk" to ("APK Portal" to "$companyName: Install or open the Highway Eye App & Customer Portal at https://tickets.anamnetworks.com/apk")
                                     )
                                 }
                                 Row(

@@ -25,7 +25,39 @@ import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const PRIMARY_ADMIN_EMAIL = "admin@anamnetworks.com";
 const PUBLIC_TICKETS_URL = "https://tickets.anamnetworks.com";
-const DOMAIN_PORTAL_URL = "https://www.anamnetworks.com/apk";
+const DOMAIN_PORTAL_URL = "https://tickets.anamnetworks.com/apk";
+const DEFAULT_UPI_ID = "7300100108@ptaxis";
+const DEFAULT_UPI_PAYEE = "SYED KHASIM";
+
+function resolveEffectiveUpiId() {
+  const raw = String(state.companyConfig?.upiId || "").trim();
+  if (!raw || raw.toLowerCase() === "highwayeye@okicici" || raw.toLowerCase() === "anamnetworks@okaxis") {
+    return DEFAULT_UPI_ID;
+  }
+  return raw;
+}
+
+function buildUpiPaymentUri(amount, ref, note) {
+  const pa = encodeURIComponent(resolveEffectiveUpiId());
+  const pn = encodeURIComponent(DEFAULT_UPI_PAYEE);
+  const tr = encodeURIComponent(String(ref || "HEN"));
+  const tn = encodeURIComponent(String(note || "HIGHWAY EYE NETWORK").slice(0, 80));
+  const am = Number(amount || 0);
+  return am > 0
+    ? `upi://pay?pa=${pa}&pn=${pn}&tr=${tr}&tn=${tn}&am=${am.toFixed(2)}&cu=INR`
+    : `upi://pay?pa=${pa}&pn=${pn}&tr=${tr}&tn=${tn}&cu=INR`;
+}
+
+function applyRoleNavigationVisibility(profile) {
+  const isCust = (profile?.role || "").toUpperCase() === "CUSTOMER";
+  const navTabs = $("navTabs");
+  if (navTabs) {
+    navTabs.classList.toggle("hidden", isCust);
+  }
+  if (isCust) {
+    switchTab("tickets", false);
+  }
+}
 
 const firebaseConfig = {
   apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
@@ -123,12 +155,14 @@ function renderPortalQr(selection) {
 }
 
 function switchTab(tabKey, syncHistory = true) {
-  state.activeTab = tabKey;
+  const isCust = (state.profile?.role || "").toUpperCase() === "CUSTOMER";
+  const effectiveTab = isCust ? "tickets" : tabKey;
+  state.activeTab = effectiveTab;
   document.querySelectorAll(".tab").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tabKey);
+    btn.classList.toggle("active", btn.dataset.tab === effectiveTab);
   });
   document.querySelectorAll(".tab-panel").forEach((panel) => {
-    panel.classList.toggle("hidden", panel.id !== `tab-${tabKey}`);
+    panel.classList.toggle("hidden", panel.id !== `tab-${effectiveTab}`);
   });
   if (syncHistory && window.history?.replaceState && TAB_PATHS[tabKey]) {
     try {
@@ -659,10 +693,15 @@ function renderTickets() {
     const dailySummary = dailyPhotos > 0 || dailyLogs.length > 0
       ? ` • Daily Photos: ${dailyPhotos}${dailyLogs.length ? ` (${dailyLogs[dailyLogs.length - 1]})` : ""}`
       : "";
-    const remarksPart = t.resolutionRemarks ? ` • Remarks: ${t.resolutionRemarks}` : "";
+    const remarksPart = t.resolutionRemarks ? ` • Required Materials / Remarks: ${t.resolutionRemarks}` : "";
+    const doneWorkPart = t.completionNotes ? ` • Done Work: ${t.completionNotes}` : "";
+    const linkedInv = state.invoices.find((inv) => inv.linkedTicketId === t.id);
+    const invSummary = linkedInv
+      ? ` • Invoice ${linkedInv.docNumber}: ₹${Number(linkedInv.grandTotal || 0).toFixed(2)} (Pay UPI: ${resolveEffectiveUpiId()})`
+      : "";
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${dailySummary}${remarksPart}`)
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
     );
     const right = el("div", "form-actions");
     const statusClass = t.status === "CLOSED" ? "pill-green" : (t.status === "OPEN" ? "pill-open" : "pill-amber");
@@ -710,7 +749,7 @@ function renderTickets() {
             status: "CLOSED",
             adminApprovalStatus: "APPROVED",
             adminApprovedBy: state.profile.userId,
-            completionNotes: t.completionNotes || "Resolved via Admin Web Portal (www.anamnetworks.com)",
+            completionNotes: t.completionNotes || "Resolved via Admin Web Portal (tickets.anamnetworks.com)",
             completedAtMs: Date.now(),
             updatedAt: serverTimestamp()
           });
@@ -808,7 +847,7 @@ async function issueMaterialToSelfOrStaff(prod, qty) {
         qtyDelta: -qty,
         referenceNo: `EMP_ISSUE:${state.profile.employeeId}|${state.profile.userId}|${state.profile.name}`,
         officeId: prod.officeId || "office_1",
-        notes: `[BC:${bc}] Issued via www.anamnetworks.com to ${state.profile.name}`,
+        notes: `[BC:${bc}] Issued via tickets.anamnetworks.com to ${state.profile.name}`,
         createdBy: state.profile.userId,
         createdAt: serverTimestamp()
       });
@@ -897,16 +936,25 @@ function renderBilling() {
     return;
   }
   for (const inv of sorted.slice(0, 40)) {
+    const upiPayAmt = Number(inv.balanceDue || 0) > 0 ? Number(inv.balanceDue) : Number(inv.grandTotal || 0);
+    const upiId = resolveEffectiveUpiId();
     const row = el("div", "list-row");
     const left = el("div");
     left.append(
       el("strong", "", `${inv.docNumber || inv.id} • ${inv.partyName || "Customer"}`),
-      el("div", "muted", `Total: ₹${Number(inv.grandTotal || 0).toFixed(2)} • Due: ₹${Number(inv.balanceDue || 0).toFixed(2)} • ${inv.status}`)
+      el("div", "muted", `Total: ₹${Number(inv.grandTotal || 0).toFixed(2)} • Due: ₹${Number(inv.balanceDue || 0).toFixed(2)} • ${inv.status} • UPI: ${upiId} (${DEFAULT_UPI_PAYEE})`)
     );
+    const right = el("div", "form-actions");
+    const qrCanvas = document.createElement("canvas");
+    qrCanvas.width = 64;
+    qrCanvas.height = 64;
+    qrCanvas.title = `UPI QR: ${upiId}`;
+    QRCode.toCanvas(qrCanvas, buildUpiPaymentUri(upiPayAmt, inv.docNumber, `Bill ${inv.docNumber}`), { width: 64, margin: 1 }, () => {});
     const printBtn = el("button", "btn btn-outline", "Print Invoice");
     printBtn.type = "button";
     printBtn.addEventListener("click", () => window.print());
-    row.append(left, printBtn);
+    right.append(qrCanvas, printBtn);
+    row.append(left, right);
     invList.append(row);
   }
 }
@@ -1222,7 +1270,7 @@ function bindEvents() {
           sourceCategory: "BUSINESS_SALES",
           linkedTicketId: "",
           convertedFromId: "",
-          notes: "Created on www.anamnetworks.com",
+          notes: "Created on tickets.anamnetworks.com",
           createdBy: state.profile.userId,
           createdByName: state.profile.name,
           updatedBy: state.profile.userId,
@@ -1359,7 +1407,7 @@ async function init() {
   const initialQrUrl = (curHost === "tickets.anamnetworks.com" || curPath.includes("support") || curPath.includes("ticket"))
     ? PUBLIC_TICKETS_URL
     : (initialTab !== "overview" && TAB_PATHS[initialTab])
-      ? `https://www.anamnetworks.com${TAB_PATHS[initialTab]}`
+      ? `https://tickets.anamnetworks.com${TAB_PATHS[initialTab]}`
       : PUBLIC_TICKETS_URL;
   if (qrSelect) qrSelect.value = initialQrUrl;
   renderPortalQr(initialQrUrl);
@@ -1370,6 +1418,7 @@ async function init() {
       clearSubscriptions();
       state.profile = null;
       state.companyConfig = null;
+      applyRoleNavigationVisibility(null);
       $("authStatusPill").textContent = "Guest Portal";
       $("signInBtn").classList.remove("hidden");
       $("signOutBtn").classList.add("hidden");
@@ -1385,6 +1434,7 @@ async function init() {
       const profile = await resolveProfile(user);
       state.profile = profile;
       $("authStatusPill").textContent = `${profile.role} • ${profile.employeeId}`;
+      applyRoleNavigationVisibility(profile);
       renderTickets();
       subscribeLiveData(profile);
     } catch (err) {

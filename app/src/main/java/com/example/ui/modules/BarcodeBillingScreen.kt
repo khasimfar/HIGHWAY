@@ -118,6 +118,19 @@ fun BarcodeBillingScreen(
     var paidAmountText by remember { mutableStateOf("") }
     var paymentMode by remember { mutableStateOf("UPI") }
     var notes by remember { mutableStateOf("") }
+    var activeUpiQrDoc by remember { mutableStateOf<GstDocument?>(null) }
+
+    activeUpiQrDoc?.let { targetDoc ->
+        UpiInvoiceQrDialog(
+            doc = targetDoc,
+            companyConfig = companyConfig,
+            canRecordPayment = true,
+            isBusy = isBusy,
+            onMarkPaid = { amt, mode -> onRecordPayment(targetDoc, amt, mode) },
+            onDismiss = { activeUpiQrDoc = null },
+            onFeedback = onFeedback
+        )
+    }
 
     fun recomputeCartItem(prod: BusinessProduct, newQty: Double, currentType: GstDocumentType, interState: Boolean): GstLineItem {
         return GstBillingCalculator.computeLine(
@@ -658,6 +671,15 @@ fun BarcodeBillingScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
+                                UpiQrCollectionCard(
+                                    companyConfig = companyConfig,
+                                    amount = grandTotal,
+                                    reference = editingDocId ?: "NEWBILL",
+                                    description = "Invoice for $partyName",
+                                    onFeedback = onFeedback,
+                                    title = "UPI QR Payment (7300100108@ptaxis)"
+                                )
+
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val chosenStaff = staffUsers.firstOrNull { it.userId == stockStaffUid } ?: profile
                                     OutlinedButton(
@@ -748,6 +770,7 @@ fun BarcodeBillingScreen(
                             onMarkPaid = {
                                 onRecordPayment(doc, doc.balanceDue, "UPI")
                             },
+                            onOpenUpiQr = { activeUpiQrDoc = doc },
                             onOpenPdf = {
                                 BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
                                     .onSuccess { file ->
@@ -792,6 +815,20 @@ private fun CustomerBillsOnlyList(
 ) {
     val context = LocalContext.current
     val sym = companyConfig.currencySymbol
+    var activeUpiQrDoc by remember { mutableStateOf<GstDocument?>(null) }
+
+    activeUpiQrDoc?.let { targetDoc ->
+        UpiInvoiceQrDialog(
+            doc = targetDoc,
+            companyConfig = companyConfig,
+            canRecordPayment = false,
+            isBusy = false,
+            onMarkPaid = { _, _ -> },
+            onDismiss = { activeUpiQrDoc = null },
+            onFeedback = onFeedback
+        )
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -804,7 +841,7 @@ private fun CustomerBillsOnlyList(
                 EmptyStateView(
                     icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     title = "No Finalized Invoices",
-                    subtitle = "Finalized bills generated for your account appear here with PDF download."
+                    subtitle = "Finalized bills generated for your account appear here with PDF download & UPI QR payment."
                 )
             }
         } else {
@@ -815,6 +852,7 @@ private fun CustomerBillsOnlyList(
                     canRecordPayment = false,
                     isBusy = false,
                     onMarkPaid = {},
+                    onOpenUpiQr = { activeUpiQrDoc = doc },
                     onOpenPdf = {
                         BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
                             .onSuccess { file ->
@@ -855,11 +893,13 @@ private fun InvoiceCard(
     canRecordPayment: Boolean,
     isBusy: Boolean,
     onMarkPaid: () -> Unit,
+    onOpenUpiQr: () -> Unit,
     onOpenPdf: () -> Unit,
     onSharePdf: () -> Unit,
     onSendWhatsApp: () -> Unit
 ) {
     val sym = companyConfig.currencySymbol
+    val effectiveUpi = remember(companyConfig.upiId) { UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId) }
     val lines = remember(doc.itemsJson) { GstBillingCalculator.decodeItems(doc.itemsJson) }
     val dateLabel = doc.createdAt?.seconds?.let { sec ->
         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(sec * 1000L))
@@ -918,6 +958,13 @@ private fun InvoiceCard(
                 )
             }
 
+            Text(
+                text = "UPI QR: $effectiveUpi (${UpiPaymentHelper.DEFAULT_PAYEE_NAME})",
+                style = MaterialTheme.typography.labelSmall,
+                color = NavyBlue,
+                fontFamily = FontFamily.Monospace
+            )
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = onOpenPdf,
@@ -954,6 +1001,18 @@ private fun InvoiceCard(
                     Spacer(Modifier.width(4.dp))
                     Text("WA Bill", maxLines = 1)
                 }
+            }
+            Button(
+                onClick = onOpenUpiQr,
+                colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("invoice_upi_qr_button_${doc.docNumber}")
+            ) {
+                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Pay via UPI QR ($effectiveUpi)")
             }
             if (canRecordPayment && doc.status == "FINALIZED" && doc.balanceDue > 0.0) {
                 Button(

@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object ReminderSoundPlayer {
     private const val TAG = "ReminderSoundPlayer"
-    const val ALARM_MAX_DURATION_MS = 60_000L
+    const val ALARM_MAX_DURATION_MS = 30_000L
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 

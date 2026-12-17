@@ -35,17 +35,17 @@ class DomainAppLinkTest {
 
     @Test
     fun `domain and highwayeye uris resolve to expected in-app routes`() {
-        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com")))
-        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/apk")))
+        assertNull(DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com")))
+        assertNull(DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/apk")))
+        assertNull(DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://anamnetworks.com/bill")))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com")))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/support")))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/apk")))
-        assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/barcode")))
-        assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://anamnetworks.com/bill")))
-        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/ticket")))
-        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/support")))
-        assertEquals("ATTENDANCE", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/attendance")))
-        assertEquals("MAP", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://www.anamnetworks.com/map")))
+        assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/barcode")))
+        assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/bill")))
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/ticket")))
+        assertEquals("ATTENDANCE", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/attendance")))
+        assertEquals("MAP", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://tickets.anamnetworks.com/map")))
         assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("highwayeye://bill")))
         assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromUri(Uri.parse("https://anamnetwork.online/portal")))
 
@@ -53,7 +53,7 @@ class DomainAppLinkTest {
 
         val notificationIntent = Intent().apply {
             putExtra(ReminderScheduler.EXTRA_REMINDER_ROUTE, "REMINDERS")
-            data = Uri.parse("https://www.anamnetworks.com/apk")
+            data = Uri.parse("https://tickets.anamnetworks.com/apk")
         }
         assertEquals("REMINDERS", DomainAppLinkRouter.resolveRouteFromIntent(notificationIntent))
     }
@@ -72,9 +72,10 @@ class DomainAppLinkTest {
 
         val (assetFile, htmlFile) = DomainAppLinkRouter.exportDomainWebBundleToCache(context).getOrThrow()
         assertTrue(assetFile.exists() && assetFile.readText().contains(context.packageName))
-        assertTrue(htmlFile.exists() && htmlFile.readText().contains("www.anamnetworks.com"))
-        assertTrue(htmlFile.readText().contains("https://tickets.anamnetworks.com"))
-        assertTrue(htmlFile.readText().contains(DomainAppLinkRouter.APK_DOWNLOAD_URL))
+        val htmlText = htmlFile.readText()
+        assertTrue(!htmlText.contains("www.anamnetworks.com"))
+        assertTrue(htmlText.contains("https://tickets.anamnetworks.com"))
+        assertTrue(htmlText.contains(DomainAppLinkRouter.APK_DOWNLOAD_URL))
     }
 
     @Test
@@ -99,7 +100,7 @@ class DomainAppLinkTest {
             }
         }
 
-        composeRule.onNodeWithText("www.anamnetworks.com").assertIsDisplayed()
+        composeRule.onNodeWithText("tickets.anamnetworks.com").assertIsDisplayed()
         composeRule.onNodeWithTag("qr_target_chip_tickets_public").performScrollTo().performClick()
         composeRule.onNodeWithTag("qr_target_chip_bill").performScrollTo().performClick()
         composeRule.onNodeWithTag("selected_domain_qr_url").assertIsDisplayed()
@@ -118,25 +119,26 @@ class DomainAppLinkTest {
 
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com"))
         assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("https://tickets.anamnetworks.com"))
-        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com"))
-        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/apk"))
-        assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/barcode"))
-        assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromRawQr("https://www.anamnetworks.com/bill"))
-        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/support"))
+        assertNull(DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com"))
+        assertNull(DomainAppLinkRouter.resolveRouteFromRawQr("www.anamnetworks.com/apk"))
+        assertEquals("DOMAIN_APK_ACCESS", DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com/apk"))
+        assertEquals("BARCODE_MATERIALS", DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com/barcode"))
+        assertEquals("BARCODE_BILLING", DomainAppLinkRouter.resolveRouteFromRawQr("https://tickets.anamnetworks.com/bill"))
+        assertEquals("SERVICE_DESK", DomainAppLinkRouter.resolveRouteFromRawQr("tickets.anamnetworks.com/support"))
         assertEquals("MAP", DomainAppLinkRouter.resolveRouteFromRawQr("highwayeye://map"))
         assertNull(DomainAppLinkRouter.resolveRouteFromRawQr("HIGHWAY_EYE|STAFF|u1|EMP-1|Rohan"))
         assertNull(DomainAppLinkRouter.resolveRouteFromRawQr("8901234567890"))
 
         val pngFile = DomainAppLinkRouter.exportDomainQrPngToCache(
             context = context,
-            url = "https://www.anamnetworks.com/barcode",
+            url = "https://tickets.anamnetworks.com/barcode",
             title = "HIGHWAY EYE • BARCODE"
         ).getOrThrow()
         assertTrue(pngFile.exists() && pngFile.length() > 100L)
 
         val pdfFile = DomainAppLinkRouter.exportDomainQrPdfPoster(
             context = context,
-            url = "https://www.anamnetworks.com/apk",
+            url = "https://tickets.anamnetworks.com/apk",
             title = "HIGHWAY EYE • APK PORTAL"
         ).getOrThrow()
         assertTrue(pdfFile.exists() && pdfFile.length() > 100L)
@@ -145,7 +147,7 @@ class DomainAppLinkTest {
     }
 
     @Test
-    fun `qr access screen shows www anamnetworks com access qr card and routes to domain portal`() {
+    fun `qr access screen shows tickets anamnetworks com access qr card and routes to domain portal`() {
         val staff = UserProfile(
             id = "st1",
             userId = "st1",
@@ -168,7 +170,7 @@ class DomainAppLinkTest {
             }
         }
 
-        composeRule.onNodeWithText("App Access QR (www.anamnetworks.com)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("App Access QR (tickets.anamnetworks.com)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("qr_screen_open_domain_button").performScrollTo().performClick()
         assertEquals("DOMAIN_APK_ACCESS", routedTo)
     }

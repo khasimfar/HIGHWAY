@@ -424,13 +424,57 @@ object BarcodeToolkit {
                     y,
                     headerPaint
                 )
-                y += 16f
-                if (companyConfig.upiId.isNotBlank()) {
-                    canvas.drawText("Pay via UPI: ${companyConfig.upiId}  •  ${companyConfig.bankDetails.take(48)}", margin, y, mutedPaint)
+                val effectiveUpiId = UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
+                val upiPayAmount = if (doc.balanceDue > 0.0) doc.balanceDue else doc.grandTotal
+                val upiPayload = UpiPaymentHelper.buildUpiUri(
+                    payeeUpiId = effectiveUpiId,
+                    payeeName = UpiPaymentHelper.DEFAULT_PAYEE_NAME,
+                    amount = upiPayAmount,
+                    transactionReference = doc.docNumber,
+                    description = "${companyConfig.companyName} ${doc.docNumber}"
+                ).toString()
+                val qrBmp = runCatching {
+                    val matrix = MultiFormatWriter().encode(
+                        upiPayload,
+                        BarcodeFormat.QR_CODE,
+                        180,
+                        180,
+                        mapOf(EncodeHintType.MARGIN to 1)
+                    )
+                    Bitmap.createBitmap(180, 180, Bitmap.Config.ARGB_8888).apply {
+                        for (px in 0 until 180) {
+                            for (py in 0 until 180) {
+                                setPixel(px, py, if (matrix[px, py]) AndroidColor.BLACK else AndroidColor.WHITE)
+                            }
+                        }
+                    }
+                }.getOrNull()
+
+                if (y > 670f) {
+                    canvas.drawText("Page $pageNum • ${doc.docNumber}", margin, 810f, mutedPaint)
+                    pdfDoc.finishPage(page)
+                    pageNum++
+                    page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                    canvas = page.canvas
+                    y = 48f
+                }
+
+                val qrTopY = y
+                canvas.drawText("Scan & Pay via UPI QR", margin, y, navyPaint)
+                y += 14f
+                canvas.drawText("UPI ID: $effectiveUpiId  (${UpiPaymentHelper.DEFAULT_PAYEE_NAME})", margin, y, headerPaint)
+                y += 14f
+                if (companyConfig.bankDetails.isNotBlank()) {
+                    canvas.drawText(companyConfig.bankDetails.take(56), margin, y, mutedPaint)
                     y += 14f
                 }
                 if (doc.notes.isNotBlank()) {
-                    canvas.drawText("Notes: ${doc.notes.take(86)}", margin, y, mutedPaint)
+                    canvas.drawText("Notes: ${doc.notes.take(56)}", margin, y, mutedPaint)
+                    y += 14f
+                }
+                if (qrBmp != null) {
+                    val dst = RectF(pageWidth - margin - 102f, qrTopY - 8f, pageWidth - margin, qrTopY + 94f)
+                    canvas.drawBitmap(qrBmp, null, dst, null)
                 }
 
                 canvas.drawText(

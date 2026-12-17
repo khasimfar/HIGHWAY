@@ -91,12 +91,13 @@ class EnterpriseRepository(
             db.collection("app_settings").document("company_config")
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
+                    val rawConfig = if (snap.exists()) {
                         snap.toObject(CompanyConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             ?: CompanyConfig(id = "company_config")
                     } else {
                         CompanyConfig(id = "company_config")
                     }
+                    rawConfig.copy(upiId = UpiPaymentHelper.resolveCompanyUpiId(rawConfig.upiId))
                 }
                 .distinctUntilChanged { old, new ->
                     old.companyName == new.companyName &&
@@ -233,7 +234,7 @@ class EnterpriseRepository(
         bankDetails: String = "",
         invoicePrefix: String = "HEN",
         authorizedSignatory: String = "Authorised Signatory",
-        upiId: String = "highwayeye@okicici",
+        upiId: String = "7300100108@ptaxis",
         anpId: String = "",
         railwireApiAuthorized: Boolean = false,
         whatsappSupportPhone: String? = null

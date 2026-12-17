@@ -197,7 +197,7 @@ object ServiceCompletionPdfExporter {
 
         canvas.drawText("$companyName — Complaint Closure Report", margin, y, navyPaint)
         y += 16f
-        canvas.drawText("Admin Portal: anamnetwork.online | Customer Portal: anamnetworks.com", margin, y, mutedPaint)
+        canvas.drawText("Admin Portal: anamnetwork.online | Customer Portal: tickets.anamnetworks.com", margin, y, mutedPaint)
         y += 10f
         canvas.drawLine(margin, y, margin + 255f, y, saffronPaint)
         canvas.drawLine(margin + 255f, y, pageWidth - margin, y, greenPaint)

@@ -51,19 +51,38 @@ export const onServiceTicketCreated = onDocumentCreated(
     const db = getDb();
 
     if ((data.status === "AVAILABLE" || data.status === "NEW" || data.status === "OPEN") && !data.assignedStaffUid) {
-      await db.collection("customer_notifications").add({
-        targetUid: "STAFF_BROADCAST",
-        targetRole: "STAFF",
-        ticketId: event.params.ticketId,
-        ticketNumber: data.ticketNumber || "",
-        title: `New Job Available (${data.ticketNumber || event.params.ticketId})`,
-        message: `${data.category || "Service"} at ${data.address || "Customer Site"} is open for self-pickup.`,
-        type: "TICKET_AVAILABLE",
-        read: false,
-        createdBy: "CLOUD_FUNCTION",
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      const sourceChannel = String(data.sourceChannel || "");
+      if (sourceChannel !== "APK") {
+        await db.collection("customer_notifications").add({
+          targetUid: "STAFF_BROADCAST",
+          targetRole: "STAFF",
+          ticketId: event.params.ticketId,
+          ticketNumber: data.ticketNumber || "",
+          title: `New Job Available (${data.ticketNumber || event.params.ticketId})`,
+          message: `${data.category || "Service"} at ${data.address || "Customer Site"} is open for self-pickup.`,
+          type: "TICKET_AVAILABLE",
+          read: false,
+          createdBy: "CLOUD_FUNCTION",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (sourceChannel !== "CUSTOMER_QR_PORTAL" && sourceChannel !== "APK") {
+        await db.collection("customer_notifications").add({
+          targetUid: "ADMIN_BROADCAST",
+          targetRole: "ADMIN",
+          ticketId: event.params.ticketId,
+          ticketNumber: data.ticketNumber || "",
+          title: `New Customer Ticket Raised (${data.ticketNumber || event.params.ticketId})`,
+          message: `${data.customerName || "Customer"} raised ${data.category || "Service"} at ${data.address || "Customer Site"}.`,
+          type: "TICKET_NEW",
+          read: false,
+          createdBy: "CLOUD_FUNCTION",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
 
       await notifyAllStaffTicketOutbox(db, event.params.ticketId, data as Record<string, unknown>);
     }
@@ -389,7 +408,7 @@ export const staffDutyRemindersScheduler = onSchedule(
       },
       9: {
         title: "09:00 AM — Check-In & Office Call",
-        message: "Time for daily GPS & selfie attendance check-in (1x per 24 hours) and office duty confirmation.",
+        message: "Time for GPS & selfie attendance check-in (auto check-out after 10 hours) and office duty confirmation.",
         type: "REMINDER_PUSH",
       },
       13: {
@@ -399,7 +418,7 @@ export const staffDutyRemindersScheduler = onSchedule(
       },
       19: {
         title: "07:00 PM — Shift Check-Out Reminder",
-        message: "Complete your field check-out (1x per 24 hours) to close today's shift tracking.",
+        message: "Complete your field check-out or let 10-hour auto check-out close your active shift.",
         type: "REMINDER_PUSH",
       },
       21: {

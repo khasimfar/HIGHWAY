@@ -24,6 +24,12 @@ import java.util.Locale
 
 const val SHIFT_DURATION_MS = 36_000_000L
 
+fun isShiftAutoCheckoutDue(
+    checkInTimeMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+    shiftDurationMs: Long = SHIFT_DURATION_MS
+): Boolean = checkInTimeMs > 0L && nowMs - checkInTimeMs >= shiftDurationMs
+
 fun formatShiftDuration(durationMs: Long): String {
     val safeMs = durationMs.coerceAtLeast(0L)
     val totalMins = safeMs / 60_000L
@@ -780,28 +786,31 @@ class HighwayEyeRepository(
                 "Mock/fake GPS location detected. Disable mock location apps before checking in."
             }
             val nowMs = System.currentTimeMillis()
-            val windowMs = SHIFT_DURATION_MS
             val existingDocs = db.collection("attendance")
                 .whereEqualTo("userId", uid)
                 .get()
                 .await()
                 .toObjects(AttendanceRecord::class.java)
-            if (existingDocs.any { it.status == "CHECKED_IN" }) {
-                throw IllegalStateException("You already have an active shift checked in. Complete check-out first.")
-            }
-            val recentBlockMs = existingDocs
-                .mapNotNull { rec ->
-                    val latest = maxOf(rec.checkInTimeMs, rec.checkOutTimeMs)
-                    if (latest > 0L && nowMs - latest < windowMs) latest else null
+            val activeShifts = existingDocs.filter { it.status == "CHECKED_IN" }
+            val stillRunningShifts = mutableListOf<AttendanceRecord>()
+            for (activeShift in activeShifts) {
+                if (isShiftAutoCheckoutDue(activeShift.checkInTimeMs, nowMs)) {
+                    val outLat = activeShift.liveLatitude.takeIf { it != 0.0 } ?: activeShift.checkInLat
+                    val outLng = activeShift.liveLongitude.takeIf { it != 0.0 } ?: activeShift.checkInLng
+                    checkOutAttendance(
+                        attendanceId = activeShift.id,
+                        lat = outLat,
+                        lng = outLng,
+                        address = "Auto Check-Out (10h Shift Complete)",
+                        gpsDistanceKm = activeShift.gpsDistanceKm,
+                        maxSpeedKmh = activeShift.maxSpeedKmh
+                    )
+                } else {
+                    stillRunningShifts += activeShift
                 }
-                .maxOrNull()
-            if (recentBlockMs != null) {
-                val remMs = (recentBlockMs + windowMs - nowMs).coerceAtLeast(60_000L)
-                val remHours = remMs / 3_600_000L
-                val remMins = (remMs % 3_600_000L) / 60_000L
-                throw IllegalStateException(
-                    "Attendance Check-In is allowed only 1 time per 10-hour shift. Next Check-In available in ${remHours}h ${remMins}m."
-                )
+            }
+            if (stillRunningShifts.isNotEmpty()) {
+                throw IllegalStateException("You already have an active shift checked in. Complete check-out or wait for 10h auto check-out.")
             }
 
             val isOfficeType = locationType == "OFFICE_1" || locationType == "OFFICE_2"
@@ -1248,23 +1257,6 @@ class HighwayEyeRepository(
                 "This attendance shift has already been checked out."
             }
             val nowMs = System.currentTimeMillis()
-            val windowMs = SHIFT_DURATION_MS
-            val existingDocs = db.collection("attendance")
-                .whereEqualTo("userId", uid)
-                .get()
-                .await()
-                .toObjects(AttendanceRecord::class.java)
-            val recentCheckOutMs = existingDocs
-                .filter { it.checkOutTimeMs > 0L && nowMs - it.checkOutTimeMs < windowMs }
-                .maxOfOrNull { it.checkOutTimeMs }
-            if (recentCheckOutMs != null) {
-                val remMs = (recentCheckOutMs + windowMs - nowMs).coerceAtLeast(60_000L)
-                val remHours = remMs / 3_600_000L
-                val remMins = (remMs % 3_600_000L) / 60_000L
-                throw IllegalStateException(
-                    "Attendance Check-Out is allowed only 1 time per 10-hour shift. Next Check-Out available in ${remHours}h ${remMins}m."
-                )
-            }
             val existingDist = targetSnap.getDouble("gpsDistanceKm") ?: 0.0
             val existingMax = targetSnap.getDouble("maxSpeedKmh") ?: 0.0
             val finalDist = maxOf(existingDist, gpsDistanceKm).coerceIn(0.0, 5000.0)
@@ -1364,6 +1356,39 @@ class HighwayEyeRepository(
         }
     }
 
+    suspend fun updateStandaloneSpeedLocationTelemetry(
+        userId: String,
+        employeeId: String,
+        employeeName: String,
+        gpsDistanceKm: Double,
+        lat: Double,
+        lng: Double,
+        speedKmh: Double
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val targetUid = userId.ifBlank { uid }
+            val nowMs = System.currentTimeMillis()
+            syncStaffLocationDoc(
+                targetUid = targetUid,
+                employeeId = employeeId.ifBlank { "EMP" },
+                employeeName = employeeName.ifBlank { "Staff Member" },
+                shiftId = "BG_SPEED_GUARD",
+                latitude = lat,
+                longitude = lng,
+                speedKmh = speedKmh.coerceIn(0.0, 400.0),
+                gpsDistanceKm = gpsDistanceKm.coerceIn(0.0, 5000.0),
+                timestampMs = nowMs,
+                trackingActive = true
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun reportSpeedAlertToAdmin(
         profile: UserProfile,
         attendanceId: String,
@@ -1378,7 +1403,8 @@ class HighwayEyeRepository(
             val uid = requireUserId()
             val boundedSpeed = speedKmh.coerceIn(0.0, 400.0)
             val nowMs = System.currentTimeMillis()
-            if (attendanceId.isNotBlank()) {
+            val isRealAttendanceShift = attendanceId.isNotBlank() && !attendanceId.startsWith("BG_SPEED_GUARD")
+            if (isRealAttendanceShift) {
                 val ref = db.collection("attendance").document(attendanceId)
                 val snap = ref.get().await()
                 if (snap.exists() && snap.getString("status") == "CHECKED_IN") {
@@ -1397,6 +1423,21 @@ class HighwayEyeRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+            } else {
+                runCatching {
+                    syncStaffLocationDoc(
+                        targetUid = profile.userId.ifBlank { uid },
+                        employeeId = profile.employeeId.ifBlank { "EMP" },
+                        employeeName = profile.name.ifBlank { "Staff Member" },
+                        shiftId = "BG_SPEED_GUARD",
+                        latitude = lat,
+                        longitude = lng,
+                        speedKmh = boundedSpeed,
+                        gpsDistanceKm = gpsDistanceKm.coerceIn(0.0, 5000.0),
+                        timestampMs = nowMs,
+                        trackingActive = true
+                    )
                 }
             }
 

@@ -92,7 +92,7 @@ class WhatsAppRemixWorkflowTest {
         assertTrue(svcMsg.contains("HEN-2026-WA99"))
         assertTrue(svcMsg.contains("PARTIALLY COMPLETED"))
         assertTrue(svcMsg.contains("Daily Work Photos: 2 uploaded"))
-        assertTrue(svcMsg.contains("https://www.anamnetworks.com/ticket"))
+        assertTrue(svcMsg.contains("https://tickets.anamnetworks.com/ticket"))
 
         val legacyTicket = ServiceTicket(
             id = "leg_1",
@@ -106,7 +106,7 @@ class WhatsAppRemixWorkflowTest {
         val legMsg = buildWhatsAppLegacyTicketUpdateMessage("Anam Networks", legacyTicket)
         assertTrue(legMsg.contains("NH44 Backbone Splice"))
         assertTrue(legMsg.contains("Daily Work Photos: 1/30 uploaded"))
-        assertTrue(legMsg.contains("https://www.anamnetworks.com/ticket"))
+        assertTrue(legMsg.contains("https://tickets.anamnetworks.com/ticket"))
 
         val line = GstLineItem(
             productId = "p1",
@@ -138,11 +138,11 @@ class WhatsAppRemixWorkflowTest {
         assertTrue(invMsg.contains("Dual Band ONT Router [890111222333] x2 = ₹2360.00"))
         assertTrue(invMsg.contains("Balance Due: ₹360.00"))
         assertTrue(invMsg.contains("Pay via UPI: anam@upi"))
-        assertTrue(invMsg.contains("https://www.anamnetworks.com/bill"))
+        assertTrue(invMsg.contains("https://tickets.anamnetworks.com/bill"))
 
-        val domainMsg = buildWhatsAppDomainShareMessage("Anam Networks", "APK Portal", "https://www.anamnetworks.com/apk")
+        val domainMsg = buildWhatsAppDomainShareMessage("Anam Networks", "APK Portal", "https://tickets.anamnetworks.com/apk")
         assertTrue(domainMsg.contains("Anam Networks"))
-        assertTrue(domainMsg.contains("https://www.anamnetworks.com/apk"))
+        assertTrue(domainMsg.contains("https://tickets.anamnetworks.com/apk"))
     }
 
     @Test

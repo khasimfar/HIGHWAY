@@ -97,7 +97,7 @@ fun QrAccessScreen(
     if (showLiveQrScanner) {
         CameraXQrScannerDialog(
             title = if (profile.userRole == UserRole.CUSTOMER) "Scan App / Ticket QR" else "Scan Domain, Customer or Ticket QR",
-            subtitle = "Align any www.anamnetworks.com QR, WhatsApp QR, Customer Pass, or ONT/Router QR inside the frame.",
+            subtitle = "Align any tickets.anamnetworks.com QR, WhatsApp QR, Customer Pass, or ONT/Router QR inside the frame.",
             onDismiss = { showLiveQrScanner = false },
             onScanned = { raw ->
                 showLiveQrScanner = false
@@ -202,7 +202,7 @@ fun QrAccessScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Language, contentDescription = null, tint = NavyBlue)
                     Text(
-                        "App Access QR (www.anamnetworks.com)",
+                        "App Access QR (tickets.anamnetworks.com)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = NavyBlue
@@ -262,7 +262,7 @@ fun QrAccessScreen(
                 ) {
                     Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("All www.anamnetworks.com QR Links & PDF Poster")
+                    Text("All tickets.anamnetworks.com QR Links & PDF Poster")
                 }
             }
         }

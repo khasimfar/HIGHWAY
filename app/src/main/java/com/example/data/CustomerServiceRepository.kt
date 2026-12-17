@@ -560,7 +560,8 @@ class CustomerServiceRepository(
         completionNotes: String,
         completionPhotoUris: List<String>,
         customerSignatureData: String,
-        customerSignaturePhotoUri: String = ""
+        customerSignaturePhotoUri: String = "",
+        requiredMaterialsSummary: String = ""
     ): Result<Unit> {
         val path = "service_tickets/${ticket.id}"
         return try {
@@ -576,20 +577,22 @@ class CustomerServiceRepository(
             }
             require(customerSignatureData.isNotBlank()) { "Customer digital signature is required before completion." }
 
-            db.collection("service_tickets").document(ticket.id).update(
-                mapOf(
-                    "status" to "COMPLETED_PENDING_APPROVAL",
-                    "adminApprovalStatus" to "PENDING_REVIEW",
-                    "completionNotes" to completionNotes.trim().take(1000),
-                    "completionPhotoUri1" to validPhotos.first(),
-                    "completionPhotoUri2" to (validPhotos.getOrNull(1) ?: ""),
-                    "completionPhotoUris" to validPhotos,
-                    "customerSignatureData" to customerSignatureData.take(8000),
-                    "customerSignaturePhotoUri" to customerSignaturePhotoUri.trim().take(500),
-                    "completedAtMs" to System.currentTimeMillis(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "status" to "COMPLETED_PENDING_APPROVAL",
+                "adminApprovalStatus" to "PENDING_REVIEW",
+                "completionNotes" to completionNotes.trim().take(1000),
+                "completionPhotoUri1" to validPhotos.first(),
+                "completionPhotoUri2" to (validPhotos.getOrNull(1) ?: ""),
+                "completionPhotoUris" to validPhotos,
+                "customerSignatureData" to customerSignatureData.take(8000),
+                "customerSignaturePhotoUri" to customerSignaturePhotoUri.trim().take(500),
+                "completedAtMs" to System.currentTimeMillis(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (requiredMaterialsSummary.isNotBlank()) {
+                updates["resolutionRemarks"] = requiredMaterialsSummary.trim().take(1000)
+            }
+            db.collection("service_tickets").document(ticket.id).update(updates).await()
 
             val staffUid = ticket.assignedStaffUid.ifBlank { technicianProfile.userId }
             val staffName = ticket.assignedStaffName.ifBlank { technicianProfile.name }

@@ -79,7 +79,23 @@ fun CustomerServiceDeskScreen(
     prefillQrData: ScannedQrTicketData? = null,
     onClearPrefillQr: () -> Unit = {},
     lastCreatedTicketConfirmation: com.example.ui.dashboard.CreatedTicketConfirmation? = null,
-    onDismissCreatedTicketConfirmation: () -> Unit = {}
+    onDismissCreatedTicketConfirmation: () -> Unit = {},
+    onCompleteTicketWithMaterials: ((CustomerServiceTicket, String, List<String>, String, String, String) -> Unit)? = null,
+    businessProducts: List<BusinessProduct> = emptyList(),
+    linkedInvoices: List<GstDocument> = emptyList(),
+    companyConfig: CompanyConfig = CompanyConfig(),
+    onGenerateTicketInvoice: (
+        docType: GstDocumentType,
+        ticket: CustomerServiceTicket,
+        items: List<GstLineItem>,
+        paidAmount: Double,
+        paymentMode: String,
+        finalize: Boolean,
+        deductStoreStock: Boolean,
+        notes: String,
+        onSaved: (GstDocument) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onRecordInvoicePayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -117,6 +133,8 @@ fun CustomerServiceDeskScreen(
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     var statusQrDialogTicketNumber by remember { mutableStateOf<String?>(null) }
+    var invoiceTargetTicket by remember { mutableStateOf<Triple<CustomerServiceTicket, List<GstLineItem>, String>?>(null) }
+    var activeInvoiceQrDoc by remember { mutableStateOf<GstDocument?>(null) }
 
     fun applyQrPrefill(data: ScannedQrTicketData) {
         if (data.customerName.isNotBlank()) customerName = data.customerName
@@ -303,12 +321,53 @@ fun CustomerServiceDeskScreen(
     completingTicket?.let { ticket ->
         TicketCompletionDialog(
             ticket = ticket,
+            businessProducts = businessProducts,
+            companyConfig = companyConfig,
             isBusy = isBusy,
             onDismiss = { completingTicket = null },
-            onSubmit = { notes, photoList, sig, sigPhotoUri ->
-                onCompleteTicket(ticket, notes, photoList, sig, sigPhotoUri)
+            onSubmit = { notes, photoList, sig, sigPhotoUri, materialsSummary, materialItems, openInvoiceAfter ->
+                if (onCompleteTicketWithMaterials != null) {
+                    onCompleteTicketWithMaterials(ticket, notes, photoList, sig, sigPhotoUri, materialsSummary)
+                } else {
+                    val combinedNotes = if (materialsSummary.isBlank()) {
+                        notes
+                    } else {
+                        "$notes | Materials: $materialsSummary"
+                    }
+                    onCompleteTicket(ticket, combinedNotes, photoList, sig, sigPhotoUri)
+                }
                 completingTicket = null
+                if (openInvoiceAfter) {
+                    invoiceTargetTicket = Triple(ticket, materialItems, notes)
+                }
             },
+            onFeedback = onFeedback
+        )
+    }
+
+    invoiceTargetTicket?.let { (ticket, prefillItems, prefillDoneWork) ->
+        TicketInvoiceGeneratorDialog(
+            ticket = ticket,
+            profile = profile,
+            products = businessProducts,
+            companyConfig = companyConfig,
+            isBusy = isBusy,
+            initialItems = prefillItems,
+            initialDoneWork = prefillDoneWork,
+            onDismiss = { invoiceTargetTicket = null },
+            onGenerateInvoice = onGenerateTicketInvoice,
+            onFeedback = onFeedback
+        )
+    }
+
+    activeInvoiceQrDoc?.let { targetDoc ->
+        UpiInvoiceQrDialog(
+            doc = targetDoc,
+            companyConfig = companyConfig,
+            canRecordPayment = role == UserRole.ADMIN || role == UserRole.STAFF,
+            isBusy = isBusy,
+            onMarkPaid = { amt, mode -> onRecordInvoicePayment(targetDoc, amt, mode) },
+            onDismiss = { activeInvoiceQrDoc = null },
             onFeedback = onFeedback
         )
     }
@@ -763,8 +822,21 @@ fun CustomerServiceDeskScreen(
                         }
                         Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
                         Text("Address: ${ticket.address} • Slot: ${ticket.preferredAppointmentTime}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ticket.completionNotes.isNotBlank()) {
+                            Text(
+                                "Done Work: ${ticket.completionNotes}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NavyBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         if (ticket.resolutionRemarks.isNotBlank()) {
-                            Text("Resolution Remarks: ${ticket.resolutionRemarks}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Required Materials / Closing Notes: ${ticket.resolutionRemarks}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IndianGreen,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                         if (ticket.whatsappSenderPhone.isNotBlank()) {
                             Text("WhatsApp Caller: ${ticket.whatsappSenderPhone}", style = MaterialTheme.typography.labelSmall, color = IndianGreen, fontWeight = FontWeight.SemiBold)
@@ -1088,6 +1160,37 @@ fun CustomerServiceDeskScreen(
                                 }
                             }
                         }
+                        val ticketInvoices = remember(linkedInvoices, ticket.id) {
+                            linkedInvoices.filter { it.linkedTicketId == ticket.id }
+                        }
+                        if ((role == UserRole.STAFF && ticket.assignedStaffUid == profile.userId) || role == UserRole.ADMIN) {
+                            val effectiveUpi = UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
+                            FilledTonalButton(
+                                onClick = {
+                                    invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("generate_ticket_invoice_${ticket.ticketNumber}")
+                            ) {
+                                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Generate Invoice & UPI QR ($effectiveUpi)")
+                            }
+                        }
+                        ticketInvoices.forEach { inv ->
+                            TicketLinkedInvoiceCard(
+                                doc = inv,
+                                companyConfig = companyConfig,
+                                canRecordPayment = role == UserRole.ADMIN || role == UserRole.STAFF,
+                                isBusy = isBusy,
+                                onShowUpiQr = { activeInvoiceQrDoc = it },
+                                onMarkPaid = { docToPay -> onRecordInvoicePayment(docToPay, docToPay.balanceDue, "UPI") },
+                                onFeedback = onFeedback
+                            )
+                        }
                         if (role == UserRole.ADMIN && ticket.status == "CLOSED") {
                             OutlinedButton(
                                 onClick = { onAdminToggleSharePdf(ticket, !ticket.pdfSharedWithCustomer) },
@@ -1097,6 +1200,35 @@ fun CustomerServiceDeskScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (role == UserRole.CUSTOMER) {
+            val shownIds = serviceTickets.map { it.id }.toSet()
+            val standaloneCustomerBills = linkedInvoices.filter {
+                it.status == "FINALIZED" && (it.linkedTicketId.isBlank() || it.linkedTicketId !in shownIds)
+            }
+            if (standaloneCustomerBills.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Your Invoices & UPI QR Payments",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyBlue,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+                items(standaloneCustomerBills, key = { "cust_inv_${it.id}" }) { inv ->
+                    TicketLinkedInvoiceCard(
+                        doc = inv,
+                        companyConfig = companyConfig,
+                        canRecordPayment = false,
+                        isBusy = isBusy,
+                        onShowUpiQr = { activeInvoiceQrDoc = it },
+                        onMarkPaid = {},
+                        onFeedback = onFeedback
+                    )
                 }
             }
         }
@@ -1399,12 +1531,24 @@ private fun DailyWorkProgressDialog(
 @Composable
 private fun TicketCompletionDialog(
     ticket: CustomerServiceTicket,
+    businessProducts: List<BusinessProduct> = emptyList(),
+    companyConfig: CompanyConfig = CompanyConfig(),
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (notes: String, photoUris: List<String>, sig: String, sigPhotoUri: String) -> Unit,
+    onSubmit: (
+        notes: String,
+        photoUris: List<String>,
+        sig: String,
+        sigPhotoUri: String,
+        requiredMaterialsSummary: String,
+        materialItems: List<GstLineItem>,
+        openInvoiceAfter: Boolean
+    ) -> Unit,
     onFeedback: (String) -> Unit
 ) {
-    var notes by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(ticket.completionNotes) }
+    var materialItems by remember { mutableStateOf<List<GstLineItem>>(emptyList()) }
+    var generateInvoiceAfter by remember { mutableStateOf(true) }
     val afterPhotos = remember { mutableStateListOf<String>() }
     var signatureData by remember { mutableStateOf("") }
     var signaturePhotoUri by remember { mutableStateOf("") }
@@ -1455,16 +1599,45 @@ private fun TicketCompletionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Complete ${ticket.ticketNumber}") },
+        title = { Text("Close ${ticket.ticketNumber} • Done Work & Materials") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Work Completion Notes") },
+                    label = { Text("Done Work / Completion Notes *") },
                     minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("ticket_completion_done_work_input")
                 )
+
+                RequiredMaterialsBuilderSection(
+                    products = businessProducts,
+                    items = materialItems,
+                    gstEnabled = true,
+                    currencySymbol = companyConfig.currencySymbol.ifBlank { "₹" },
+                    onItemsChange = { materialItems = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Open Invoice & UPI QR (${UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)}) next",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = generateInvoiceAfter,
+                        onCheckedChange = { generateInvoiceAfter = it },
+                        modifier = Modifier.testTag("ticket_completion_generate_invoice_switch")
+                    )
+                }
+
                 Text(
                     "After-Work CameraX Photos (${afterPhotos.size}/10 captured • min 2, max 10 • Gallery disabled)",
                     style = MaterialTheme.typography.labelMedium,
@@ -1526,14 +1699,23 @@ private fun TicketCompletionDialog(
             Button(
                 onClick = {
                     if (notes.trim().length < 3 || afterPhotos.size !in 2..10 || signatureData.isBlank()) {
-                        onFeedback("Enter work notes, capture 2-10 After-Work CameraX photos (gallery disabled), and obtain customer signature.")
+                        onFeedback("Enter done work notes, capture 2-10 After-Work CameraX photos, and obtain customer signature.")
                     } else {
-                        onSubmit(notes, afterPhotos.toList(), signatureData, signaturePhotoUri)
+                        val summary = formatRequiredMaterialsSummary(materialItems)
+                        onSubmit(
+                            notes,
+                            afterPhotos.toList(),
+                            signatureData,
+                            signaturePhotoUri,
+                            summary,
+                            materialItems,
+                            generateInvoiceAfter
+                        )
                     }
                 },
                 enabled = !isBusy && notes.trim().length >= 3 && afterPhotos.size in 2..10 && signatureData.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("submit_ticket_completion_button")
             ) { Text("Submit for Admin Approval") }
         },
         dismissButton = {

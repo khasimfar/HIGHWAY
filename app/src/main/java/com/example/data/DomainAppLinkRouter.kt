@@ -25,18 +25,17 @@ import java.util.Locale
 
 object DomainAppLinkRouter {
 
-    const val PRIMARY_DOMAIN = "www.anamnetworks.com"
+    const val PRIMARY_DOMAIN = "tickets.anamnetworks.com"
     const val TICKETS_DOMAIN = "tickets.anamnetworks.com"
-    const val ROOT_DOMAIN = "anamnetworks.com"
     const val ADMIN_DOMAIN = "anamnetwork.online"
-    const val PRIMARY_HTTPS_URL = "https://www.anamnetworks.com"
+    const val PRIMARY_HTTPS_URL = "https://tickets.anamnetworks.com"
     const val PUBLIC_TICKETS_URL = "https://tickets.anamnetworks.com"
     const val CUSTOMER_PORTAL_URL = "https://tickets.anamnetworks.com/customer.html"
     const val CUSTOMER_WEB_TICKET_URL = "https://tickets.anamnetworks.com/customer.html?view=raise"
     const val CUSTOMER_TICKET_STATUS_QR_URL = "https://tickets.anamnetworks.com/customer.html?view=status"
-    const val APK_PORTAL_URL = "https://www.anamnetworks.com/apk"
-    const val APK_DOWNLOAD_URL = "https://www.anamnetworks.com/apk/highway-eye.apk"
-    const val ASSET_LINKS_URL = "https://www.anamnetworks.com/.well-known/assetlinks.json"
+    const val APK_PORTAL_URL = "https://tickets.anamnetworks.com/apk"
+    const val APK_DOWNLOAD_URL = "https://tickets.anamnetworks.com/apk/highway-eye.apk"
+    const val ASSET_LINKS_URL = "https://tickets.anamnetworks.com/.well-known/assetlinks.json"
     const val CUSTOM_SCHEME_URL = "highwayeye://app"
 
     fun buildCustomerStatusCheckQrUrl(
@@ -70,7 +69,6 @@ object DomainAppLinkRouter {
             lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("highwayeye://") -> trimmed
             lower.startsWith(PRIMARY_DOMAIN) ||
                 lower.startsWith(TICKETS_DOMAIN) ||
-                lower.startsWith(ROOT_DOMAIN) ||
                 lower.startsWith(ADMIN_DOMAIN) ||
                 lower.startsWith("www.$ADMIN_DOMAIN") -> "https://$trimmed"
             else -> return null
@@ -86,7 +84,6 @@ object DomainAppLinkRouter {
         val isSupportedDomain = host in setOf(
             PRIMARY_DOMAIN,
             TICKETS_DOMAIN,
-            ROOT_DOMAIN,
             ADMIN_DOMAIN,
             "www.$ADMIN_DOMAIN"
         )
@@ -124,7 +121,7 @@ object DomainAppLinkRouter {
     fun generateLabeledQrCardBitmap(
         url: String,
         title: String = "HIGHWAY EYE NETWORK",
-        subtitle: String = "Scan QR to open app or visit www.anamnetworks.com"
+        subtitle: String = "Scan QR to open app or visit tickets.anamnetworks.com"
     ): Bitmap? {
         val qrBmp = generateQrCodeBitmap(content = url, sizePx = 512) ?: return null
         val cardWidth = 640
@@ -233,7 +230,7 @@ object DomainAppLinkRouter {
             }
 
             canvas.drawText(title, 210f, 64f, titlePaint)
-            canvas.drawText("Scan QR code with camera or visit www.anamnetworks.com", 210f, 88f, bodyPaint)
+            canvas.drawText("Scan QR code with camera or visit tickets.anamnetworks.com", 210f, 88f, bodyPaint)
 
             val destRect = android.graphics.Rect(70, 114, 350, 394)
             canvas.drawBitmap(qrBmp, null, destRect, null)
@@ -356,7 +353,7 @@ object DomainAppLinkRouter {
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width,initial-scale=1" />
-              <title>Highway Eye Network — www.anamnetworks.com</title>
+              <title>Highway Eye Network — tickets.anamnetworks.com</title>
               <style>
                 body { font-family: system-ui, sans-serif; background:#f4f7fb; color:#142c50; margin:0; padding:24px; }
                 .card { max-width:520px; margin:24px auto; background:#fff; border-radius:16px; padding:24px; box-shadow:0 8px 24px rgba(20,44,80,.08); }
@@ -369,7 +366,7 @@ object DomainAppLinkRouter {
             <body>
               <div class="card">
                 <h1>Highway Eye Network</h1>
-                <p>Official Portal &amp; Android APK Access — <strong>www.anamnetworks.com</strong></p>
+                <p>Official Portal &amp; Android APK Access — <strong>tickets.anamnetworks.com</strong></p>
                 <div class="bar"></div>
                 <a class="btn primary" href="$APK_DOWNLOAD_URL" download>Download Highway Eye APK</a>
                 <a class="btn green" href="$PUBLIC_TICKETS_URL">Public Tickets Portal (tickets.anamnetworks.com)</a>
@@ -386,7 +383,7 @@ object DomainAppLinkRouter {
     fun exportApkBundleToCache(context: Context): Result<File> {
         return runCatching {
             val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val destApk = File(outDir, "HighwayEye-www.anamnetworks.com.apk")
+            val destApk = File(outDir, "HighwayEye-tickets.anamnetworks.com.apk")
             val sourcePath = context.applicationInfo?.sourceDir
                 ?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Installed APK package path unavailable on this environment.")

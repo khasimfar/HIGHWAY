@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,12 +19,15 @@ import com.example.data.AttendanceRecord
 import com.example.data.CustomerNotification
 import com.example.data.CustomerServiceTicket
 import com.example.data.DashboardMetrics
+import com.example.data.SHIFT_DURATION_MS
 import com.example.data.ServiceCompletionPdfExporter
 import com.example.data.StaffLocationRecord
 import com.example.data.StaffRegistryEntry
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.isShiftAutoCheckoutDue
 import com.example.location.GpsDisableAlertTracker
+import com.example.reminders.ReminderAlarmReceiver
 import com.example.reminders.ReminderSoundPlayer
 import com.example.ui.modules.AttendanceScreen
 import com.example.ui.modules.CustomerServiceDeskScreen
@@ -103,21 +107,83 @@ class EmployeeTrackingAlarmAndPdfTest {
     }
 
     @Test
-    fun `8am alarm plays for 60 seconds max then auto stops`() {
-        assertEquals(60_000L, ReminderSoundPlayer.ALARM_MAX_DURATION_MS)
+    fun `8am alarm plays for 30 seconds max then auto stops`() {
+        assertEquals(30_000L, ReminderSoundPlayer.ALARM_MAX_DURATION_MS)
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         ReminderSoundPlayer.playAlarmSound(context = context, loop = true)
         assertTrue(ReminderSoundPlayer.isAlarmPlaying.value)
-        assertEquals(60_000L, ReminderSoundPlayer.lastAutoStopDurationMs)
+        assertEquals(30_000L, ReminderSoundPlayer.lastAutoStopDurationMs)
 
-        // Advance Robolectric main looper by 59s -> still active
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(59))
+        // Advance Robolectric main looper by 29s -> still active
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29))
         assertTrue(ReminderSoundPlayer.isAlarmPlaying.value)
 
-        // Advance past 60s -> stops automatically
+        // Advance past 30s -> stops automatically
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertFalse(ReminderSoundPlayer.isAlarmPlaying.value)
+    }
+
+    @Test
+    fun `shift auto checkout due after 10 hours and accepted shift does not impose 24h check-in lock`() {
+        assertEquals(36_000_000L, SHIFT_DURATION_MS)
+        assertFalse(isShiftAutoCheckoutDue(checkInTimeMs = 1_000L, nowMs = 1_000L + 35_999_999L))
+        assertTrue(isShiftAutoCheckoutDue(checkInTimeMs = 1_000L, nowMs = 1_000L + 36_000_000L))
+
+        val now = System.currentTimeMillis()
+        val staff = UserProfile(
+            id = "emp_1",
+            userId = "emp_1",
+            name = "Ravi Kumar",
+            role = "STAFF",
+            employeeId = "EMP-101",
+            active = true
+        )
+        val completedAcceptedShift = AttendanceRecord(
+            id = "att_prev",
+            userId = "emp_1",
+            employeeId = "EMP-101",
+            employeeName = "Ravi Kumar",
+            checkInTimeMs = now - 3_600_000L,
+            checkOutTimeMs = now - 1_800_000L,
+            status = "CHECKED_OUT",
+            approvalStatus = "APPROVED"
+        )
+
+        var checkInTriggered = false
+        composeRule.setContent {
+            HighwayEyeTheme {
+                AttendanceScreen(
+                    profile = staff,
+                    records = listOf(completedAcceptedShift),
+                    isSubmitting = false,
+                    onCheckIn = { _, _, _, _, _, _, _, _, _, _, _ -> checkInTriggered = true },
+                    onCheckOut = { _, _, _, _, _, _ -> },
+                    onFeedback = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("attendance_checkin_button"))
+        composeRule.onNodeWithTag("attendance_checkin_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertTrue(checkInTriggered)
+        composeRule.onNodeWithTag("attendance_shift_locked_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `customer ticket push notification helper identifies ticket alerts and excludes attendance alerts`() {
+        assertTrue(ReminderAlarmReceiver.isCustomerTicketPushType("TICKET_NEW"))
+        assertTrue(ReminderAlarmReceiver.isCustomerTicketPushType("TICKET_AVAILABLE"))
+        assertTrue(ReminderAlarmReceiver.isCustomerTicketPushType("TICKET_REOPENED_URGENT"))
+        assertTrue(ReminderAlarmReceiver.isCustomerTicketPushType("PORTAL_ALERT", ticketId = "tk_100"))
+        assertFalse(ReminderAlarmReceiver.isCustomerTicketPushType("SPEED_ALERT", ticketId = "att_1"))
+        assertFalse(ReminderAlarmReceiver.isCustomerTicketPushType("GPS_DISABLED_ALERT"))
+        assertFalse(ReminderAlarmReceiver.isCustomerTicketPushType("ATTENDANCE_SITE_APPROVAL"))
     }
 
     @Test

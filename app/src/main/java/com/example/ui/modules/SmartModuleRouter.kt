@@ -188,7 +188,7 @@ fun SmartModuleRouter(
             companyName = companyConfig.companyName,
             hasActiveCheckIn = hasActiveCheckIn,
             aiState = aiAssistantState,
-            isBusy = isBusy,
+            isBusy = isBusy || isBillingBusy,
             onCreateTicket = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent ->
                 smartViewModel.createCustomerServiceTicket(
                     cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent
@@ -202,6 +202,7 @@ fun SmartModuleRouter(
             onStartWorkWithBeforePhotos = smartViewModel::startTicketWorkWithBeforePhotos,
             onUploadDailyWork = smartViewModel::uploadDailyServiceWork,
             onCompleteTicket = smartViewModel::completeServiceTicket,
+            onCompleteTicketWithMaterials = smartViewModel::completeServiceTicketWithMaterials,
             onAdminReviewCompletion = smartViewModel::adminReviewTicketCompletion,
             onAdminQuickResolve = smartViewModel::adminQuickResolveTicket,
             onAdminToggleSharePdf = smartViewModel::adminToggleShareTicketPdf,
@@ -214,7 +215,40 @@ fun SmartModuleRouter(
             onFeedback = onFeedback,
             whatsappSupportPhone = companyConfig.whatsappSupportPhone,
             prefillQrData = prefillQrData,
-            onClearPrefillQr = onClearPrefillQr
+            onClearPrefillQr = onClearPrefillQr,
+            businessProducts = businessProducts,
+            linkedInvoices = gstDocuments,
+            companyConfig = companyConfig,
+            onGenerateTicketInvoice = { docType, ticket, items, paidAmt, payMode, finalize, deductStock, billNotes, onSaved ->
+                val resolvedPartyName = ticket.customerName.trim().ifBlank { "Customer" }.let {
+                    if (it.length < 2) "Customer" else it
+                }
+                billingIspViewModel.saveOrFinalizeGstBill(
+                    docId = null,
+                    docType = docType,
+                    partyUid = ticket.customerUid,
+                    partyName = resolvedPartyName,
+                    partyPhone = ticket.customerMobile,
+                    partyGstin = "",
+                    partyAddress = ticket.address,
+                    placeOfSupply = companyConfig.businessState.ifBlank { "Delhi" },
+                    isInterState = false,
+                    items = items,
+                    paidAmount = paidAmt,
+                    paymentMode = payMode,
+                    finalize = finalize,
+                    deductStoreStock = deductStock,
+                    usedFromStaffUid = profile.userId,
+                    usedFromStaffEmpId = profile.employeeId,
+                    usedFromStaffName = profile.name,
+                    linkedTicketId = ticket.id,
+                    notes = billNotes,
+                    companyPrefix = companyConfig.invoicePrefix,
+                    creatorName = profile.name,
+                    onSaved = onSaved
+                )
+            },
+            onRecordInvoicePayment = billingIspViewModel::recordGstBillPayment
         )
         AppModule.AI_DASHBOARD -> AdminTicketAiDashboardScreen(
             metrics = adminAiMetrics,

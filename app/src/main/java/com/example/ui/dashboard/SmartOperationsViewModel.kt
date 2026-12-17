@@ -421,10 +421,34 @@ class SmartOperationsViewModel(
         signatureData: String,
         signaturePhotoUri: String = ""
     ) {
+        completeServiceTicketWithMaterials(
+            ticket = ticket,
+            completionNotes = completionNotes,
+            photoUris = photoUris,
+            signatureData = signatureData,
+            signaturePhotoUri = signaturePhotoUri,
+            requiredMaterialsSummary = ""
+        )
+    }
+
+    fun completeServiceTicketWithMaterials(
+        ticket: CustomerServiceTicket,
+        completionNotes: String,
+        photoUris: List<String>,
+        signatureData: String,
+        signaturePhotoUri: String = "",
+        requiredMaterialsSummary: String = ""
+    ) {
         val profile = _activeProfile.value ?: return
         runOp("Completion submitted for Admin approval (${ticket.ticketNumber}).") {
             serviceRepo.completeServiceTicket(
-                ticket, profile, completionNotes, photoUris, signatureData, signaturePhotoUri
+                ticket = ticket,
+                technicianProfile = profile,
+                completionNotes = completionNotes,
+                completionPhotoUris = photoUris,
+                customerSignatureData = signatureData,
+                customerSignaturePhotoUri = signaturePhotoUri,
+                requiredMaterialsSummary = requiredMaterialsSummary
             )
         }
     }
@@ -478,7 +502,7 @@ class SmartOperationsViewModel(
         bankDetails: String = "",
         invoicePrefix: String = "HEN",
         authorizedSignatory: String = "Authorised Signatory",
-        upiId: String = "highwayeye@okicici",
+        upiId: String = "7300100108@ptaxis",
         anpId: String = ""
     ) = runOp("Company & office settings saved.") {
         enterpriseRepo.saveCompanyConfig(

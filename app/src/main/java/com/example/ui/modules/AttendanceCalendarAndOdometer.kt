@@ -1,5 +1,9 @@
 package com.example.ui.modules
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.*
 import com.example.location.LiveDutyTelemetryUi
 import com.example.location.OVERSPEED_THRESHOLD_KMH
+import com.example.location.OdometerForegroundService
 import com.example.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -114,17 +119,26 @@ fun ActiveGpsOdometerCard(
     onRequestLocationPermission: () -> Unit,
     nowMs: Long = System.currentTimeMillis(),
     speedAlertPolicy: SpeedAlertPolicy = SpeedAlertPolicy(),
+    showBackgroundGuardToggle: Boolean = false,
+    standaloneSpeedGuardEnabled: Boolean = false,
+    onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val bgLocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    val standaloneActive = activeShift == null &&
+        (liveTelemetry.isBackgroundServiceActive || liveTelemetry.isStandaloneSpeedGuardActive)
     val startOdo = activeShift?.startOdometerKm ?: 0L
     val liveTripKm = when {
         activeShift != null && liveTelemetry.hasGpsFix ->
             maxOf(activeShift.gpsDistanceKm, liveTelemetry.gpsTripDistanceKm)
         activeShift != null -> activeShift.gpsDistanceKm
+        standaloneActive -> liveTelemetry.gpsTripDistanceKm
         else -> 0.0
     }
     val totalOdoKm = startOdo.toDouble() + liveTripKm
-    val currentSpeed = if (activeShift != null && liveTelemetry.hasGpsFix) {
+    val currentSpeed = if ((activeShift != null || standaloneActive) && (liveTelemetry.hasGpsFix || standaloneActive)) {
         liveTelemetry.currentSpeedKmh
     } else {
         activeShift?.lastSpeedKmh ?: 0.0
@@ -135,7 +149,7 @@ fun ActiveGpsOdometerCard(
     val overspeedActive = policyEnabledForEmp && (currentSpeed > activeLimit || liveTelemetry.isOverspeed)
     val overspeedAlerts = maxOf(activeShift?.overspeedCount ?: 0, liveTelemetry.overspeedAlertCount)
 
-    val gpsDisabledAlert = activeShift != null && !liveTelemetry.isGpsEnabled
+    val gpsDisabledAlert = (activeShift != null || standaloneActive) && !liveTelemetry.isGpsEnabled
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -178,11 +192,15 @@ fun ActiveGpsOdometerCard(
                         )
                         Text(
                             text = when {
-                                activeShift == null -> "Standby — Check in to track real GPS km & speed"
                                 gpsDisabledAlert -> "GPS DISABLED — Admin Notified! Re-enable location immediately"
                                 !speedAlertPolicy.odometerTrackingEnabled -> "GPS Odometer paused by Admin"
                                 overspeedActive -> liveTelemetry.statusNote
                                 liveTelemetry.isMockDetected -> "Mock GPS blocked"
+                                activeShift == null && liveTelemetry.isBackgroundServiceActive ->
+                                    "Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard Active (Runs even in background)"
+                                activeShift == null && standaloneSpeedGuardEnabled && !liveTelemetry.hasLocationPermission ->
+                                    "Grant location permission to start Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard"
+                                activeShift == null -> "Standby — Check in or enable BG >${speedAlertPolicy.step2AlertKmh} km/h Guard"
                                 !policyEnabledForEmp -> if (liveTelemetry.isBackgroundServiceActive) {
                                     "Background GPS Odometer Active (Home screen supported)"
                                 } else {
@@ -211,6 +229,7 @@ fun ActiveGpsOdometerCard(
                             overspeedActive -> "OVERSPEED"
                             !speedAlertPolicy.odometerTrackingEnabled -> "PAUSED"
                             activeShift != null && liveTelemetry.isBackgroundServiceActive -> "BG GPS LIVE"
+                            activeShift == null && liveTelemetry.isBackgroundServiceActive -> "BG >${speedAlertPolicy.step2AlertKmh} GUARD"
                             activeShift != null && liveTelemetry.hasLocationPermission -> "LIVE GPS"
                             activeShift != null -> "NO PERM"
                             else -> "STANDBY"
@@ -265,9 +284,9 @@ fun ActiveGpsOdometerCard(
                     val outTargetFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
                     val targetOutTime = outTargetFmt.format(Date(activeShift.checkInTimeMs + SHIFT_DURATION_MS))
                     val remainingOrOver = if (shiftCompleted) {
-                        "10h Complete (+${formatShiftDuration(elapsedMs - SHIFT_DURATION_MS)} OT)"
+                        "10h Complete — Auto Check-Out Due"
                     } else {
-                        "Remaining ${formatShiftDuration(SHIFT_DURATION_MS - elapsedMs)} • Target $targetOutTime"
+                        "Auto Out in ${formatShiftDuration(SHIFT_DURATION_MS - elapsedMs)} • $targetOutTime"
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -327,6 +346,45 @@ fun ActiveGpsOdometerCard(
                 }
             }
 
+            if (showBackgroundGuardToggle && activeShift == null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = IndianWhite.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Run >${speedAlertPolicy.step2AlertKmh} km/h Guard in Background",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = IndianWhite
+                            )
+                            Text(
+                                text = if (standaloneSpeedGuardEnabled) {
+                                    "Alerts you & Admin automatically above ${speedAlertPolicy.step2AlertKmh} km/h"
+                                } else {
+                                    "Enable continuous >${speedAlertPolicy.step2AlertKmh} km/h background monitoring"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IndianWhite.copy(alpha = 0.78f)
+                            )
+                        }
+                        Switch(
+                            checked = standaloneSpeedGuardEnabled,
+                            onCheckedChange = onToggleStandaloneSpeedGuard,
+                            modifier = Modifier.testTag("bg_speed_guard_switch")
+                        )
+                    }
+                }
+            }
+
             if (!liveTelemetry.hasLocationPermission) {
                 Button(
                     onClick = onRequestLocationPermission,
@@ -339,6 +397,25 @@ fun ActiveGpsOdometerCard(
                     Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Grant GPS Permission for Live Odometer", fontWeight = FontWeight.Bold)
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                !liveTelemetry.hasBackgroundLocationPermission &&
+                (activeShift != null || standaloneSpeedGuardEnabled)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            bgLocLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("grant_bg_location_all_time_button")
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Allow Background Location (All the Time)")
                 }
             }
         }

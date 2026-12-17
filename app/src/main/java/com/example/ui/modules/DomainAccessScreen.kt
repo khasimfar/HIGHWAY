@@ -37,14 +37,14 @@ private val DOMAIN_ROUTE_SHORTCUTS = listOf(
     DomainRouteShortcut("Public Ticket", "Public Ticket URL (tickets.anamnetworks.com)", DomainAppLinkRouter.PUBLIC_TICKETS_URL, "SERVICE_DESK", "tickets_public"),
     DomainRouteShortcut("Web Ticket QR", "Customer Web Ticket QR Portal", DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL, "CUSTOMER_QR_PORTAL", "customer_web_ticket"),
     DomainRouteShortcut("Status Check QR", "Customer Ticket Status Check QR", DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL, "CUSTOMER_QR_PORTAL", "ticket_status_qr"),
-    DomainRouteShortcut("APK Portal", "APK & Web Portal", "https://www.anamnetworks.com/apk", "DOMAIN_APK_ACCESS", "apk"),
-    DomainRouteShortcut("Home", "Main Domain Home", "https://www.anamnetworks.com", "DOMAIN_APK_ACCESS", "home"),
-    DomainRouteShortcut("Barcode", "Barcode & Employee Material", "https://www.anamnetworks.com/barcode", "BARCODE_MATERIALS", "barcode"),
-    DomainRouteShortcut("Bill", "Barcode GST Billing", "https://www.anamnetworks.com/bill", "BARCODE_BILLING", "bill"),
-    DomainRouteShortcut("Ticket", "Customer Service Desk", "https://www.anamnetworks.com/ticket", "SERVICE_DESK", "ticket"),
-    DomainRouteShortcut("Support", "Raise Support Ticket", "https://www.anamnetworks.com/support", "SERVICE_DESK", "support"),
-    DomainRouteShortcut("Attendance", "Attendance & Shift", "https://www.anamnetworks.com/attendance", "ATTENDANCE", "attendance"),
-    DomainRouteShortcut("Map", "Live Field Map", "https://www.anamnetworks.com/map", "MAP", "map")
+    DomainRouteShortcut("APK Portal", "APK & Web Portal", "https://tickets.anamnetworks.com/apk", "DOMAIN_APK_ACCESS", "apk"),
+    DomainRouteShortcut("Home", "Main Domain Home", "https://tickets.anamnetworks.com", "SERVICE_DESK", "home"),
+    DomainRouteShortcut("Barcode", "Barcode & Employee Material", "https://tickets.anamnetworks.com/barcode", "BARCODE_MATERIALS", "barcode"),
+    DomainRouteShortcut("Bill", "Barcode GST Billing", "https://tickets.anamnetworks.com/bill", "BARCODE_BILLING", "bill"),
+    DomainRouteShortcut("Ticket", "Customer Service Desk", "https://tickets.anamnetworks.com/ticket", "SERVICE_DESK", "ticket"),
+    DomainRouteShortcut("Support", "Raise Support Ticket", "https://tickets.anamnetworks.com/support", "SERVICE_DESK", "support"),
+    DomainRouteShortcut("Attendance", "Attendance & Shift", "https://tickets.anamnetworks.com/attendance", "ATTENDANCE", "attendance"),
+    DomainRouteShortcut("Map", "Live Field Map", "https://tickets.anamnetworks.com/map", "MAP", "map")
 )
 
 @Composable
@@ -72,7 +72,7 @@ fun DomainAccessScreen(
     if (showAccessQrScanner) {
         CameraXQrScannerDialog(
             title = "Scan Anam Networks QR",
-            subtitle = "Point camera at any tickets.anamnetworks.com, www.anamnetworks.com, or highwayeye:// QR code to open directly.",
+            subtitle = "Point camera at any tickets.anamnetworks.com or highwayeye:// QR code to open directly.",
             onDismiss = { showAccessQrScanner = false },
             onScanned = { raw ->
                 showAccessQrScanner = false
@@ -123,7 +123,7 @@ fun DomainAccessScreen(
                         )
                     }
                     Text(
-                        text = "Choose any www.anamnetworks.com route below to generate, scan, share as PNG, or print as a PDF QR poster.",
+                        text = "Choose any tickets.anamnetworks.com route below to generate, scan, share as PNG, or print as a PDF QR poster.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -307,7 +307,7 @@ fun DomainAccessScreen(
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, shareText)
-                                    putExtra(Intent.EXTRA_SUBJECT, "Highway Eye APK - www.anamnetworks.com")
+                                    putExtra(Intent.EXTRA_SUBJECT, "Highway Eye APK - tickets.anamnetworks.com")
                                 }
                                 runCatching {
                                     context.startActivity(Intent.createChooser(sendIntent, "Share Domain Link"))
@@ -341,7 +341,7 @@ fun DomainAccessScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Supported hosts: tickets.anamnetworks.com, www.anamnetworks.com, anamnetworks.com, anamnetwork.online & highwayeye://",
+                        "Supported hosts: tickets.anamnetworks.com, anamnetwork.online & highwayeye://",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -486,7 +486,7 @@ fun DomainAccessScreen(
                                             context = context,
                                             file = htmlFile,
                                             mimeType = "text/html",
-                                            subject = "Upload portal index.html to www.anamnetworks.com"
+                                            subject = "Upload portal index.html to tickets.anamnetworks.com"
                                         ).onFailure { onFeedback("Saved portal bundle in cache.") }
                                     }
                                     .onFailure { onFeedback(it.message ?: "Export failed.") }

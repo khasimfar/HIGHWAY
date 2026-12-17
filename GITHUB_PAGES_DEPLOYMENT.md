@@ -19,7 +19,7 @@
    - **Source**: **GitHub Actions** (uses `.github/workflows/static.yml` targeting `main` and uploading `./public`).
    - **Custom domain**: `tickets.anamnetworks.com` (enable **Enforce HTTPS** once DNS propagates and TLS certificate issues).
 3. **Firebase Authentication & App Check**:
-   - Open **Firebase Console -> Project `gen-lang-client-0087227699` -> Authentication -> Settings -> Authorized domains** and add **`tickets.anamnetworks.com`** (and `www.anamnetworks.com`).
+   - Open **Firebase Console -> Project `gen-lang-client-0087227699` -> Authentication -> Settings -> Authorized domains** and add **`tickets.anamnetworks.com`**.
    - Under **Authentication -> Sign-in method**, enable **Phone** authentication (required for Customer QR OTP login).
    - Under **Storage**, ensure Firebase Storage is initialized with the default bucket (`gen-lang-client-0087227699.firebasestorage.app`) for `storage.rules`.
    - *(Optional Production Hardening)* Register your Web App Check reCAPTCHA v3/Enterprise site key in `public/customer.html` (`<meta name="firebase-appcheck-site-key" content="...">`) and set `ENFORCE_APP_CHECK=true` in `functions/.env`.

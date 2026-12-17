@@ -74,7 +74,7 @@ enum class AppModule(
     LEAVES("Leave Requests", "Casual & sick leave", Icons.Default.EventBusy, "module_leaves"),
     QR_ACCESS("QR Access Pass", "Customer verification", Icons.Default.QrCode2, "module_qr"),
     OFFLINE_MAPS("Offline Maps", "Download OSM areas & manage storage", Icons.Default.CloudDownload, "module_offline_maps"),
-    DOMAIN_APK_ACCESS("Domain & APK Portal", "Access via www.anamnetworks.com & share APK", Icons.Default.Language, "module_domain_apk_access")
+    DOMAIN_APK_ACCESS("Domain & APK Portal", "Access via tickets.anamnetworks.com & share APK", Icons.Default.Language, "module_domain_apk_access")
 }
 
 @Composable
@@ -101,6 +101,8 @@ fun OverviewScreen(
     onMarkAlertRead: (String) -> Unit = {},
     onTrackEmployeeLocation: (String) -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
+    standaloneSpeedGuardEnabled: Boolean = false,
+    onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
     onFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -193,7 +195,7 @@ fun OverviewScreen(
     if (showQrScannerDialog) {
         CameraXQrScannerDialog(
             title = "Scan App, Customer or WhatsApp QR",
-            subtitle = "Scan www.anamnetworks.com QR, WhatsApp Support QR, Customer Pass QR, or Router/ONT sticker.",
+            subtitle = "Scan tickets.anamnetworks.com QR, WhatsApp Support QR, Customer Pass QR, or Router/ONT sticker.",
             onDismiss = { showQrScannerDialog = false },
             onScanned = { raw ->
                 showQrScannerDialog = false
@@ -231,10 +233,6 @@ fun OverviewScreen(
     }
     val myAttendance = attendance.filter { it.userId == profile.userId }
     val openCheckIn = myAttendance.firstOrNull { it.status == "CHECKED_IN" }
-    val recentShiftDone = openCheckIn == null && myAttendance.any {
-        val latest = maxOf(it.checkInTimeMs, it.checkOutTimeMs)
-        latest > 0L && nowMs - latest < SHIFT_DURATION_MS
-    }
     val activeFieldStaff = remember(attendance) {
         attendance
             .filter { it.status == "CHECKED_IN" }
@@ -340,7 +338,7 @@ fun OverviewScreen(
                     ) {
                         Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("QR & www.anamnetworks.com", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("QR & tickets.anamnetworks.com", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         onClick = { showQrScannerDialog = true },
@@ -862,7 +860,7 @@ fun OverviewScreen(
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (openCheckIn != null || recentShiftDone) IndianGreenContainer else SaffronContainer
+                        containerColor = if (openCheckIn != null) IndianGreenContainer else SaffronContainer
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -873,9 +871,9 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (openCheckIn != null || recentShiftDone) Icons.Default.CheckCircle else Icons.Default.Schedule,
+                            imageVector = if (openCheckIn != null) Icons.Default.CheckCircle else Icons.Default.Schedule,
                             contentDescription = null,
-                            tint = if (openCheckIn != null || recentShiftDone) IndianGreen else OnSaffronContainer,
+                            tint = if (openCheckIn != null) IndianGreen else OnSaffronContainer,
                             modifier = Modifier.size(32.dp)
                         )
                         Spacer(Modifier.width(12.dp))
@@ -884,14 +882,14 @@ fun OverviewScreen(
                                 (nowMs - openCheckIn.checkInTimeMs).coerceAtLeast(0L)
                             } else 0L
                             Text(
-                                text = when {
-                                    openCheckIn != null -> "10h Shift Active (${formatShiftDuration(elapsedMs)} / 10h)"
-                                    recentShiftDone -> "10h Shift Done"
-                                    else -> "Not Checked In"
+                                text = if (openCheckIn != null) {
+                                    "10h Shift Active (${formatShiftDuration(elapsedMs)} / 10h)"
+                                } else {
+                                    "Ready to Check In"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (openCheckIn != null || recentShiftDone) OnIndianGreenContainer else OnSaffronContainer
+                                color = if (openCheckIn != null) OnIndianGreenContainer else OnSaffronContainer
                             )
                             val liveTripKm = if (openCheckIn != null && liveTelemetry.hasGpsFix) {
                                 maxOf(openCheckIn.gpsDistanceKm, liveTelemetry.gpsTripDistanceKm)
@@ -901,19 +899,16 @@ fun OverviewScreen(
                             } else openCheckIn?.lastSpeedKmh ?: 0.0
                             val isOverspeed = liveSpeedKmh > OVERSPEED_THRESHOLD_KMH
                             Text(
-                                text = when {
-                                    openCheckIn != null ->
-                                        "Checked in at ${openCheckIn.checkInAddress} • GPS +${"%.2f".format(Locale.US, liveTripKm)} km • ${"%.0f".format(Locale.US, liveSpeedKmh)} km/h" +
-                                            if (isOverspeed) " (OVERSPEED >60!)" else " • $staffMyActiveJobs open jobs"
-                                    recentShiftDone ->
-                                        "1x Check-In & Check-Out completed for this 10-hour shift"
-                                    else ->
-                                        "Log GPS & camera attendance before field dispatch (1x per 10h shift)"
+                                text = if (openCheckIn != null) {
+                                    "Checked in at ${openCheckIn.checkInAddress} • GPS +${"%.2f".format(Locale.US, liveTripKm)} km • ${"%.0f".format(Locale.US, liveSpeedKmh)} km/h" +
+                                        if (isOverspeed) " (OVERSPEED >60!)" else " • Auto Check-Out at 10h"
+                                } else {
+                                    "Check in once with GPS & camera — auto check-out after 10 hours"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = when {
                                     openCheckIn != null && isOverspeed -> StatusRed
-                                    openCheckIn != null || recentShiftDone -> OnIndianGreenContainer
+                                    openCheckIn != null -> OnIndianGreenContainer
                                     else -> OnSaffronContainer
                                 }
                             )
@@ -924,13 +919,7 @@ fun OverviewScreen(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("staff_quick_attendance_button")
                         ) {
-                            Text(
-                                when {
-                                    openCheckIn != null -> "Check Out"
-                                    recentShiftDone -> "View Logs"
-                                    else -> "Check In"
-                                }
-                            )
+                            Text(if (openCheckIn != null) "Check Out" else "Check In")
                         }
                     }
                 }
@@ -943,7 +932,10 @@ fun OverviewScreen(
                         liveTelemetry = liveTelemetry,
                         onRequestLocationPermission = onRequestLocationPermission,
                         nowMs = nowMs,
-                        speedAlertPolicy = speedAlertPolicy
+                        speedAlertPolicy = speedAlertPolicy,
+                        showBackgroundGuardToggle = true,
+                        standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                        onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard
                     )
                 }
             }
@@ -993,7 +985,7 @@ fun OverviewScreen(
                         )
                         MetricCard(
                             title = "Duty Reminders",
-                            value = "24h",
+                            value = "Daily",
                             icon = Icons.Default.Alarm,
                             accentColor = NavyBlue,
                             modifier = Modifier
@@ -1164,7 +1156,7 @@ fun OverviewScreen(
                 ) {
                     Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Access App & APK via QR (www.anamnetworks.com)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Access App & APK via QR (tickets.anamnetworks.com)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

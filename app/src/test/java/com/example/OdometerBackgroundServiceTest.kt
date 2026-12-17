@@ -423,4 +423,92 @@ class OdometerBackgroundServiceTest {
         composeRule.onNodeWithTag("ticket_customer_input").assertIsDisplayed()
         composeRule.onNodeWithTag("ticket_title_input").assertIsDisplayed()
     }
+
+    @Test
+    fun `standalone background over 60kmph guard alerts without check-in and survives null START_STICKY restart`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+        val staff = UserProfile(
+            id = "uid_guard_1",
+            userId = "uid_guard_1",
+            name = "Deepak Rider",
+            role = "STAFF",
+            employeeId = "EMP-44",
+            active = true
+        )
+        val policy = SpeedAlertPolicy(
+            odometerTrackingEnabled = true,
+            speedAlertsEnabled = true,
+            steppedAlertsEnabled = true,
+            step1WarningKmh = 40,
+            step2AlertKmh = 60,
+            step3CriticalKmh = 80
+        )
+
+        assertTrue(OdometerForegroundService.startStandaloneSpeedGuard(app, staff, policy))
+        val startedIntent = shadowOf(app).nextStartedService
+        assertNotNull(startedIntent)
+
+        val controller = Robolectric.buildService(OdometerForegroundService::class.java, startedIntent)
+        val service = controller.create().startCommand(0, 0).get()
+        assertTrue(OdometerTelemetryBus.isServiceRunning.value)
+
+        // Simulate speed > 60 km/h (19.0 m/s = 68.4 km/h) while app is in background
+        service.handleLocationUpdate(
+            Location("gps").apply {
+                latitude = 28.6100
+                longitude = 77.2100
+                accuracy = 10f
+                speed = 19.0f
+            }
+        )
+
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertTrue(shadowOf(nm).allNotifications.any { it.channelId == ReminderScheduler.CHANNEL_SPEED_ALERTS })
+        assertTrue(OdometerTelemetryBus.state.value.isOverspeed)
+        controller.destroy()
+
+        // Simulate OS restarting killed service via START_STICKY (null intent)
+        val restartedController = Robolectric.buildService(OdometerForegroundService::class.java, null)
+        restartedController.create().startCommand(0, 1).get()
+        assertTrue(OdometerTelemetryBus.isServiceRunning.value)
+        assertTrue(OdometerTelemetryBus.state.value.isBackgroundServiceActive)
+        restartedController.destroy()
+        OdometerForegroundService.stopTracking(app)
+    }
+
+    @Test
+    fun `active odometer card shows standalone BG 60 guard badge and toggle without check-in`() {
+        var toggledTo = true
+        composeRule.setContent {
+            HighwayEyeTheme {
+                ActiveGpsOdometerCard(
+                    activeShift = null,
+                    liveTelemetry = LiveDutyTelemetryUi(
+                        isTracking = true,
+                        isBackgroundServiceActive = true,
+                        hasLocationPermission = true,
+                        isGpsEnabled = true,
+                        hasGpsFix = true,
+                        currentSpeedKmh = 64.5,
+                        maxSpeedKmh = 64.5,
+                        isOverspeed = false,
+                        isStandaloneSpeedGuardActive = true
+                    ),
+                    onRequestLocationPermission = {},
+                    speedAlertPolicy = SpeedAlertPolicy(step2AlertKmh = 60),
+                    showBackgroundGuardToggle = true,
+                    standaloneSpeedGuardEnabled = true,
+                    onToggleStandaloneSpeedGuard = { toggledTo = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("bg_speed_guard_switch").assertIsDisplayed().performClick()
+        assertFalse(toggledTo)
+    }
 }

@@ -28,6 +28,8 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.*
+import com.example.location.OdometerBackgroundStateStore
+import com.example.location.OdometerForegroundService
 import com.example.location.rememberLiveDutyGpsTelemetry
 import com.example.maps.NetworkConnectivityObserver
 import com.example.maps.OfflineMapRepository
@@ -47,6 +49,14 @@ private enum class MainTab(val label: String) {
     TICKETS("Tickets"),
     ACCOUNT("Pass & Auth")
 }
+
+internal fun isCustomerServiceDeskOnly(role: UserRole): Boolean = role == UserRole.CUSTOMER
+
+internal fun resolveEffectiveModuleForRole(role: UserRole, activeModule: AppModule?): AppModule? =
+    if (isCustomerServiceDeskOnly(role)) AppModule.SERVICE_DESK else activeModule
+
+internal fun shouldShowMainNavChrome(role: UserRole, activeModule: AppModule?): Boolean =
+    !isCustomerServiceDeskOnly(role) && activeModule == null
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,49 +122,81 @@ fun MainAppScaffold(
         val unread = list.filter { !it.read }
         val unreadIds = unread.map { it.id }
         val nowSec = System.currentTimeMillis() / 1000L
-        val alertsToPush = if (!notificationsPrimed) {
+        val candidateAlerts = if (!notificationsPrimed) {
             seenUnreadIds.addAll(unreadIds)
             notificationsPrimed = true
             unread.filter { alert ->
                 val isCritical = alert.type == "SPEED_ALERT" || alert.type == "GPS_DISABLED_ALERT"
+                val isTicketPush = ReminderAlarmReceiver.isCustomerTicketPushType(
+                    type = alert.type,
+                    ticketId = alert.ticketId,
+                    ticketNumber = alert.ticketNumber
+                )
                 val createdSec = alert.createdAt?.seconds ?: 0L
-                isCritical && (createdSec == 0L || (nowSec - createdSec) <= 120L)
+                val isFreshCritical = isCritical && (createdSec == 0L || (nowSec - createdSec) <= 120L)
+                val isFreshTicket = isTicketPush && (createdSec == 0L || (nowSec - createdSec) <= 600L)
+                (isFreshCritical || isFreshTicket) &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, "NOTIF_${alert.id}")
             }
         } else {
-            val newAlerts = unread.filter { it.id.isNotBlank() && it.id !in seenUnreadIds }
+            val newAlerts = unread.filter {
+                it.id.isNotBlank() &&
+                    it.id !in seenUnreadIds &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, "NOTIF_${it.id}")
+            }
             seenUnreadIds.addAll(newAlerts.map { it.id })
             newAlerts
         }
-        if (alertsToPush.isNotEmpty()) {
-            alertsToPush.take(3).forEachIndexed { idx, alert ->
+        if (candidateAlerts.isNotEmpty()) {
+            val pushedKeys = mutableListOf<String>()
+            candidateAlerts.take(3).forEachIndexed { idx, alert ->
                 val isSpeedAlert = alert.type == "SPEED_ALERT"
                 val isGpsDisabledAlert = alert.type == "GPS_DISABLED_ALERT"
                 val isAttendanceAlert = isSpeedAlert || isGpsDisabledAlert || alert.type == "ATTENDANCE_SITE_APPROVAL"
                 val isAlarm = isSpeedAlert || isGpsDisabledAlert ||
                     alert.type == "ALARM_PUSH" ||
                     alert.type.contains("ALARM", ignoreCase = true)
-                val isTicketAlert = !isAttendanceAlert && (
-                    alert.type.contains("TICKET", ignoreCase = true) ||
-                        alert.ticketId.isNotBlank() ||
-                        alert.ticketNumber.isNotBlank()
-                    )
-                val route = when {
-                    isAttendanceAlert -> "ATTENDANCE"
-                    alert.type.contains("REMINDER", ignoreCase = true) || isAlarm -> "REMINDERS"
-                    isTicketAlert -> "SERVICE_DESK"
-                    else -> "REMINDERS"
-                }
-                ReminderAlarmReceiver.showPushAlertNotification(
-                    context = context,
-                    notifId = 5100 + ((alert.id.hashCode() and 0x0FFF) + idx),
-                    title = alert.title.ifBlank { "Highway Eye Alert" },
-                    message = alert.message.ifBlank { "Check your Highway Eye workspace." },
-                    route = route,
-                    isAlarm = isAlarm,
-                    isTicketAlert = isTicketAlert,
-                    isSpeedAlert = isSpeedAlert
+                val isTicketAlert = ReminderAlarmReceiver.isCustomerTicketPushType(
+                    type = alert.type,
+                    ticketId = alert.ticketId,
+                    ticketNumber = alert.ticketNumber
                 )
+                val ticketPoolDedupKey = if (
+                    alert.ticketId.isNotBlank() &&
+                    (alert.type == "TICKET_NEW" || alert.type == "TICKET_AVAILABLE")
+                ) {
+                    "SVC_${alert.ticketId}"
+                } else {
+                    ""
+                }
+                val alreadyPushedFromPool = ticketPoolDedupKey.isNotBlank() &&
+                    ReminderAlarmReceiver.hasPushedAlertKey(context, ticketPoolDedupKey)
+
+                pushedKeys.add("NOTIF_${alert.id}")
+                if (ticketPoolDedupKey.isNotBlank()) {
+                    pushedKeys.add(ticketPoolDedupKey)
+                }
+
+                if (!alreadyPushedFromPool) {
+                    val route = when {
+                        isAttendanceAlert -> "ATTENDANCE"
+                        alert.type.contains("REMINDER", ignoreCase = true) || isAlarm -> "REMINDERS"
+                        isTicketAlert -> "SERVICE_DESK"
+                        else -> "REMINDERS"
+                    }
+                    ReminderAlarmReceiver.showPushAlertNotification(
+                        context = context,
+                        notifId = 5100 + ((alert.id.hashCode() and 0x0FFF) + idx),
+                        title = alert.title.ifBlank { "Highway Eye Alert" },
+                        message = alert.message.ifBlank { "Check your Highway Eye workspace." },
+                        route = route,
+                        isAlarm = isAlarm,
+                        isTicketAlert = isTicketAlert,
+                        isSpeedAlert = isSpeedAlert
+                    )
+                }
             }
+            ReminderAlarmReceiver.markPushedAlertKeys(context, pushedKeys)
         }
     }
 
@@ -169,15 +211,23 @@ fun MainAppScaffold(
         val legList = (ticketsState as? UiState.Success)?.data
         if (svcList == null && legList == null) return@LaunchedEffect
 
+        val nowSec = System.currentTimeMillis() / 1000L
+        data class TicketPushCandidate(
+            val key: String,
+            val title: String,
+            val message: String,
+            val createdSec: Long
+        )
         val currentPool = buildList {
             svcList.orEmpty()
                 .filter { it.assignedStaffUid.isBlank() && it.status in listOf("NEW", "AVAILABLE", "OPEN") }
                 .forEach { t ->
                     add(
-                        Triple(
-                            "SVC_${t.id}",
-                            "New Ticket Raised: ${t.ticketNumber.ifBlank { t.category }}",
-                            "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }} — Tap to Self Assign"
+                        TicketPushCandidate(
+                            key = "SVC_${t.id}",
+                            title = "New Customer Ticket: ${t.ticketNumber.ifBlank { t.category }}",
+                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }} — Tap to View / Assign",
+                            createdSec = t.createdAt?.seconds ?: 0L
                         )
                     )
                 }
@@ -185,33 +235,47 @@ fun MainAppScaffold(
                 .filter { it.employeeId.isBlank() && it.status == "PENDING" }
                 .forEach { t ->
                     add(
-                        Triple(
-                            "LEG_${t.id}",
-                            "New Ticket Raised: ${t.title.ifBlank { t.category }}",
-                            "${t.customerName.ifBlank { "Customer" }} • ${t.locationLabel.ifBlank { t.category }} — Tap to Self Assign"
+                        TicketPushCandidate(
+                            key = "LEG_${t.id}",
+                            title = "New Customer Ticket: ${t.title.ifBlank { t.category }}",
+                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.locationLabel.ifBlank { t.category }} — Tap to View / Assign",
+                            createdSec = t.createdAt?.seconds ?: 0L
                         )
                     )
                 }
         }
 
-        if (!ticketPoolPrimed) {
-            seenOpenPoolKeys.addAll(currentPool.map { it.first })
+        val ticketsToPush = if (!ticketPoolPrimed) {
+            seenOpenPoolKeys.addAll(currentPool.map { it.key })
             ticketPoolPrimed = true
+            currentPool.filter { cand ->
+                (cand.createdSec == 0L || (nowSec - cand.createdSec) <= 600L) &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, cand.key)
+            }
         } else {
-            val brandNew = currentPool.filter { it.first !in seenOpenPoolKeys }
-            if (brandNew.isNotEmpty()) {
-                seenOpenPoolKeys.addAll(brandNew.map { it.first })
-                val first = brandNew.first()
+            val brandNew = currentPool.filter {
+                it.key !in seenOpenPoolKeys &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, it.key)
+            }
+            seenOpenPoolKeys.addAll(brandNew.map { it.key })
+            brandNew
+        }
+
+        if (ticketsToPush.isNotEmpty()) {
+            val pushedPoolKeys = mutableListOf<String>()
+            ticketsToPush.take(3).forEachIndexed { idx, item ->
+                pushedPoolKeys.add(item.key)
                 ReminderAlarmReceiver.showPushAlertNotification(
                     context = context,
-                    notifId = 6100 + (first.first.hashCode() and 0x0FFF),
-                    title = first.second,
-                    message = first.third,
-                    route = if (first.first.startsWith("SVC_")) "SERVICE_DESK" else "TICKETS",
+                    notifId = 6100 + ((item.key.hashCode() and 0x0FFF) + idx),
+                    title = item.title,
+                    message = item.message,
+                    route = if (item.key.startsWith("SVC_")) "SERVICE_DESK" else "TICKETS",
                     isAlarm = false,
                     isTicketAlert = true
                 )
             }
+            ReminderAlarmReceiver.markPushedAlertKeys(context, pushedPoolKeys)
         }
     }
 
@@ -412,15 +476,18 @@ private fun AuthenticatedWorkspace(
     onLocalFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var currentTab by remember { mutableStateOf(MainTab.OVERVIEW) }
-    var activeModule by remember { mutableStateOf<AppModule?>(null) }
+    val isCustomerOnly = isCustomerServiceDeskOnly(profile.userRole)
+    var currentTab by remember(profile.userId, profile.role) { mutableStateOf(MainTab.OVERVIEW) }
+    var activeModule by remember(profile.userId, profile.role) {
+        mutableStateOf<AppModule?>(if (isCustomerOnly) AppModule.SERVICE_DESK else null)
+    }
     var focusedStaffUid by remember { mutableStateOf<String?>(null) }
     var pendingQrTicketPrefill by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
     val speedAlertPolicy by viewModel.speedAlertPolicyState.collectAsStateWithLifecycle()
 
     val onTrackEmployeeLocation: (String) -> Unit = { uid ->
-        if (uid.isNotBlank()) {
+        if (!isCustomerOnly && uid.isNotBlank()) {
             focusedStaffUid = uid
             activeModule = null
             currentTab = MainTab.MAP
@@ -428,33 +495,39 @@ private fun AuthenticatedWorkspace(
     }
 
     val navigateByRoute: (String) -> Unit = { routeKey ->
-        when (routeKey) {
-            "REMINDERS" -> activeModule = AppModule.REMINDERS
-            "ATTENDANCE" -> activeModule = AppModule.ATTENDANCE
-            "SERVICE_DESK" -> activeModule = AppModule.SERVICE_DESK
-            "TICKETS" -> activeModule = AppModule.TICKETS
-            "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
-            "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
-            "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
-            "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
-            "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
-            "CUSTOMER_QR_PORTAL" -> activeModule = AppModule.QR_ACCESS
-            "QR_ACCESS" -> activeModule = AppModule.QR_ACCESS
-            "OFFLINE_MAPS" -> activeModule = AppModule.OFFLINE_MAPS
-            "MAP" -> {
-                activeModule = null
-                currentTab = MainTab.MAP
+        if (isCustomerOnly) {
+            activeModule = AppModule.SERVICE_DESK
+        } else {
+            when (routeKey) {
+                "REMINDERS" -> activeModule = AppModule.REMINDERS
+                "ATTENDANCE" -> activeModule = AppModule.ATTENDANCE
+                "SERVICE_DESK" -> activeModule = AppModule.SERVICE_DESK
+                "TICKETS" -> activeModule = AppModule.TICKETS
+                "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
+                "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
+                "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
+                "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
+                "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
+                "CUSTOMER_QR_PORTAL" -> activeModule = AppModule.QR_ACCESS
+                "QR_ACCESS" -> activeModule = AppModule.QR_ACCESS
+                "OFFLINE_MAPS" -> activeModule = AppModule.OFFLINE_MAPS
+                "MAP" -> {
+                    activeModule = null
+                    currentTab = MainTab.MAP
+                }
             }
         }
     }
 
-    LaunchedEffect(initialDeepLinkRoute) {
-        if (!initialDeepLinkRoute.isNullOrBlank()) {
+    LaunchedEffect(initialDeepLinkRoute, isCustomerOnly) {
+        if (isCustomerOnly) {
+            activeModule = AppModule.SERVICE_DESK
+        } else if (!initialDeepLinkRoute.isNullOrBlank()) {
             navigateByRoute(initialDeepLinkRoute)
         }
     }
 
-    BackHandler(enabled = activeModule != null) {
+    BackHandler(enabled = !isCustomerOnly && activeModule != null) {
         activeModule = null
     }
 
@@ -464,10 +537,24 @@ private fun AuthenticatedWorkspace(
     val activeMyShift = remember(attendance, profile.userId) {
         attendance.firstOrNull { it.userId == profile.userId && it.status == "CHECKED_IN" }
     }
+    var standaloneSpeedGuardEnabled by remember(profile.userId, profile.role) {
+        mutableStateOf(OdometerBackgroundStateStore.isStandaloneSpeedGuardEnabled(context, profile.role))
+    }
+    val onToggleStandaloneSpeedGuard: (Boolean) -> Unit = { enabled ->
+        standaloneSpeedGuardEnabled = enabled
+        OdometerBackgroundStateStore.setStandaloneSpeedGuardEnabled(context, enabled)
+        if (enabled) {
+            onLocalFeedback("Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard enabled")
+        } else {
+            onLocalFeedback("Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard paused")
+        }
+    }
     val (liveTelemetry, requestLocationPerm) = rememberLiveDutyGpsTelemetry(
         activeShift = activeMyShift,
         speedAlertPolicy = speedAlertPolicy,
         userRole = profile.role,
+        currentUserProfile = profile,
+        standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
         onPersistTelemetry = { shiftId, distKm, liveLat, liveLng, spd, maxSpd ->
             viewModel.updateShiftTelemetry(shiftId, distKm, liveLat, liveLng, spd, maxSpd)
         },
@@ -500,25 +587,44 @@ private fun AuthenticatedWorkspace(
     DisposableEffect(connectivityObserver) {
         onDispose { connectivityObserver.unregister() }
     }
-    var notifiedShiftCompletionId by remember { mutableStateOf<String?>(null) }
+    var autoCheckedOutShiftId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(activeMyShift?.id, activeMyShift?.checkInTimeMs) {
         val shift = activeMyShift ?: return@LaunchedEffect
-        if (shift.checkInTimeMs <= 0L || notifiedShiftCompletionId == shift.id) return@LaunchedEffect
+        if (shift.checkInTimeMs <= 0L || autoCheckedOutShiftId == shift.id) return@LaunchedEffect
         val remainingMs = (shift.checkInTimeMs + SHIFT_DURATION_MS) - System.currentTimeMillis()
         if (remainingMs > 0L) {
             kotlinx.coroutines.delay(remainingMs)
         }
-        if (notifiedShiftCompletionId != shift.id) {
-            notifiedShiftCompletionId = shift.id
+        if (autoCheckedOutShiftId != shift.id && isShiftAutoCheckoutDue(shift.checkInTimeMs)) {
+            autoCheckedOutShiftId = shift.id
+            val outLat = liveTelemetry.liveLatitude.takeIf { it != 0.0 }
+                ?: shift.liveLatitude.takeIf { it != 0.0 }
+                ?: shift.checkInLat
+            val outLng = liveTelemetry.liveLongitude.takeIf { it != 0.0 }
+                ?: shift.liveLongitude.takeIf { it != 0.0 }
+                ?: shift.checkInLng
+            val finalDistKm = maxOf(shift.gpsDistanceKm, liveTelemetry.gpsTripDistanceKm)
+            val finalMaxSpeedKmh = maxOf(shift.maxSpeedKmh, liveTelemetry.maxSpeedKmh)
+            viewModel.autoCheckOut(
+                attendanceId = shift.id,
+                lat = outLat,
+                lng = outLng,
+                gpsDistanceKm = finalDistKm,
+                maxSpeedKmh = finalMaxSpeedKmh
+            )
+            smartViewModel.notifyCheckoutCompleted()
+            if (!standaloneSpeedGuardEnabled) {
+                OdometerForegroundService.stopTracking(context)
+            }
             ReminderAlarmReceiver.showPushAlertNotification(
                 context = context,
-                notifId = 8100 + shift.id.hashCode(),
-                title = "10-Hour Shift Complete",
-                message = "${profile.name}, your 10-hour shift is complete. Please record your Check-Out in Attendance.",
+                notifId = 8100 + (shift.id.hashCode() and 0x0FFF),
+                title = "10-Hour Shift Complete — Auto Checked Out",
+                message = "${profile.name}, your 10-hour shift ended and was automatically checked out.",
                 route = "ATTENDANCE",
                 isAlarm = false
             )
-            onLocalFeedback("10-hour shift complete! Ready for Attendance Check-Out.")
+            onLocalFeedback("10-hour shift complete — Auto Checked Out safely.")
         }
     }
     val notificationsState by smartViewModel.notificationsState.collectAsStateWithLifecycle()
@@ -547,7 +653,7 @@ private fun AuthenticatedWorkspace(
                         actionIconContentColor = Saffron
                     ),
                     navigationIcon = {
-                        if (activeModule != null) {
+                        if (!isCustomerOnly && activeModule != null) {
                             IconButton(
                                 onClick = { activeModule = null },
                                 modifier = Modifier.testTag("back_from_module_button")
@@ -562,7 +668,8 @@ private fun AuthenticatedWorkspace(
                     title = {
                         Column {
                             Text(
-                                text = activeModule?.title ?: stringResource(R.string.brand_title),
+                                text = resolveEffectiveModuleForRole(profile.userRole, activeModule)?.title
+                                    ?: stringResource(R.string.brand_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -584,7 +691,7 @@ private fun AuthenticatedWorkspace(
                 )
             },
             bottomBar = {
-                if (!useRail && activeModule == null) {
+                if (!useRail && shouldShowMainNavChrome(profile.userRole, activeModule)) {
                     NavigationBar(
                         windowInsets = WindowInsets.navigationBars,
                         containerColor = MaterialTheme.colorScheme.surface
@@ -615,7 +722,7 @@ private fun AuthenticatedWorkspace(
                     .padding(paddingValues)
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                if (useRail && activeModule == null) {
+                if (useRail && shouldShowMainNavChrome(profile.userRole, activeModule)) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         MainTab.entries.forEach { tab ->
                             val selected = currentTab == tab
@@ -640,7 +747,7 @@ private fun AuthenticatedWorkspace(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Box(modifier = Modifier.fillMaxSize().widthIn(max = 840.dp)) {
-                        val module = activeModule
+                        val module = resolveEffectiveModuleForRole(profile.userRole, activeModule)
                         val offices by smartViewModel.officesState.collectAsStateWithLifecycle()
                         val serviceTicketsState by smartViewModel.serviceTicketsState.collectAsStateWithLifecycle()
                         val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
@@ -711,6 +818,8 @@ private fun AuthenticatedWorkspace(
                                     onRequestLocationPermission = requestLocationPerm,
                                     onMarkAlertRead = smartViewModel::markNotificationRead,
                                     onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
                                     onFeedback = onLocalFeedback
                                 )
                                 AppModule.TICKETS -> TicketsScreen(
@@ -845,6 +954,8 @@ private fun AuthenticatedWorkspace(
                                     onMarkAlertRead = smartViewModel::markNotificationRead,
                                     onTrackEmployeeLocation = onTrackEmployeeLocation,
                                     onNavigateRoute = navigateByRoute,
+                                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
                                     onFeedback = onLocalFeedback
                                 )
                                 MainTab.MAP -> FieldMapScreen(

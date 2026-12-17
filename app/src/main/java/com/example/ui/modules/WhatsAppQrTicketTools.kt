@@ -95,7 +95,7 @@ fun buildWhatsAppTicketStatusUpdateMessage(
     val latestNote = ticket.dailyWorkLogs.lastOrNull()
         ?: ticket.dailyWorkNotes.ifBlank { ticket.completionNotes }
     if (latestNote.isNotBlank()) appendLine("Progress: $latestNote")
-    append("Track live status: https://www.anamnetworks.com/ticket")
+    append("Track live status: https://tickets.anamnetworks.com/ticket")
 }
 
 fun buildWhatsAppLegacyTicketUpdateMessage(
@@ -112,7 +112,7 @@ fun buildWhatsAppLegacyTicketUpdateMessage(
     val dailyCount = ticket.dailyWorkPhotoUris.count { it.isNotBlank() }
     if (dailyCount > 0) appendLine("Daily Work Photos: $dailyCount/30 uploaded")
     ticket.dailyWorkLogs.lastOrNull()?.let { appendLine("Latest Log: $it") }
-    append("Portal: https://www.anamnetworks.com/ticket")
+    append("Portal: https://tickets.anamnetworks.com/ticket")
 }
 
 fun buildWhatsAppInvoiceMessage(
@@ -140,10 +140,11 @@ fun buildWhatsAppInvoiceMessage(
     } else {
         appendLine("Payment Status: PAID (${doc.paymentMode})")
     }
-    if (companyConfig.upiId.isNotBlank() && doc.balanceDue > 0.0) {
-        appendLine("Pay via UPI: ${companyConfig.upiId}")
+    val effectiveUpi = com.example.data.UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
+    if (effectiveUpi.isNotBlank() && doc.balanceDue > 0.0) {
+        appendLine("Pay via UPI: $effectiveUpi (SYED KHASIM)")
     }
-    append("View bills online: https://www.anamnetworks.com/bill")
+    append("View bills online: https://tickets.anamnetworks.com/bill")
 }
 
 fun buildWhatsAppDomainShareMessage(

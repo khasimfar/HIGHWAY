@@ -358,9 +358,9 @@ class HighwayEyeViewModel(
                 (locationType == "OFFICE_1" || locationType == "OFFICE_2") &&
                 (geofenceStatus == "WITHIN_GEOFENCE" || geofenceStatus == "WITHIN_OFFICE_GEOFENCE"))
         val successMsg = if (isOfficeAuto) {
-            "Checked in at Office Location — Allowed & Approved (10h shift)."
+            "Checked in at Office Location — Accepted (Auto Check-Out after 10h)."
         } else {
-            "Checked in at Site — Sent to Admin for Attendance Approval."
+            "Checked in at Site — Sent to Admin for Approval (Auto Check-Out after 10h)."
         }
         runMutation(successMsg) {
             repository.checkInAttendance(
@@ -504,6 +504,28 @@ class HighwayEyeViewModel(
         runMutation("Checked out safely. GPS odometer saved & tracking stopped.") {
             repository.checkOutAttendance(attendanceId, lat, lng, address, gpsDistanceKm, maxSpeedKmh)
         }
+
+    fun autoCheckOut(
+        attendanceId: String,
+        lat: Double,
+        lng: Double,
+        gpsDistanceKm: Double = 0.0,
+        maxSpeedKmh: Double = 0.0
+    ) {
+        viewModelScope.launch {
+            val result = repository.checkOutAttendance(
+                attendanceId = attendanceId,
+                lat = lat,
+                lng = lng,
+                address = "Auto Check-Out (10h Shift Complete)",
+                gpsDistanceKm = gpsDistanceKm,
+                maxSpeedKmh = maxSpeedKmh
+            )
+            if (result.isSuccess) {
+                _actionFeedback.value = "10-hour shift complete — Auto Checked Out safely."
+            }
+        }
+    }
 
     fun updateShiftTelemetry(
         attendanceId: String,

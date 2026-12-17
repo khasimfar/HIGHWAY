@@ -51,7 +51,7 @@ data class CompanyConfig(
     val bankDetails: String = "",
     val invoicePrefix: String = "HEN",
     val authorizedSignatory: String = "Authorised Signatory",
-    val upiId: String = "highwayeye@okicici",
+    val upiId: String = "7300100108@ptaxis",
     val anpId: String = "",
     val railwireApiAuthorized: Boolean = false,
     val whatsappSupportPhone: String = "",

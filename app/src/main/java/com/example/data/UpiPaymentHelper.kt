@@ -34,6 +34,18 @@ data class UpiPaymentResult(
 
 object UpiPaymentHelper {
     const val GOOGLE_PAY_PACKAGE = "com.google.android.apps.nbu.paisa.user"
+    const val DEFAULT_UPI_ID = "7300100108@ptaxis"
+    const val DEFAULT_PAYEE_NAME = "SYED KHASIM"
+
+    fun resolveCompanyUpiId(rawUpiId: String?): String {
+        val clean = rawUpiId?.trim().orEmpty()
+        return when {
+            clean.isBlank() -> DEFAULT_UPI_ID
+            clean.equals("highwayeye@okicici", ignoreCase = true) -> DEFAULT_UPI_ID
+            clean.equals("anamnetworks@okaxis", ignoreCase = true) -> DEFAULT_UPI_ID
+            else -> clean
+        }
+    }
 
     fun generateTransactionReference(employeeId: String): String {
         val empClean = employeeId.replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "HEN" }.take(8)
@@ -48,17 +60,19 @@ object UpiPaymentHelper {
         transactionReference: String,
         description: String
     ): Uri {
-        val formattedAmount = String.format(Locale.US, "%.2f", amount)
-        return Uri.Builder()
+        val formattedAmount = String.format(Locale.US, "%.2f", amount.coerceAtLeast(0.0))
+        val builder = Uri.Builder()
             .scheme("upi")
             .authority("pay")
-            .appendQueryParameter("pa", payeeUpiId.trim())
-            .appendQueryParameter("pn", payeeName.trim().ifBlank { "HIGHWAY EYE NETWORK" })
+            .appendQueryParameter("pa", resolveCompanyUpiId(payeeUpiId))
+            .appendQueryParameter("pn", payeeName.trim().ifBlank { DEFAULT_PAYEE_NAME })
             .appendQueryParameter("tr", transactionReference.trim())
-            .appendQueryParameter("tn", description.trim().ifBlank { "HIGHWAY EYE NETWORK Staff Expense" }.take(80))
-            .appendQueryParameter("am", formattedAmount)
+            .appendQueryParameter("tn", description.trim().ifBlank { "HIGHWAY EYE NETWORK" }.take(80))
             .appendQueryParameter("cu", "INR")
-            .build()
+        if (amount > 0.0) {
+            builder.appendQueryParameter("am", formattedAmount)
+        }
+        return builder.build()
     }
 
     fun isGooglePayInstalled(context: Context): Boolean {
