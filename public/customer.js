@@ -51,6 +51,27 @@ const auth = getAuth(app);
 const storage = getStorage(app);
 const functions = getFunctions(app, "us-central1");
 
+const storageFallback = getStorage(app, "gs://gen-lang-client-0087227699.appspot.com");
+
+function extractStorageErrorDetails(err) {
+  const code = err?.code || "storage/unknown";
+  const serverResp = err?.serverResponse || err?.customData?.serverResponse || "";
+  const msg = err?.message || "Storage upload failed";
+  return {
+    code,
+    serverResp: typeof serverResp === "string" ? serverResp : JSON.stringify(serverResp),
+    msg
+  };
+}
+
+async function tryUploadToBucket(bucketStorage, filePath, file) {
+  const photoRef = ref(bucketStorage, filePath);
+  await uploadBytes(photoRef, file, {
+    contentType: file.type || "image/jpeg"
+  });
+  return await getDownloadURL(photoRef);
+}
+
 async function uploadComplaintPhoto(file, slotIndex = 0) {
   const user = auth.currentUser;
 
@@ -63,18 +84,34 @@ async function uploadComplaintPhoto(file, slotIndex = 0) {
   const filePath =
     `complaint_photos/${user.uid}/${Date.now()}_p${slotIndex + 1}.${ext}`;
 
-  const photoRef = ref(storage, filePath);
-
-  await uploadBytes(photoRef, file, {
-    contentType: file.type || "image/jpeg"
-  });
-
-  const photoURL = await getDownloadURL(photoRef);
-
-  return {
-    photoPath: filePath,
-    photoURL: photoURL
-  };
+  try {
+    const photoURL = await tryUploadToBucket(storage, filePath, file);
+    return {
+      mode: "url",
+      photoPath: filePath,
+      photoURL
+    };
+  } catch (primaryErr) {
+    const details = extractStorageErrorDetails(primaryErr);
+    console.warn("Primary Firebase Storage upload failed:", details.code, details.serverResp || details.msg);
+    try {
+      const photoURL = await tryUploadToBucket(storageFallback, filePath, file);
+      return {
+        mode: "url",
+        photoPath: filePath,
+        photoURL
+      };
+    } catch (secondaryErr) {
+      const secDetails = extractStorageErrorDetails(secondaryErr);
+      console.warn("Fallback bucket upload failed; using compressed portal_photos fallback:", secDetails.code, secDetails.serverResp || secDetails.msg);
+      const dataUrl = await compressImageToDataUrl(file);
+      return {
+        mode: "dataUrl",
+        photoPath: `portal_photo/photo_${slotIndex + 1}`,
+        dataUrl
+      };
+    }
+  }
 }
 
 const verifyQrFn = httpsCallable(functions, "verifyCustomerQrToken");
@@ -393,20 +430,32 @@ function compressImageToDataUrl(file) {
       const img = new Image();
       img.onerror = () => reject(new Error("Unsupported image format."));
       img.onload = () => {
-        const maxDim = 900;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
+        const attempts = [
+          { maxDim: 840, quality: 0.7 },
+          { maxDim: 680, quality: 0.6 },
+          { maxDim: 540, quality: 0.5 },
+          { maxDim: 420, quality: 0.42 }
+        ];
+        let bestDataUrl = "";
+        for (const step of attempts) {
+          let { width, height } = img;
+          if (width > step.maxDim || height > step.maxDim) {
+            const ratio = Math.min(step.maxDim / width, step.maxDim / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          bestDataUrl = canvas.toDataURL("image/jpeg", step.quality);
+          if (bestDataUrl.length <= 195_000) {
+            resolve(bestDataUrl);
+            return;
+          }
         }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
-        resolve(dataUrl);
+        resolve(bestDataUrl);
       };
       img.src = String(reader.result || "");
     };
@@ -623,16 +672,18 @@ async function openTicketDetailModal(ticket) {
 
   if (Array.isArray(ticket.photoUrls) && ticket.photoUrls.length > 0) {
     const directStorageUrls = ticket.photoUrls.filter((u) => typeof u === "string" && u.startsWith("https://"));
+    const hasPortalPhotos = ticket.photoUrls.some((u) => typeof u === "string" && !u.startsWith("https://"));
+    const photoWrap = el("div", "photo-preview-grid");
+    for (const u of directStorageUrls) {
+      const img = document.createElement("img");
+      img.src = u;
+      img.alt = `Ticket ${ticket.ticketId} attachment`;
+      photoWrap.append(img);
+    }
     if (directStorageUrls.length > 0) {
-      const photoWrap = el("div", "photo-preview-grid");
-      for (const u of directStorageUrls) {
-        const img = document.createElement("img");
-        img.src = u;
-        img.alt = `Ticket ${ticket.ticketId} attachment`;
-        photoWrap.append(img);
-      }
       body.append(photoWrap);
-    } else {
+    }
+    if (hasPortalPhotos) {
       const photoStatus = el("p", "muted", "Loading uploaded photos...");
       body.append(photoStatus);
       try {
@@ -643,7 +694,6 @@ async function openTicketDetailModal(ticket) {
         photoStatus.remove();
         const photos = res.data?.photos || [];
         if (photos.length > 0) {
-          const photoWrap = el("div", "photo-preview-grid");
           for (const p of photos) {
             if (p.dataUrl) {
               const img = document.createElement("img");
@@ -652,7 +702,7 @@ async function openTicketDetailModal(ticket) {
               photoWrap.append(img);
             }
           }
-          body.append(photoWrap);
+          if (!photoWrap.parentNode) body.append(photoWrap);
         }
       } catch {
         photoStatus.textContent = "Uploaded photos saved securely with Admin.";
@@ -696,10 +746,15 @@ async function handleSubmitTicket(ev) {
   }
   try {
     const uploadedPhotoUrls = [];
+    const uploadedPhotoDataUrls = [];
     for (let i = 0; i < 2; i++) {
       const item = state.selectedPhotoFiles[i];
       const uploaded = await uploadComplaintPhoto(item.file, i);
-      uploadedPhotoUrls.push(uploaded.photoURL);
+      if (uploaded.mode === "url" && uploaded.photoURL) {
+        uploadedPhotoUrls.push(uploaded.photoURL);
+      } else if (uploaded.dataUrl) {
+        uploadedPhotoDataUrls.push({ dataUrl: uploaded.dataUrl });
+      }
     }
     if (btn) btn.textContent = "Submitting...";
     const res = await submitTicketFn({
@@ -710,7 +765,8 @@ async function handleSubmitTicket(ev) {
       description,
       latitude: state.latitude,
       longitude: state.longitude,
-      photoUrls: uploadedPhotoUrls
+      photoUrls: uploadedPhotoUrls,
+      photoUploads: uploadedPhotoDataUrls
     });
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
     $("portalDescription").value = "";

@@ -329,6 +329,18 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidPortalPhoto(data, ticketId) {
+      return data.keys().hasAll(['ticketId', 'ticketNumber', 'customerUid', 'mimeType', 'dataUrl', 'createdAt']) &&
+             data.keys().hasOnly(['ticketId', 'ticketNumber', 'customerUid', 'mimeType', 'dataUrl', 'createdAt']) &&
+             data.ticketId == ticketId &&
+             data.ticketNumber is string && data.ticketNumber.size() >= 3 && data.ticketNumber.size() <= 40 &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.mimeType in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'] &&
+             data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 240000 &&
+             data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     function isValidEmployeeReminder(data) {
       return data.keys().hasAll(['userId', 'employeeId', 'employeeName', 'reminderType', 'hour', 'minute', 'enabled', 'snoozeCount', 'lastAction', 'lastActionAtMs', 'note', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly(['userId', 'employeeId', 'employeeName', 'reminderType', 'hour', 'minute', 'enabled', 'snoozeCount', 'lastAction', 'lastActionAtMs', 'note', 'createdAt', 'updatedAt']) &&
@@ -1801,7 +1813,16 @@ service cloud.firestore {
           isActiveStaffOrAdmin() ||
           resource.data.customerUid == request.auth.uid
         );
-        allow create, update, delete: if false;
+        allow create: if isSignedIn() &&
+                         photoId in ['photo_1', 'photo_2'] &&
+                         isValidPortalPhoto(incoming(), ticketId) &&
+                         incoming().customerUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/service_tickets/$(ticketId)) && (
+                           isAdmin() ||
+                           get(/databases/$(database)/documents/service_tickets/$(ticketId)).data.createdBy == request.auth.uid ||
+                           get(/databases/$(database)/documents/service_tickets/$(ticketId)).data.customerUid == request.auth.uid
+                         );
+        allow update, delete: if false;
       }
     }
 
