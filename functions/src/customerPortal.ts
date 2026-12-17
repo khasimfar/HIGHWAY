@@ -632,9 +632,6 @@ export const submitCustomerPortalTicket = onCall(
     const sanitizedPhotos = sanitizedStorageUrls.length >= 2
       ? []
       : sanitizePhotoDataUrls(payload.photoUploads).slice(0, 2 - sanitizedStorageUrls.length);
-    if (sanitizedStorageUrls.length + sanitizedPhotos.length < 2) {
-      throw new HttpsError("invalid-argument", "2 photos are mandatory before submitting a ticket.");
-    }
     const ticketRef = db.collection("service_tickets").doc();
     const year = new Date().getFullYear();
     const counterRef = db.collection("app_settings").doc("ticket_counter");

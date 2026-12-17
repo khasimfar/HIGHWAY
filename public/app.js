@@ -20,12 +20,6 @@ import {
   runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
-import {
-  getStorage,
-  ref,
-  uploadBytes,
-  getDownloadURL
-} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-storage.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
@@ -78,98 +72,9 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app, DATABASE_ID);
-const storage = getStorage(app);
-const storageFallback = getStorage(app, "gs://gen-lang-client-0087227699.appspot.com");
 const functions = getFunctions(app, "us-central1");
 const manageCustomerQrFn = httpsCallable(functions, "manageCustomerQr");
 const googleProvider = new GoogleAuthProvider();
-const MAX_WEB_PHOTO_BYTES = 5 * 1024 * 1024;
-
-function extractWebStorageError(err) {
-  const code = err?.code || "storage/unknown";
-  const serverResp = err?.serverResponse || err?.customData?.serverResponse || "";
-  const msg = err?.message || "Storage upload failed";
-  return {
-    code,
-    serverResp: typeof serverResp === "string" ? serverResp : JSON.stringify(serverResp),
-    msg
-  };
-}
-
-function compressWebImageToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read image file."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Unsupported image format."));
-      img.onload = () => {
-        const attempts = [
-          { maxDim: 840, quality: 0.7 },
-          { maxDim: 680, quality: 0.6 },
-          { maxDim: 540, quality: 0.5 },
-          { maxDim: 420, quality: 0.42 }
-        ];
-        let bestDataUrl = "";
-        for (const step of attempts) {
-          let { width, height } = img;
-          if (width > step.maxDim || height > step.maxDim) {
-            const ratio = Math.min(step.maxDim / width, step.maxDim / height);
-            width = Math.max(1, Math.round(width * ratio));
-            height = Math.max(1, Math.round(height * ratio));
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-          bestDataUrl = canvas.toDataURL("image/jpeg", step.quality);
-          if (bestDataUrl.length <= 195_000) {
-            resolve(bestDataUrl);
-            return;
-          }
-        }
-        resolve(bestDataUrl);
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-async function uploadWebTicketPhotoWithFallback(file, userId, slotIndex) {
-  const rawExt = String(file.name || "photo.jpg").split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const ext = ["jpg", "jpeg", "png", "webp"].includes(rawExt) ? rawExt : "jpg";
-  const path = `complaint_photos/${userId}/${Date.now()}_p${slotIndex + 1}.${ext}`;
-
-  try {
-    const photoRef = ref(storage, path);
-    await uploadBytes(photoRef, file, { contentType: file.type || "image/jpeg" });
-    const url = await getDownloadURL(photoRef);
-    return { mode: "url", uri: url };
-  } catch (primaryErr) {
-    const details = extractWebStorageError(primaryErr);
-    console.warn("Primary web Firebase Storage upload failed:", details.code, details.serverResp || details.msg);
-    try {
-      const fallbackRef = ref(storageFallback, path);
-      await uploadBytes(fallbackRef, file, { contentType: file.type || "image/jpeg" });
-      const url = await getDownloadURL(fallbackRef);
-      return { mode: "url", uri: url };
-    } catch (secondaryErr) {
-      const secDetails = extractWebStorageError(secondaryErr);
-      console.warn("Fallback Storage upload failed; storing compressed portal_photos doc:", secDetails.code, secDetails.serverResp || secDetails.msg);
-      const dataUrl = await compressWebImageToDataUrl(file);
-      const docId = `photo_${slotIndex + 1}`;
-      return {
-        mode: "dataUrl",
-        docId,
-        uri: `portal_photo/${docId}`,
-        mimeType: "image/jpeg",
-        dataUrl
-      };
-    }
-  }
-}
 
 const state = {
   user: null,
@@ -188,7 +93,6 @@ const state = {
   activeCustomerQr: null,
   activeCustomerQrMode: "raise",
   ticketGps: { captured: false, lat: 0, lng: 0 },
-  ticketPhotoFiles: [],
   unsubs: [],
   map: null,
   mapLayerGroup: null
@@ -1451,35 +1355,6 @@ function bindEvents() {
     }
   }
 
-  function renderWebPhotoPreviews() {
-    const grid = $("webPhotoPreviewGrid");
-    const pill = $("webPhotoCountPill");
-    const box = $("webPhotoBox");
-    const count = state.ticketPhotoFiles.length;
-    if (pill) {
-      pill.textContent = count >= 2 ? "2 / 2 photos ready ✓" : `${count} / 2 photos *`;
-      pill.className = `pill ${count >= 2 ? "pill-green" : "pill-amber"}`;
-    }
-    if (box) box.classList.toggle("ready", count >= 2);
-    if (!grid) return;
-    grid.replaceChildren();
-    state.ticketPhotoFiles.forEach((item, idx) => {
-      const wrap = el("div", "photo-preview-item");
-      const img = document.createElement("img");
-      img.src = item.previewUrl;
-      img.alt = `Ticket photo ${idx + 1}`;
-      const rmBtn = el("button", "btn btn-outline btn-xs", "Remove");
-      rmBtn.type = "button";
-      rmBtn.addEventListener("click", () => {
-        if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
-        state.ticketPhotoFiles.splice(idx, 1);
-        renderWebPhotoPreviews();
-      });
-      wrap.append(img, rmBtn);
-      grid.append(wrap);
-    });
-  }
-
   $("ticketCategoryInput")?.addEventListener("change", (ev) => {
     syncWebHighlightChips(ev.target.value);
   });
@@ -1522,33 +1397,6 @@ function bindEvents() {
     );
   });
 
-  $("webTicketPhotosInput")?.addEventListener("change", (ev) => {
-    const incoming = [...(ev.target?.files || [])];
-    if (incoming.length === 0) return;
-
-    const existing = state.ticketPhotoFiles.length >= 2 ? [] : [...state.ticketPhotoFiles];
-    if (state.ticketPhotoFiles.length >= 2) {
-      for (const oldItem of state.ticketPhotoFiles) {
-        if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
-      }
-    }
-    for (const file of incoming) {
-      if (existing.length >= 2) break;
-      if (!file.type || !file.type.startsWith("image/")) {
-        showBanner("Only image files are allowed.");
-        continue;
-      }
-      if (file.size <= 0 || file.size > MAX_WEB_PHOTO_BYTES) {
-        showBanner(`${file.name} exceeds 5 MB limit.`);
-        continue;
-      }
-      existing.push({ file, name: file.name, previewUrl: URL.createObjectURL(file) });
-    }
-    state.ticketPhotoFiles = existing.slice(0, 2);
-    if (ev.target) ev.target.value = "";
-    renderWebPhotoPreviews();
-  });
-
   $("newTicketForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const submitBtn = $("submitTicketBtn");
@@ -1584,19 +1432,9 @@ function bindEvents() {
       return;
     }
 
-    if (state.ticketPhotoFiles.length < 2) {
-      if (statusDiv) {
-        statusDiv.classList.add("error");
-        statusDiv.textContent = `2 photos are mandatory before submitting (${state.ticketPhotoFiles.length}/2 selected).`;
-      }
-      showBanner("2 photos are mandatory before raising a ticket.");
-      $("webTicketPhotosInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
-
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Uploading 2 Photos...";
+      submitBtn.textContent = "Submitting Ticket...";
     }
 
     try {
@@ -1606,14 +1444,7 @@ function bindEvents() {
       }
 
       const activeProfile = state.profile;
-      const preparedPhotos = [];
-      for (let i = 0; i < 2; i++) {
-        const file = state.ticketPhotoFiles[i].file;
-        preparedPhotos.push(await uploadWebTicketPhotoWithFallback(file, activeProfile.userId, i));
-      }
-      const uploadedPhotoUrls = preparedPhotos.map((p) => p.uri);
-
-      if (submitBtn) submitBtn.textContent = "Submitting Ticket...";
+      const uploadedPhotoUrls = [];
 
       const lat = state.ticketGps.lat;
       const lng = state.ticketGps.lng;
@@ -1673,19 +1504,6 @@ function bindEvents() {
         });
       });
 
-      for (const item of preparedPhotos) {
-        if (item.mode === "dataUrl" && item.docId && item.dataUrl) {
-          await setDoc(doc(tRef, "portal_photos", item.docId), {
-            ticketId: tRef.id,
-            ticketNumber: ticketNo,
-            customerUid: activeProfile.userId,
-            mimeType: item.mimeType || "image/jpeg",
-            dataUrl: item.dataUrl,
-            createdAt: serverTimestamp()
-          });
-        }
-      }
-
       const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
       const customerLabel = (customerNameInput || activeProfile.name || "Customer").slice(0, 80);
       await addDoc(collection(db, "customer_notifications"), {
@@ -1717,25 +1535,16 @@ function bindEvents() {
 
       if ($("ticketAddressInput")) $("ticketAddressInput").value = "";
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
-      for (const item of state.ticketPhotoFiles) {
-        if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
-      }
-      state.ticketPhotoFiles = [];
       state.ticketGps = { captured: false, lat: 0, lng: 0 };
-      if ($("webTicketPhotosInput")) $("webTicketPhotosInput").value = "";
       updateWebTicketGpsUi();
-      renderWebPhotoPreviews();
 
       if (statusDiv) {
         statusDiv.classList.remove("error");
-        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Live GPS & 2 photos saved. Staff can navigate to your location.`;
+        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Live GPS saved. Staff can navigate to your location.`;
       }
       showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com.`);
     } catch (err) {
-      const details = extractWebStorageError(err);
-      const errText = details.serverResp
-        ? `${err?.message || "Upload error"} — Server: ${details.serverResp}`
-        : (err?.message || "Failed to raise ticket.");
+      const errText = err?.message || "Failed to raise ticket.";
       if (statusDiv) {
         statusDiv.classList.add("error");
         statusDiv.textContent = "Error: " + errText;

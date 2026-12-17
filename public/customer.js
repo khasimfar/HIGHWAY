@@ -11,12 +11,6 @@ import {
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
-import {
-  getStorage,
-  ref,
-  uploadBytes,
-  getDownloadURL
-} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-storage.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 
 const firebaseConfig = {
@@ -28,7 +22,6 @@ const firebaseConfig = {
   appId: "1:106195162665:android:cf1dd3b5fa88b8f966ee38"
 };
 
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PORTAL_BASE_URL = "https://tickets.anamnetworks.com/customer.html";
 
 const app = initializeApp(firebaseConfig);
@@ -48,71 +41,7 @@ if (appCheckSiteKey) {
 }
 
 const auth = getAuth(app);
-const storage = getStorage(app);
 const functions = getFunctions(app, "us-central1");
-
-const storageFallback = getStorage(app, "gs://gen-lang-client-0087227699.appspot.com");
-
-function extractStorageErrorDetails(err) {
-  const code = err?.code || "storage/unknown";
-  const serverResp = err?.serverResponse || err?.customData?.serverResponse || "";
-  const msg = err?.message || "Storage upload failed";
-  return {
-    code,
-    serverResp: typeof serverResp === "string" ? serverResp : JSON.stringify(serverResp),
-    msg
-  };
-}
-
-async function tryUploadToBucket(bucketStorage, filePath, file) {
-  const photoRef = ref(bucketStorage, filePath);
-  await uploadBytes(photoRef, file, {
-    contentType: file.type || "image/jpeg"
-  });
-  return await getDownloadURL(photoRef);
-}
-
-async function uploadComplaintPhoto(file, slotIndex = 0) {
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error("Customer is not logged in");
-  }
-
-  const rawExt = String(file.name || "photo.jpg").split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const ext = ["jpg", "jpeg", "png", "webp"].includes(rawExt) ? rawExt : "jpg";
-  const filePath =
-    `complaint_photos/${user.uid}/${Date.now()}_p${slotIndex + 1}.${ext}`;
-
-  try {
-    const photoURL = await tryUploadToBucket(storage, filePath, file);
-    return {
-      mode: "url",
-      photoPath: filePath,
-      photoURL
-    };
-  } catch (primaryErr) {
-    const details = extractStorageErrorDetails(primaryErr);
-    console.warn("Primary Firebase Storage upload failed:", details.code, details.serverResp || details.msg);
-    try {
-      const photoURL = await tryUploadToBucket(storageFallback, filePath, file);
-      return {
-        mode: "url",
-        photoPath: filePath,
-        photoURL
-      };
-    } catch (secondaryErr) {
-      const secDetails = extractStorageErrorDetails(secondaryErr);
-      console.warn("Fallback bucket upload failed; using compressed portal_photos fallback:", secDetails.code, secDetails.serverResp || secDetails.msg);
-      const dataUrl = await compressImageToDataUrl(file);
-      return {
-        mode: "dataUrl",
-        photoPath: `portal_photo/photo_${slotIndex + 1}`,
-        dataUrl
-      };
-    }
-  }
-}
 
 const verifyQrFn = httpsCallable(functions, "verifyCustomerQrToken");
 const phoneChallengeFn = httpsCallable(functions, "verifyCustomerQrPhoneChallenge");
@@ -141,7 +70,6 @@ const state = {
   recaptchaVerifier: null,
   customer: null,
   tickets: [],
-  selectedPhotoFiles: [],
   latitude: 0,
   longitude: 0,
   gpsCaptured: false,
@@ -422,46 +350,6 @@ async function handleVerifyOtp() {
   }
 }
 
-function compressImageToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read image file."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Unsupported image format."));
-      img.onload = () => {
-        const attempts = [
-          { maxDim: 840, quality: 0.7 },
-          { maxDim: 680, quality: 0.6 },
-          { maxDim: 540, quality: 0.5 },
-          { maxDim: 420, quality: 0.42 }
-        ];
-        let bestDataUrl = "";
-        for (const step of attempts) {
-          let { width, height } = img;
-          if (width > step.maxDim || height > step.maxDim) {
-            const ratio = Math.min(step.maxDim / width, step.maxDim / height);
-            width = Math.max(1, Math.round(width * ratio));
-            height = Math.max(1, Math.round(height * ratio));
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-          bestDataUrl = canvas.toDataURL("image/jpeg", step.quality);
-          if (bestDataUrl.length <= 195_000) {
-            resolve(bestDataUrl);
-            return;
-          }
-        }
-        resolve(bestDataUrl);
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function syncPortalHighlightChips(categoryValue) {
   const wrap = $("portalHighlightedOptions");
@@ -521,37 +409,6 @@ function capturePortalGpsLocation() {
     },
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
   );
-}
-
-function renderPhotoPreviews() {
-  const grid = $("portalPhotoPreviewGrid");
-  const pill = $("portalPhotoCountPill");
-  const box = $("portalPhotoBox");
-  const count = state.selectedPhotoFiles.length;
-  if (pill) {
-    pill.textContent = count >= 2 ? "2 / 2 photos ready ✓" : `${count} / 2 photos *`;
-    pill.className = `pill ${count >= 2 ? "pill-green" : "pill-amber"}`;
-  }
-  if (box) box.classList.toggle("ready", count >= 2);
-  if (!grid) return;
-  grid.replaceChildren();
-  state.selectedPhotoFiles.forEach((item, idx) => {
-    const wrap = el("div", "photo-preview-item");
-    const img = document.createElement("img");
-    img.src = item.previewUrl;
-    img.alt = `Selected fault photo ${idx + 1}`;
-    const rmBtn = el("button", "btn btn-outline btn-xs", "Remove");
-    rmBtn.type = "button";
-    rmBtn.addEventListener("click", () => {
-      if (item.previewUrl?.startsWith("blob:")) {
-        URL.revokeObjectURL(item.previewUrl);
-      }
-      state.selectedPhotoFiles.splice(idx, 1);
-      renderPhotoPreviews();
-    });
-    wrap.append(img, rmBtn);
-    grid.append(wrap);
-  });
 }
 
 async function loadCustomerTickets() {
@@ -733,30 +590,13 @@ async function handleSubmitTicket(ev) {
     $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
-  if (state.selectedPhotoFiles.length < 2) {
-    showBanner(`2 photos are mandatory before raising a ticket (${state.selectedPhotoFiles.length}/2 uploaded).`, true);
-    $("portalPhotosInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    return;
-  }
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Uploading 2 Photos...";
+    btn.textContent = "Submitting...";
   }
   try {
-    const uploadedPhotoUrls = [];
-    const uploadedPhotoDataUrls = [];
-    for (let i = 0; i < 2; i++) {
-      const item = state.selectedPhotoFiles[i];
-      const uploaded = await uploadComplaintPhoto(item.file, i);
-      if (uploaded.mode === "url" && uploaded.photoURL) {
-        uploadedPhotoUrls.push(uploaded.photoURL);
-      } else if (uploaded.dataUrl) {
-        uploadedPhotoDataUrls.push({ dataUrl: uploaded.dataUrl });
-      }
-    }
-    if (btn) btn.textContent = "Submitting...";
     const res = await submitTicketFn({
       qt: state.qrToken || "",
       serviceId,
@@ -765,27 +605,20 @@ async function handleSubmitTicket(ev) {
       description,
       latitude: state.latitude,
       longitude: state.longitude,
-      photoUrls: uploadedPhotoUrls,
-      photoUploads: uploadedPhotoDataUrls
+      photoUrls: []
     });
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
     $("portalDescription").value = "";
-    for (const item of state.selectedPhotoFiles) {
-      if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
-    }
-    state.selectedPhotoFiles = [];
     state.latitude = 0;
     state.longitude = 0;
     state.gpsCaptured = false;
     updatePortalGpsUi();
-    if ($("portalPhotosInput")) $("portalPhotosInput").value = "";
-    renderPhotoPreviews();
 
     state.lastTicketId = ticketId;
     state.lastStatusQrUrl = buildStatusCheckQrUrl(ticketId);
     $("ticketSuccessTitle").textContent = `Ticket Registered: ${ticketId}`;
     $("ticketSuccessBody").textContent =
-      `Your ticket (${category}) has been registered with live GPS & 2 photos. Staff members can navigate directly to your GPS location.`;
+      `Your ticket (${category}) has been registered with live GPS coordinates. Staff members can navigate directly to your GPS location.`;
     if ($("successStatusQrUrl")) {
       $("successStatusQrUrl").textContent = state.lastStatusQrUrl;
     }
@@ -859,40 +692,6 @@ function bindEvents() {
     link.download = `ticket-status-qr-${state.lastTicketId}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
-  });
-
-  $("portalPhotosInput")?.addEventListener("change", async (ev) => {
-    const incoming = [...(ev.target?.files || [])];
-    if (incoming.length === 0) return;
-
-    const existing = state.selectedPhotoFiles.length >= 2 ? [] : [...state.selectedPhotoFiles];
-    if (state.selectedPhotoFiles.length >= 2) {
-      for (const oldItem of state.selectedPhotoFiles) {
-        if (oldItem.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldItem.previewUrl);
-      }
-    }
-
-    for (const file of incoming) {
-      if (existing.length >= 2) break;
-      if (!file.type || !file.type.startsWith("image/")) {
-        showBanner("Only image files can be uploaded.", true);
-        continue;
-      }
-      if (file.size <= 0 || file.size > MAX_PHOTO_BYTES) {
-        showBanner(`${file.name} exceeds 5 MB limit.`, true);
-        continue;
-      }
-      try {
-        const previewUrl = URL.createObjectURL(file);
-        existing.push({ file, name: file.name, previewUrl });
-      } catch {
-        const dataUrl = await compressImageToDataUrl(file);
-        existing.push({ file, name: file.name, previewUrl: dataUrl });
-      }
-    }
-    state.selectedPhotoFiles = existing.slice(0, 2);
-    if (ev.target) ev.target.value = "";
-    renderPhotoPreviews();
   });
 }
 
