@@ -119,12 +119,16 @@ function showBanner(msg) {
 function resolveTabFromPath() {
   const host = (window.location.hostname || "").toLowerCase();
   const path = window.location.pathname.toLowerCase();
+  const tabParam = (new URLSearchParams(window.location.search).get("tab") || "").trim().toLowerCase();
+  if (["overview", "map", "attendance", "tickets", "barcode", "billing"].includes(tabParam)) {
+    return tabParam;
+  }
   if (path.includes("barcode") || path.includes("material")) return "barcode";
   if (path.includes("bill") || path.includes("invoice")) return "billing";
   if (path.includes("ticket") || path.includes("service") || path.includes("support")) return "tickets";
   if (path.includes("attendance") || path.includes("duty")) return "attendance";
   if (path.includes("map")) return "map";
-  if (host === "tickets.anamnetworks.com" && (path === "/" || path === "/index.html" || path === "")) {
+  if (host === "tickets.anamnetworks.com" && (path === "/" || path === "/index.html" || path === "" || path === "/public/" || path === "/public/index.html")) {
     return "tickets";
   }
   return "overview";
@@ -169,8 +173,12 @@ function switchTab(tabKey, syncHistory = true) {
   if (syncHistory && window.history?.replaceState && TAB_PATHS[tabKey]) {
     try {
       const curPath = window.location.pathname.toLowerCase();
-      const targetPath = (tabKey === "tickets" && curPath.includes("ticket")) ? "/ticket" : TAB_PATHS[tabKey];
-      window.history.replaceState(null, "", targetPath);
+      if (curPath.startsWith("/public/")) {
+        window.history.replaceState(null, "", `/public/index.html?tab=${encodeURIComponent(effectiveTab)}`);
+      } else {
+        const targetPath = (tabKey === "tickets" && curPath.includes("ticket")) ? "/ticket" : TAB_PATHS[tabKey];
+        window.history.replaceState(null, "", targetPath);
+      }
     } catch {
       // ignore sandboxed origin history restrictions
     }
@@ -232,9 +240,9 @@ async function checkApkStatus() {
   const notice = $("apkStatusNotice");
   const dlBtn = $("downloadApkBtn");
   try {
-    const metaResp = await fetch("/apk/version.json", { cache: "no-store" });
+    const metaResp = await fetch("./apk/version.json", { cache: "no-store" });
     const meta = metaResp.ok ? await metaResp.json() : null;
-    const head = await fetch("/apk/highway-eye.apk", { method: "HEAD", cache: "no-store" });
+    const head = await fetch("./apk/highway-eye.apk", { method: "HEAD", cache: "no-store" });
     if (head.ok) {
       const bytes = Number(head.headers.get("content-length") || 0);
       const mb = bytes > 0 ? ` • ${(bytes / (1024 * 1024)).toFixed(1)} MB` : "";

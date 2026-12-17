@@ -6,7 +6,7 @@
   <title>Highway Eye Network — tickets.anamnetworks.com</title>
   <meta name="description" content="Highway Eye Network field operations, public ticket portal (tickets.anamnetworks.com), barcode material tracking, GST billing, live OpenStreetMap staff tracking, and Android APK portal." />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
@@ -36,7 +36,7 @@
           Connected live to Firebase (<code>gen-lang-client-0087227699</code>) for real-time 10-hour attendance shifts, live OpenStreetMap staff locations, complaint tickets, barcode material tracking, and GST billing.
         </p>
         <div class="hero-actions">
-          <a id="downloadApkBtn" class="btn btn-primary" href="/apk/highway-eye.apk" download>Download Android APK</a>
+          <a id="downloadApkBtn" class="btn btn-primary" href="./apk/highway-eye.apk" download>Download Android APK</a>
           <a class="btn btn-green" href="highwayeye://app">Open Installed APK</a>
           <button id="copyPortalUrlBtn" class="btn btn-outline" type="button">Copy Domain URL</button>
         </div>
@@ -94,7 +94,7 @@
           <button class="route-pill" data-nav="tickets" type="button"><code>/ticket</code> &amp; <code>/support</code> — Raise Support Ticket</button>
           <button class="route-pill" data-nav="attendance" type="button"><code>/attendance</code> — Attendance &amp; Shifts</button>
           <button class="route-pill" data-nav="map" type="button"><code>/map</code> — OpenStreetMap Live Staff</button>
-          <a class="route-pill" href="/.well-known/assetlinks.json" target="_blank" rel="noopener"><code>/.well-known/assetlinks.json</code></a>
+          <a class="route-pill" href="./.well-known/assetlinks.json" target="_blank" rel="noopener"><code>/.well-known/assetlinks.json</code></a>
         </div>
       </div>
     </section>
@@ -174,7 +174,7 @@
             <div class="form-actions">
               <button id="downloadCustQrPngBtn" class="btn btn-primary" type="button">Download QR PNG</button>
               <button id="printCustQrBtn" class="btn btn-green" type="button">Print QR Card</button>
-              <a id="openCustQrPortalLink" class="btn btn-outline" href="/customer.html" target="_blank" rel="noopener">Open Portal</a>
+              <a id="openCustQrPortalLink" class="btn btn-outline" href="./customer.html" target="_blank" rel="noopener">Open Portal</a>
             </div>
           </div>
         </div>
@@ -346,6 +346,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

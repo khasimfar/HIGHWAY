@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Highway Eye Network — tickets.anamnetworks.com</title>
+  <script>
+    (function () {
+      var p = window.location.pathname.toLowerCase();
+      var s = window.location.search || "";
+      var h = window.location.hash || "";
+      if (/^\/customer(\/|$)/.test(p)) {
+        window.location.replace("/public/customer.html" + s + h);
+        return;
+      }
+      var tab = "";
+      if (p.indexOf("ticket") !== -1 || p.indexOf("support") !== -1 || p.indexOf("service") !== -1) tab = "tickets";
+      else if (p.indexOf("barcode") !== -1 || p.indexOf("material") !== -1) tab = "barcode";
+      else if (p.indexOf("bill") !== -1 || p.indexOf("invoice") !== -1) tab = "billing";
+      else if (p.indexOf("attendance") !== -1 || p.indexOf("duty") !== -1) tab = "attendance";
+      else if (p.indexOf("map") !== -1) tab = "map";
+      else if (p.indexOf("apk") !== -1) tab = "overview";
+      var sep = s ? "&" : "?";
+      var target = "/public/index.html" + s + (tab ? sep + "tab=" + tab : "") + h;
+      window.location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <p>Redirecting to <a href="/public/index.html">Highway Eye Network</a>...</p>
+</body>
+</html>
