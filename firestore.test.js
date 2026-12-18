@@ -3589,4 +3589,251 @@ test("Web Portal & Android Self-Ticket Generation: Customer, Staff, and Phone-on
   );
 });
 
+test("Stock Management Module: RBAC, immutable stock_transactions, price protection, multi-location balances, daily reports, and alerts", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: STAFF_EMAIL, email_verified: true })
+    .firestore();
+  const custDb = testEnv
+    .authenticatedContext(CUSTOMER_UID, { email: CUSTOMER_EMAIL, email_verified: true })
+    .firestore();
+  const ts = nowPast();
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(STAFF_UID).set({
+      userId: STAFF_UID,
+      name: "Ravi Kumar",
+      email: STAFF_EMAIL,
+      phone: "9876543210",
+      role: "STAFF",
+      active: true,
+      employeeId: "EMP-101",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Categories & Suppliers: Admin writes, Staff reads, Customer denied
+  await assertSucceeds(
+    adminDb.collection("stock_categories").doc("cat_cctv").set({
+      name: "CCTV Cameras",
+      description: "IP & HD dome/bullet cameras",
+      active: true,
+      updatedBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("suppliers").doc("sup_hik").set({
+      name: "Hikvision Distributors",
+      contactPerson: "Suresh",
+      phone: "9876500001",
+      email: "sales@hik.example",
+      address: "Hyderabad",
+      gstin: "36AAACH1234F1Z5",
+      active: true,
+      updatedBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(staffDb.collection("stock_categories").get());
+  await assertSucceeds(staffDb.collection("suppliers").get());
+  await assertFails(
+    staffDb.collection("stock_categories").doc("cat_bad").set({
+      name: "Bad",
+      active: true,
+      updatedBy: STAFF_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(custDb.collection("suppliers").get());
+
+  // 2. Products: Admin creates, Staff reads & updates ONLY transactional quantities (no price tampering)
+  const prodDoc = {
+    name: "Hikvision 2MP IP Camera",
+    sku: "HIK-2MP-01",
+    barcode: "8901234567890",
+    hsnCode: "8525",
+    category: "CCTV Cameras",
+    brand: "Hikvision",
+    purchasePrice: 1400,
+    sellingPrice: 2200,
+    wholesalePrice: 1950,
+    gstRatePercent: 18,
+    openingStock: 20,
+    purchasedStock: 10,
+    salesReturnStock: 0,
+    soldStock: 0,
+    damagedStock: 0,
+    supplierReturnStock: 0,
+    adjustmentDelta: 0,
+    currentStock: 30,
+    minStockAlert: 5,
+    supplierId: "sup_hik",
+    supplierName: "Hikvision Distributors",
+    unit: "Piece",
+    purchaseDate: "2026-12-18",
+    photoUri: "",
+    defaultOfficeId: "office_1",
+    shopBalances: { office_1: 20, office_2: 10 },
+    allowNegativeStock: false,
+    active: true,
+    createdBy: ADMIN_UID,
+    updatedBy: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(adminDb.collection("products").doc("prod_1").set(prodDoc));
+  await assertSucceeds(staffDb.collection("products").get());
+  await assertFails(custDb.collection("products").get());
+
+  // Staff transactional sale stock deduction allowed
+  await assertSucceeds(
+    staffDb.collection("products").doc("prod_1").update({
+      soldStock: 2,
+      currentStock: 28,
+      shopBalances: { office_1: 18, office_2: 10 },
+      updatedBy: STAFF_UID,
+      updatedAt: nowPast(),
+    })
+  );
+  // Staff cannot alter sellingPrice or openingStock
+  await assertFails(
+    staffDb.collection("products").doc("prod_1").update({
+      sellingPrice: 100,
+      updatedBy: STAFF_UID,
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(
+    staffDb.collection("products").doc("prod_1").update({
+      openingStock: 999,
+      updatedBy: STAFF_UID,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // 3. stock_transactions: Append-only immutable ledger; Staff allowed SALE/RETURN/DAMAGED only
+  await assertSucceeds(
+    staffDb.collection("stock_transactions").doc("gst_inv1_SALE_prod_1").set({
+      idempotencyKey: "gst_inv1_SALE_prod_1",
+      productId: "prod_1",
+      productName: "Hikvision 2MP IP Camera",
+      sku: "HIK-2MP-01",
+      category: "CCTV Cameras",
+      supplierName: "Hikvision Distributors",
+      officeId: "office_1",
+      transactionType: "SALE",
+      previousQty: 30,
+      qtyAdded: 0,
+      qtyRemoved: 2,
+      newQty: 28,
+      unitPrice: 2200,
+      referenceNo: "HEN-2026-001",
+      referenceDocId: "inv1",
+      dateKey: "2026-12-18",
+      performedByUid: STAFF_UID,
+      performedByName: "Ravi Kumar",
+      remarks: "Sold via GST Invoice",
+      createdAt: ts,
+    })
+  );
+  // Staff cannot forge ADMIN adjustment or delete/update historical transaction
+  await assertFails(
+    staffDb.collection("stock_transactions").doc("txn_adj_bad").set({
+      idempotencyKey: "txn_adj_bad",
+      productId: "prod_1",
+      productName: "Hikvision 2MP IP Camera",
+      officeId: "office_1",
+      transactionType: "ADJUSTMENT_ADD",
+      previousQty: 28,
+      qtyAdded: 50,
+      qtyRemoved: 0,
+      newQty: 78,
+      dateKey: "2026-12-18",
+      performedByUid: STAFF_UID,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    adminDb.collection("stock_transactions").doc("gst_inv1_SALE_prod_1").update({ qtyRemoved: 1 })
+  );
+  await assertFails(
+    adminDb.collection("stock_transactions").doc("gst_inv1_SALE_prod_1").delete()
+  );
+
+  // 4. Daily Stock Reports: Admin writes, Staff reads, nobody deletes
+  await assertSucceeds(
+    adminDb.collection("stock_daily_reports").doc("2026-12-18_office_1_prod_1").set({
+      dateKey: "2026-12-18",
+      officeId: "office_1",
+      productId: "prod_1",
+      productName: "Hikvision 2MP IP Camera",
+      sku: "HIK-2MP-01",
+      category: "CCTV Cameras",
+      supplierName: "Hikvision Distributors",
+      unit: "Piece",
+      openingStock: 20,
+      purchasedQty: 10,
+      soldQty: 2,
+      salesReturnQty: 0,
+      supplierReturnQty: 0,
+      damagedQty: 0,
+      adjustmentNetQty: 0,
+      closingStock: 28,
+      purchasePrice: 1400,
+      sellingPrice: 2200,
+      totalPurchaseValue: 39200,
+      totalSellingValue: 61600,
+      minStockAlert: 5,
+      isLowStock: false,
+      isOutOfStock: false,
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(staffDb.collection("stock_daily_reports").get());
+  await assertFails(
+    staffDb.collection("stock_daily_reports").doc("2026-12-18_office_1_prod_1").update({ closingStock: 99 })
+  );
+  await assertFails(
+    adminDb.collection("stock_daily_reports").doc("2026-12-18_office_1_prod_1").delete()
+  );
+
+  // 5. Stock Alerts: Staff/Admin create, Admin resolves, nobody deletes
+  await assertSucceeds(
+    staffDb.collection("stock_alerts").doc("alert_1").set({
+      productId: "prod_1",
+      productName: "Hikvision 2MP IP Camera",
+      sku: "HIK-2MP-01",
+      officeId: "office_1",
+      alertType: "LOW_STOCK",
+      severity: "WARNING",
+      currentStock: 4,
+      minStockAlert: 5,
+      message: "Low stock: Hikvision 2MP IP Camera has 4 Piece remaining.",
+      status: "ACTIVE",
+      triggeredByUid: STAFF_UID,
+      triggeredByName: "Ravi Kumar",
+      acknowledgedBy: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    staffDb.collection("stock_alerts").doc("alert_1").update({ status: "RESOLVED", updatedAt: nowPast() })
+  );
+  await assertSucceeds(
+    adminDb.collection("stock_alerts").doc("alert_1").update({
+      status: "RESOLVED",
+      acknowledgedBy: ADMIN_UID,
+      updatedAt: nowPast(),
+    })
+  );
+  await assertFails(adminDb.collection("stock_alerts").doc("alert_1").delete());
+});

@@ -7,6 +7,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.*
 import com.example.ui.dashboard.BillingAndIspViewModel
 import com.example.ui.dashboard.SmartOperationsViewModel
+import com.example.ui.dashboard.StockViewModel
 
 @Composable
 fun SmartModuleRouter(
@@ -23,7 +24,9 @@ fun SmartModuleRouter(
     onTrackEmployeeLocation: (String) -> Unit = {},
     prefillQrData: ScannedQrTicketData? = null,
     onClearPrefillQr: () -> Unit = {},
-    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {}
+    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {},
+    stockViewModel: StockViewModel? = null,
+    onCloseModule: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val remindersState by smartViewModel.remindersState.collectAsStateWithLifecycle()
@@ -77,12 +80,22 @@ fun SmartModuleRouter(
     val businessProducts = (productsState as? UiState.Success)?.data.orEmpty()
     val stockMovements = (stockMovementsState as? UiState.Success)?.data.orEmpty()
     val gstDocuments = (gstDocsState as? UiState.Success)?.data.orEmpty()
+    val liveStockProducts = stockViewModel?.products?.collectAsStateWithLifecycle()?.value.orEmpty()
 
     val activeStaff = users.filter { it.role == "STAFF" && it.active }
     val activeCustomers = users.filter { it.role == "CUSTOMER" && it.active }
     val hasActiveCheckIn = attendance.any { it.userId == profile.userId && it.status == "CHECKED_IN" }
 
     when (module) {
+        AppModule.STOCK_MANAGEMENT -> {
+            if (stockViewModel != null) {
+                StockManagementScreen(
+                    stockViewModel = stockViewModel,
+                    profile = profile,
+                    onBack = onCloseModule
+                )
+            }
+        }
         AppModule.BARCODE_MATERIALS -> BarcodeMaterialScreen(
             profile = profile,
             products = businessProducts,
@@ -110,9 +123,29 @@ fun SmartModuleRouter(
             pendingProduct = pendingBillProduct,
             onConsumePendingProduct = billingIspViewModel::clearPendingBillProduct,
             isBusy = isBillingBusy || isBusy,
-            onSaveOrFinalizeBill = billingIspViewModel::saveOrFinalizeGstBill,
+            onSaveOrFinalizeBill = { docId, docType, partyUid, partyName, partyPhone, partyGstin,
+                partyAddress, placeOfSupply, isInterState, items, paidAmount, paymentMode, finalize,
+                deductStoreStock, usedFromStaffUid, usedFromStaffEmpId, usedFromStaffName,
+                linkedTicketId, notes, companyPrefix, creatorName, onSaved ->
+                billingIspViewModel.saveOrFinalizeGstBill(
+                    docId, docType, partyUid, partyName, partyPhone, partyGstin,
+                    partyAddress, placeOfSupply, isInterState, items, paidAmount, paymentMode, finalize,
+                    deductStoreStock, usedFromStaffUid, usedFromStaffEmpId, usedFromStaffName,
+                    linkedTicketId, notes, companyPrefix, creatorName, "office_1", onSaved
+                )
+            },
+            onSaveOrFinalizeBillAtOffice = billingIspViewModel::saveOrFinalizeGstBill,
             onRecordPayment = billingIspViewModel::recordGstBillPayment,
-            onFeedback = onFeedback
+            onFeedback = onFeedback,
+            stockProducts = liveStockProducts,
+            onCancelAndReverseBill = { doc, officeId, reason ->
+                billingIspViewModel.cancelGstBillAndReverseStock(
+                    doc = doc,
+                    officeId = officeId,
+                    reason = reason,
+                    actorName = profile.name
+                )
+            }
         )
         AppModule.WHATSAPP_BUSINESS_TICKET -> WhatsAppBusinessTicketScreen(
             profile = profile,

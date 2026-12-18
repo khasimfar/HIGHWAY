@@ -67,6 +67,7 @@
       <button class="tab" data-tab="attendance" type="button">Attendance</button>
       <button class="tab" data-tab="tickets" type="button">Service Desk</button>
       <button class="tab" data-tab="barcode" type="button">Barcode &amp; Material</button>
+      <button class="tab" data-tab="stock" type="button">Stock Management</button>
       <button class="tab" data-tab="billing" type="button">Barcode Billing</button>
     </nav>
 
@@ -83,12 +84,14 @@
     </section>
 
     <section id="tab-overview" class="tab-panel">
+      <div id="overviewStockAlertsBanner" class="card hidden" style="background:#fdecea;border-color:#f5c2c0;"></div>
       <div class="grid-metrics" id="overviewMetrics"></div>
       <div class="card">
         <h3>Verified Android App Links (<code>tickets.anamnetworks.com</code>)</h3>
         <p class="muted">Links hosted on your domain open directly inside the installed Android APK or route inside this web portal:</p>
         <div class="link-grid">
           <a class="route-pill" href="https://tickets.anamnetworks.com"><code>https://tickets.anamnetworks.com</code> — Public Ticket Portal</a>
+          <button class="route-pill" data-nav="stock" type="button"><code>/stock</code> — Stock Management &amp; Daily Report</button>
           <button class="route-pill" data-nav="barcode" type="button"><code>/barcode</code> — Barcode &amp; Employee Material</button>
           <button class="route-pill" data-nav="billing" type="button"><code>/bill</code> — Barcode GST Billing</button>
           <button class="route-pill" data-nav="tickets" type="button"><code>/ticket</code> &amp; <code>/support</code> — Raise Support Ticket</button>
@@ -312,23 +315,34 @@
       </div>
     </section>
 
+    <section id="tab-stock" class="tab-panel hidden">
+      <div id="stockModuleRoot"></div>
+    </section>
+
     <section id="tab-billing" class="tab-panel hidden">
       <div id="billingComposerCard" class="card hidden">
-        <h3>New Barcode Bill (GST / Non-GST)</h3>
+        <h3>New Barcode Bill (GST / Non-GST / Purchase / Return)</h3>
         <div class="search-row">
           <input id="billBarcodeInput" type="text" placeholder="Enter Barcode or SKU to add to bill..." />
           <button id="billAddBarcodeBtn" class="btn btn-primary" type="button">Add Item</button>
         </div>
         <div class="form-grid">
           <select id="billDocType">
-            <option value="GST_TAX_INVOICE">GST Tax Invoice</option>
-            <option value="NON_GST_INVOICE">Non-GST Bill</option>
-            <option value="RETAIL_INVOICE">Retail Bill</option>
-            <option value="INSTALLATION_INVOICE">Installation Invoice</option>
-            <option value="EQUIPMENT_SALE">Equipment Sale</option>
+            <option value="GST_TAX_INVOICE">GST Tax Invoice (Stock Out)</option>
+            <option value="NON_GST_INVOICE">Non-GST Bill (Stock Out)</option>
+            <option value="RETAIL_INVOICE">Retail Bill (Stock Out)</option>
+            <option value="INSTALLATION_INVOICE">Installation Invoice (Stock Out)</option>
+            <option value="EQUIPMENT_SALE">Equipment Sale (Stock Out)</option>
+            <option value="PURCHASE_INVOICE">Purchase Bill (Stock In)</option>
+            <option value="CREDIT_NOTE">Sales Return / Credit Note (Stock In)</option>
+            <option value="DEBIT_NOTE">Supplier Return / Debit Note (Stock Out)</option>
           </select>
-          <input id="billPartyName" type="text" value="Walk-in Customer" placeholder="Customer Name *" required />
-          <input id="billPartyPhone" type="text" placeholder="Customer Phone" />
+          <select id="billShopLocation">
+            <option value="office_1">Main Shop</option>
+            <option value="office_2">Branch Depot</option>
+          </select>
+          <input id="billPartyName" type="text" value="Walk-in Customer" placeholder="Customer / Supplier Name *" required />
+          <input id="billPartyPhone" type="text" placeholder="Phone" />
           <input id="billPaidAmount" type="number" step="0.01" placeholder="Paid Amount (INR)" />
         </div>
         <div id="billCartList" class="stack-list"></div>

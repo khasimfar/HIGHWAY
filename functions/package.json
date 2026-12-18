@@ -2,7 +2,7 @@
   "name": "highway-eye-functions",
   "scripts": {
     "build": "tsc",
-    "test": "node --test src/customerPortalCore.test.ts",
+    "test": "node --test src/customerPortalCore.test.ts src/stockCore.test.ts",
     "serve": "npm run build && firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions"
   },

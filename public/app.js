@@ -22,6 +22,13 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
+import {
+  createStockController,
+  calculateAvailableStock,
+  resolveGstDocStockAction,
+  buildStockIdempotencyKey,
+  evaluateStockAlert
+} from "./stock.js";
 
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const PRIMARY_ADMIN_EMAIL = "admin@anamnetworks.com";
@@ -75,6 +82,7 @@ const db = getFirestore(app, DATABASE_ID);
 const functions = getFunctions(app, "us-central1");
 const manageCustomerQrFn = httpsCallable(functions, "manageCustomerQr");
 const googleProvider = new GoogleAuthProvider();
+let stockController = null;
 
 const state = {
   user: null,
@@ -127,6 +135,7 @@ function resolveTabFromPath() {
   if (path.includes("bill") || path.includes("invoice")) return "billing";
   if (path.includes("ticket") || path.includes("service") || path.includes("support")) return "tickets";
   if (path.includes("attendance") || path.includes("duty")) return "attendance";
+  if (path.includes("stock")) return "stock";
   if (path.includes("map")) return "map";
   if (host === "tickets.anamnetworks.com" && (path === "/" || path === "/index.html" || path === "" || path === "/public/" || path === "/public/index.html")) {
     return "tickets";
@@ -140,6 +149,7 @@ const TAB_PATHS = {
   attendance: "/attendance",
   tickets: "/support",
   barcode: "/barcode",
+  stock: "/stock",
   billing: "/bill"
 };
 
@@ -264,6 +274,7 @@ function clearSubscriptions() {
     try { fn(); } catch {}
   });
   state.unsubs = [];
+  stockController?.clearSubs();
 }
 
 async function resolveProfile(user) {
@@ -390,6 +401,7 @@ function subscribeLiveData(profile) {
       state.movements = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderAll();
     }, handleErr("stock_movements")));
+    stockController?.subscribe(profile);
   }
 }
 
@@ -984,8 +996,21 @@ function renderBilling() {
     } else {
       for (const l of lines) {
         const row = el("div", "list-row");
+        const office = $("billShopLocation")?.value || "office_1";
+        const availInfo = stockController?.getAvailableStock(l.productId, office);
+        const badgeText = availInfo
+          ? (availInfo.qty <= 0 ? `Out of Stock (0 ${availInfo.unit})` : `Avail: ${availInfo.qty} ${availInfo.unit}`)
+          : "";
+        const left = el("div");
+        left.append(el("span", "", `${l.name} [BC:${l.barcode}] × ${l.qty}`));
+        if (badgeText) {
+          const cls = availInfo.qty <= 0 ? "pill pill-red" : (availInfo.min > 0 && availInfo.qty <= availInfo.min ? "pill pill-amber" : "pill pill-green");
+          const b = el("span", cls, badgeText);
+          b.style.marginLeft = "8px";
+          left.append(b);
+        }
         row.append(
-          el("span", "", `${l.name} [BC:${l.barcode}] × ${l.qty}`),
+          left,
           el("strong", "", `₹${l.lineTotal.toFixed(2)}`)
         );
         cartEl.append(row);
@@ -1021,6 +1046,17 @@ function renderBilling() {
     printBtn.type = "button";
     printBtn.addEventListener("click", () => window.print());
     right.append(qrCanvas, printBtn);
+    if ((state.profile?.role || "").toUpperCase() === "ADMIN" && inv.status === "FINALIZED") {
+      const cancelBtn = el("button", "btn btn-outline", "Cancel & Reverse");
+      cancelBtn.type = "button";
+      cancelBtn.style.color = "#c62828";
+      cancelBtn.addEventListener("click", async () => {
+        const reason = window.prompt(`Reason for cancelling ${inv.docNumber || inv.id}?`, "Cancelled by Admin");
+        if (reason === null) return;
+        await stockController?.cancelInvoiceAndReverseStock(inv, $("billShopLocation")?.value || "office_1", reason);
+      });
+      right.append(cancelBtn);
+    }
     row.append(left, right);
     invList.append(row);
   }
@@ -1249,6 +1285,7 @@ function bindEvents() {
   });
 
   $("billDocType")?.addEventListener("change", () => renderBilling());
+  $("billShopLocation")?.addEventListener("change", () => renderBilling());
 
   $("finalizeWebBillBtn")?.addEventListener("click", async () => {
     if (!state.profile || state.cart.length === 0) {
@@ -1268,45 +1305,107 @@ function bindEvents() {
     const balanceDue = round2(Math.max(0, grandTotal - paidAmount));
 
     try {
+      const cleanOffice = $("billShopLocation")?.value || "office_1";
+      const stockAction = resolveGstDocStockAction(docType);
       const counterRef = doc(db, "app_settings", "gst_counter");
       const docRef = doc(collection(db, "gst_documents"));
+      const nowIst = new Date(Date.now() + (5.5 * 60 + new Date().getTimezoneOffset()) * 60000);
+      const dateKey = `${nowIst.getFullYear()}-${String(nowIst.getMonth() + 1).padStart(2, "0")}-${String(nowIst.getDate()).padStart(2, "0")}`;
       let createdDocNo = "";
       await runTransaction(db, async (tx) => {
         const cSnap = await tx.get(counterRef);
         const prodSnaps = new Map();
+        const masterSnaps = new Map();
+        const idemSnaps = new Map();
         for (const l of lines) {
           if (l.productId && !prodSnaps.has(l.productId)) {
             prodSnaps.set(l.productId, await tx.get(doc(db, "business_products", l.productId)));
+            masterSnaps.set(l.productId, await tx.get(doc(db, "products", l.productId)));
+            const idem = buildStockIdempotencyKey("gst", docRef.id, stockAction.txnType, l.productId, cleanOffice);
+            idemSnaps.set(l.productId, await tx.get(doc(db, "stock_transactions", idem)));
           }
         }
         const seq = cSnap.exists() ? Number(cSnap.data().nextNumber || 0) + 1 : 1;
         createdDocNo = `HEN-WEB-${String(seq).padStart(4, "0")}`;
         tx.set(counterRef, { nextNumber: seq, updatedBy: state.profile.userId, updatedAt: serverTimestamp() });
 
-        for (const l of lines) {
-          const pSnap = prodSnaps.get(l.productId);
-          if (pSnap && pSnap.exists()) {
-            const cur = Number(pSnap.data().currentStock || 0);
-            const allowNeg = Boolean(pSnap.data().allowNegativeStock);
-            const next = round2(cur - l.qty);
-            if (next < 0 && !allowNeg) throw new Error(`Insufficient stock for ${l.name}.`);
-            tx.update(doc(db, "business_products", l.productId), {
-              currentStock: next,
-              updatedBy: state.profile.userId,
-              updatedAt: serverTimestamp()
+        if (stockAction.deltaSign !== 0) {
+          for (const l of lines) {
+            if (!l.productId) continue;
+            const idem = buildStockIdempotencyKey("gst", docRef.id, stockAction.txnType, l.productId, cleanOffice);
+            if (idemSnaps.get(l.productId)?.exists()) continue;
+            const signedDelta = round2(l.qty * stockAction.deltaSign);
+            const pSnap = prodSnaps.get(l.productId);
+            const mSnap = masterSnaps.get(l.productId);
+            let prev = 0, next = 0, prodCat = "", prodSup = "", prodUnit = l.unit || "Piece", minA = 0;
+
+            if (pSnap && pSnap.exists()) {
+              const cur = Number(pSnap.data().currentStock || 0);
+              prev = cur;
+              const allowNeg = Boolean(pSnap.data().allowNegativeStock);
+              next = round2(cur + signedDelta);
+              if (next < 0 && !allowNeg) throw new Error(`Insufficient stock for ${l.name} (Available: ${cur}).`);
+              tx.update(doc(db, "business_products", l.productId), {
+                currentStock: next,
+                updatedBy: state.profile.userId,
+                updatedAt: serverTimestamp()
+              });
+            }
+            if (mSnap && mSnap.exists()) {
+              const d = mSnap.data();
+              prodCat = d.category || "";
+              prodSup = d.supplierName || "";
+              prodUnit = d.unit || prodUnit;
+              minA = Number(d.minStockAlert || 0);
+              prev = calculateAvailableStock(d);
+              let purchased = Number(d.purchasedStock || 0);
+              let salesRet = Number(d.salesReturnStock || 0);
+              let sold = Number(d.soldStock || 0);
+              let suppRet = Number(d.supplierReturnStock || 0);
+              if (stockAction.txnType === "PURCHASE") purchased += l.qty;
+              else if (stockAction.txnType === "SALES_RETURN") salesRet += l.qty;
+              else if (stockAction.txnType === "SUPPLIER_RETURN") suppRet += l.qty;
+              else sold += l.qty;
+              next = round2(Number(d.openingStock || 0) + purchased + salesRet - sold - Number(d.damagedStock || 0) - suppRet + Number(d.adjustmentDelta || 0));
+              if (next < 0 && !d.allowNegativeStock) throw new Error(`Insufficient stock for ${l.name} (Available: ${prev} ${prodUnit}).`);
+              const balances = { ...(d.shopBalances || {}) };
+              balances[cleanOffice] = round2(Number(balances[cleanOffice] || 0) + signedDelta);
+              tx.update(doc(db, "products", l.productId), {
+                purchasedStock: round2(purchased),
+                salesReturnStock: round2(salesRet),
+                soldStock: round2(sold),
+                supplierReturnStock: round2(suppRet),
+                currentStock: next,
+                shopBalances: balances,
+                updatedBy: state.profile.userId,
+                updatedAt: serverTimestamp()
+              });
+              const ev = evaluateStockAlert(l.name, prodUnit, next, minA);
+              if (ev.alertType) {
+                tx.set(doc(db, "stock_alerts", `stock_${l.productId}_${ev.alertType}`.slice(0, 128)), {
+                  productId: l.productId, productName: l.name, sku: l.sku || "", officeId: cleanOffice,
+                  alertType: ev.alertType, severity: ev.severity, currentStock: next, minStockAlert: minA,
+                  message: ev.message, status: "ACTIVE", triggeredByUid: state.profile.userId,
+                  triggeredByName: state.profile.name || "Staff", acknowledgedBy: "",
+                  createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+                });
+              }
+            }
+            tx.set(doc(db, "stock_transactions", idem), {
+              idempotencyKey: idem, productId: l.productId, productName: l.name, sku: l.sku || "",
+              category: prodCat, supplierName: prodSup, officeId: cleanOffice, transactionType: stockAction.txnType,
+              previousQty: prev, qtyAdded: signedDelta > 0 ? l.qty : 0, qtyRemoved: signedDelta < 0 ? l.qty : 0,
+              newQty: next, unitPrice: Number(l.rate || 0), referenceNo: createdDocNo, referenceDocId: docRef.id,
+              dateKey, performedByUid: state.profile.userId, performedByName: state.profile.name || "Staff",
+              remarks: `[BC:${l.barcode}] Web ${docType} ${createdDocNo} (${partyName})`, createdAt: serverTimestamp()
+            });
+            tx.set(doc(db, "stock_movements", idem), {
+              productId: l.productId, productName: l.name, movementType: stockAction.txnType,
+              qtyDelta: signedDelta, referenceNo: `BILL:${createdDocNo}`, officeId: cleanOffice,
+              notes: `[BC:${l.barcode}] Web bill ${createdDocNo} (${partyName})`,
+              createdBy: state.profile.userId, createdAt: serverTimestamp()
             });
           }
-          tx.set(doc(collection(db, "stock_movements")), {
-            productId: l.productId,
-            productName: l.name,
-            movementType: "SALE",
-            qtyDelta: -l.qty,
-            referenceNo: `BILL:${createdDocNo}`,
-            officeId: "office_1",
-            notes: `[BC:${l.barcode}] Web bill ${createdDocNo} to ${partyName}`,
-            createdBy: state.profile.userId,
-            createdAt: serverTimestamp()
-          });
         }
 
         tx.set(docRef, {
@@ -1334,7 +1433,7 @@ function bindEvents() {
           balanceDue,
           paymentMode: "UPI",
           status: "FINALIZED",
-          sourceCategory: "BUSINESS_SALES",
+          sourceCategory: docType === "PURCHASE_INVOICE" ? "PURCHASE" : "BUSINESS_SALES",
           linkedTicketId: "",
           convertedFromId: "",
           notes: "Created on tickets.anamnetworks.com",
@@ -1610,6 +1709,34 @@ function bindEvents() {
 }
 
 async function init() {
+  stockController = createStockController({
+    db,
+    showBanner,
+    onProductsChange: () => renderBilling(),
+    onAlertsChange: (activeAlerts) => {
+      const box = $("overviewStockAlertsBanner");
+      if (!box) return;
+      const isAdmin = (state.profile?.role || "").toUpperCase() === "ADMIN";
+      if (!isAdmin || activeAlerts.length === 0) {
+        box.classList.add("hidden");
+        box.replaceChildren();
+        return;
+      }
+      box.classList.remove("hidden");
+      box.replaceChildren();
+      const row = el("div", "section-head");
+      const left = el("div");
+      left.append(
+        el("strong", "", `Stock Alerts (${activeAlerts.length})`),
+        el("div", "muted", activeAlerts[0].message || "Review low/out-of-stock or edited items.")
+      );
+      const openBtn = el("button", "btn btn-primary", "Open Stock");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => switchTab("stock"));
+      row.append(left, openBtn);
+      box.append(row);
+    }
+  });
   bindEvents();
   checkApkStatus();
   const initialTab = resolveTabFromPath();

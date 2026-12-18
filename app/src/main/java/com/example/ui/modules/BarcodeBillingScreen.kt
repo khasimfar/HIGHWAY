@@ -78,7 +78,34 @@ fun BarcodeBillingScreen(
     ) -> Unit,
     onRecordPayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit,
     onFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stockProducts: List<StockProduct> = emptyList(),
+    onCancelAndReverseBill: ((doc: GstDocument, officeId: String, reason: String) -> Unit)? = null,
+    onSaveOrFinalizeBillAtOffice: ((
+        docId: String?,
+        docType: GstDocumentType,
+        partyUid: String,
+        partyName: String,
+        partyPhone: String,
+        partyGstin: String,
+        partyAddress: String,
+        placeOfSupply: String,
+        isInterState: Boolean,
+        items: List<GstLineItem>,
+        paidAmount: Double,
+        paymentMode: String,
+        finalize: Boolean,
+        deductStoreStock: Boolean,
+        usedFromStaffUid: String,
+        usedFromStaffEmpId: String,
+        usedFromStaffName: String,
+        linkedTicketId: String,
+        notes: String,
+        companyPrefix: String,
+        creatorName: String,
+        officeId: String,
+        onSaved: (GstDocument) -> Unit
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sym = companyConfig.currencySymbol
@@ -119,6 +146,58 @@ fun BarcodeBillingScreen(
     var paymentMode by remember { mutableStateOf("UPI") }
     var notes by remember { mutableStateOf("") }
     var activeUpiQrDoc by remember { mutableStateOf<GstDocument?>(null) }
+    var selectedOfficeId by remember { mutableStateOf("office_1") }
+    var cancelTargetDoc by remember { mutableStateOf<GstDocument?>(null) }
+    var cancelReason by remember { mutableStateOf("") }
+
+    val liveStockById = remember(stockProducts) { stockProducts.associateBy { it.id } }
+    val legacyStockById = remember(products) { products.associateBy { it.id } }
+    fun availableStockFor(productId: String): Pair<Double, Double> {
+        val sp = liveStockById[productId]
+        if (sp != null) return sp.balanceAt(selectedOfficeId) to sp.minStockAlert
+        val bp = legacyStockById[productId]
+        return (bp?.currentStock ?: 0.0) to (bp?.minStockThreshold ?: 0.0)
+    }
+
+    cancelTargetDoc?.let { target ->
+        AlertDialog(
+            onDismissRequest = { cancelTargetDoc = null },
+            title = { Text("Cancel ${target.docNumber} & Reverse Stock?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This marks the bill as CANCELLED and atomically reverses its stock movement at ${StockDefaultShops.labelFor(selectedOfficeId)}.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = cancelReason,
+                        onValueChange = { cancelReason = it },
+                        label = { Text("Cancellation Reason") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("billing_cancel_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val r = cancelReason.trim().ifBlank { "Admin cancellation" }
+                        onCancelAndReverseBill?.invoke(target, selectedOfficeId, r)
+                        cancelTargetDoc = null
+                        cancelReason = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("billing_confirm_cancel_button")
+                ) { Text("Cancel & Reverse") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { cancelTargetDoc = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Keep Bill") }
+            }
+        )
+    }
 
     activeUpiQrDoc?.let { targetDoc ->
         UpiInvoiceQrDialog(
@@ -243,6 +322,7 @@ fun BarcodeBillingScreen(
         when (docFilter) {
             "FINALIZED" -> documents.filter { it.status == "FINALIZED" }
             "DRAFT" -> documents.filter { it.status == "DRAFT" }
+            "CANCELLED" -> documents.filter { it.status == "CANCELLED" }
             else -> documents
         }
     }
@@ -336,16 +416,17 @@ fun BarcodeBillingScreen(
                             }
 
                             if (products.isNotEmpty()) {
-                                Text("Quick Catalog Add", style = MaterialTheme.typography.labelLarge)
+                                Text("Quick Catalog Add (Live Stock)", style = MaterialTheme.typography.labelLarge)
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     products.forEach { prod ->
+                                        val (availQty, _) = availableStockFor(prod.id)
                                         AssistChip(
                                             onClick = { addOrIncrementProduct(prod) },
                                             label = {
-                                                Text("${prod.name} ($sym${fmt2(prod.sellingPrice)})")
+                                                Text("${prod.name} • ${StockCalculator.formatQty(availQty)} ${prod.unit} ($sym${fmt2(prod.sellingPrice)})")
                                             },
                                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                         )
@@ -462,6 +543,18 @@ fun BarcodeBillingScreen(
                                 )
                             }
 
+                            Text("Shop Location", style = MaterialTheme.typography.labelMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StockDefaultShops.SHOPS.forEach { (id, label) ->
+                                    FilterChip(
+                                        selected = selectedOfficeId == id,
+                                        onClick = { selectedOfficeId = id },
+                                        label = { Text(label) },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    )
+                                }
+                            }
+
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
                                     selected = deductStoreStock,
@@ -534,6 +627,34 @@ fun BarcodeBillingScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             fontFamily = FontFamily.Monospace
                                         )
+                                        if (line.productId.isNotBlank()) {
+                                            val (availQty, minQty) = availableStockFor(line.productId)
+                                            val badgeBg = when {
+                                                availQty <= 0.0 -> MaterialTheme.colorScheme.errorContainer
+                                                minQty > 0.0 && availQty <= minQty -> MaterialTheme.colorScheme.tertiaryContainer
+                                                else -> MaterialTheme.colorScheme.secondaryContainer
+                                            }
+                                            val badgeFg = when {
+                                                availQty <= 0.0 -> MaterialTheme.colorScheme.onErrorContainer
+                                                minQty > 0.0 && availQty <= minQty -> MaterialTheme.colorScheme.onTertiaryContainer
+                                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            }
+                                            val stockLabel = when {
+                                                availQty <= 0.0 -> "Out of Stock (0 ${line.unit})"
+                                                minQty > 0.0 && availQty <= minQty -> "Low Stock: ${StockCalculator.formatQty(availQty)} ${line.unit}"
+                                                else -> "Available: ${StockCalculator.formatQty(availQty)} ${line.unit}"
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Surface(color = badgeBg, shape = RoundedCornerShape(6.dp)) {
+                                                Text(
+                                                    text = stockLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = badgeFg,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                     Text(
                                         "$sym${fmt2(line.lineTotal)}",
@@ -685,17 +806,27 @@ fun BarcodeBillingScreen(
                                     OutlinedButton(
                                         onClick = {
                                             val paid = paidAmountText.toDoubleOrNull() ?: 0.0
-                                            onSaveOrFinalizeBill(
-                                                editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
-                                                partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
-                                                false, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
-                                                "", notes, companyConfig.invoicePrefix, profile.name
-                                            ) {
+                                            val afterSave: (GstDocument) -> Unit = {
                                                 editingDocId = null
                                                 cartItems = emptyList()
                                                 paidAmountText = ""
                                                 notes = ""
                                                 selectedTab = 1
+                                            }
+                                            if (onSaveOrFinalizeBillAtOffice != null) {
+                                                onSaveOrFinalizeBillAtOffice(
+                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                    false, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                    "", notes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, afterSave
+                                                )
+                                            } else {
+                                                onSaveOrFinalizeBill(
+                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                    false, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                    "", notes, companyConfig.invoicePrefix, profile.name, afterSave
+                                                )
                                             }
                                         },
                                         enabled = !isBusy,
@@ -708,18 +839,28 @@ fun BarcodeBillingScreen(
                                     Button(
                                         onClick = {
                                             val paid = paidAmountText.toDoubleOrNull() ?: grandTotal
-                                            onSaveOrFinalizeBill(
-                                                editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
-                                                partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
-                                                true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
-                                                "", notes, companyConfig.invoicePrefix, profile.name
-                                            ) { savedDoc ->
+                                            val afterSave: (GstDocument) -> Unit = { savedDoc ->
                                                 editingDocId = null
                                                 cartItems = emptyList()
                                                 paidAmountText = ""
                                                 notes = ""
                                                 selectedTab = 1
                                                 BarcodeToolkit.exportGstDocumentPdf(context, savedDoc, companyConfig)
+                                            }
+                                            if (onSaveOrFinalizeBillAtOffice != null) {
+                                                onSaveOrFinalizeBillAtOffice(
+                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                    true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                    "", notes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, afterSave
+                                                )
+                                            } else {
+                                                onSaveOrFinalizeBill(
+                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                    true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                    "", notes, companyConfig.invoicePrefix, profile.name, afterSave
+                                                )
                                             }
                                         },
                                         enabled = !isBusy,
@@ -741,8 +882,11 @@ fun BarcodeBillingScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("ALL", "FINALIZED", "DRAFT").forEach { filter ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("ALL", "FINALIZED", "DRAFT", "CANCELLED").forEach { filter ->
                             FilterChip(
                                 selected = docFilter == filter,
                                 onClick = { docFilter = filter },
@@ -797,6 +941,11 @@ fun BarcodeBillingScreen(
                                     message = buildWhatsAppInvoiceMessage(companyConfig, doc),
                                     onError = onFeedback
                                 )
+                            },
+                            canCancelBill = profile.userRole == UserRole.ADMIN && onCancelAndReverseBill != null && doc.status == "FINALIZED",
+                            onCancelBill = {
+                                cancelReason = ""
+                                cancelTargetDoc = doc
                             }
                         )
                     }
@@ -896,7 +1045,9 @@ private fun InvoiceCard(
     onOpenUpiQr: () -> Unit,
     onOpenPdf: () -> Unit,
     onSharePdf: () -> Unit,
-    onSendWhatsApp: () -> Unit
+    onSendWhatsApp: () -> Unit,
+    canCancelBill: Boolean = false,
+    onCancelBill: () -> Unit = {}
 ) {
     val sym = companyConfig.currencySymbol
     val effectiveUpi = remember(companyConfig.upiId) { UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId) }
@@ -1022,6 +1173,21 @@ private fun InvoiceCard(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
                 ) { Text("Mark Paid") }
+            }
+            if (canCancelBill) {
+                OutlinedButton(
+                    onClick = onCancelBill,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("invoice_cancel_reverse_button_${doc.docNumber}")
+                ) {
+                    Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cancel Bill & Reverse Stock")
+                }
             }
         }
     }

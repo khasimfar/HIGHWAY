@@ -743,10 +743,107 @@ service cloud.firestore {
       return data.keys().hasAll(['productId', 'productName', 'movementType', 'qtyDelta', 'referenceNo', 'officeId', 'notes', 'createdBy', 'createdAt']) &&
              data.keys().hasOnly(['productId', 'productName', 'movementType', 'qtyDelta', 'referenceNo', 'officeId', 'notes', 'createdBy', 'createdAt']) &&
              data.productId is string && data.productId.size() >= 1 &&
-             data.movementType in ['OPENING', 'PURCHASE', 'SALE', 'RETURN', 'ADJUSTMENT'] &&
+             data.movementType in ['OPENING', 'PURCHASE', 'SALE', 'RETURN', 'ADJUSTMENT', 'SALES_RETURN', 'SUPPLIER_RETURN', 'DAMAGED', 'INVOICE_CANCEL_REVERSAL', 'EDIT_AUDIT'] &&
              data.qtyDelta is number && data.qtyDelta != 0 &&
              data.createdBy is string && data.createdBy.size() >= 1 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidStockProduct(data) {
+      return data.keys().hasAll([
+               'name', 'sku', 'category', 'purchasePrice', 'sellingPrice',
+               'openingStock', 'currentStock', 'minStockAlert', 'unit',
+               'defaultOfficeId', 'updatedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 50 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.purchasePrice is number && data.purchasePrice >= 0 &&
+             data.sellingPrice is number && data.sellingPrice >= 0 &&
+             data.openingStock is number && data.openingStock >= 0 &&
+             data.currentStock is number &&
+             (!('allowNegativeStock' in data) || data.allowNegativeStock is bool) &&
+             (data.currentStock >= 0 || ('allowNegativeStock' in data && data.allowNegativeStock == true)) &&
+             data.minStockAlert is number && data.minStockAlert >= 0 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.defaultOfficeId is string && data.defaultOfficeId.size() >= 1 && data.defaultOfficeId.size() <= 64 &&
+             (!('shopBalances' in data) || data.shopBalances is map) &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 350000)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockTransaction(data) {
+      return data.keys().hasAll([
+               'productId', 'productName', 'officeId', 'transactionType',
+               'previousQty', 'qtyAdded', 'qtyRemoved', 'newQty',
+               'dateKey', 'performedByUid', 'createdAt'
+             ]) &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+             data.officeId is string && data.officeId.size() >= 1 && data.officeId.size() <= 64 &&
+             data.transactionType in [
+               'OPENING', 'PURCHASE', 'SALE', 'SALES_RETURN', 'SUPPLIER_RETURN',
+               'DAMAGED', 'ADJUSTMENT_ADD', 'ADJUSTMENT_REDUCE', 'INVOICE_CANCEL_REVERSAL', 'EDIT_AUDIT'
+             ] &&
+             data.previousQty is number &&
+             data.qtyAdded is number && data.qtyAdded >= 0 &&
+             data.qtyRemoved is number && data.qtyRemoved >= 0 &&
+             data.newQty is number &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.performedByUid is string && data.performedByUid.size() >= 1 && data.performedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidStockDailyReport(data) {
+      return data.keys().hasAll([
+               'dateKey', 'officeId', 'productId', 'productName',
+               'openingStock', 'closingStock', 'totalPurchaseValue', 'totalSellingValue', 'updatedAt'
+             ]) &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.officeId is string && data.officeId.size() >= 1 && data.officeId.size() <= 64 &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+             data.openingStock is number &&
+             data.closingStock is number &&
+             data.totalPurchaseValue is number &&
+             data.totalSellingValue is number &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockCategory(data) {
+      return data.keys().hasAll(['name', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.active is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll(['name', 'active', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.active is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockAlert(data) {
+      return data.keys().hasAll([
+               'productId', 'productName', 'alertType', 'severity',
+               'message', 'status', 'triggeredByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+             data.alertType in ['LOW_STOCK', 'OUT_OF_STOCK', 'MIN_QTY_WARNING', 'STOCK_EDITED'] &&
+             data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+             data.status in ['ACTIVE', 'ACKNOWLEDGED', 'RESOLVED'] &&
+             data.triggeredByUid is string && data.triggeredByUid.size() >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidParty(data) {
@@ -2505,6 +2602,92 @@ service cloud.firestore {
 
     match /qr_rate_limits/{limitId} {
       allow read, write: if false;
+    }
+
+    match /products/{productId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(productId) &&
+                       isValidStockProduct(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isActiveStaffOrAdmin() &&
+                       isValidId(productId) &&
+                       isValidStockProduct(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) && (
+                         isAdmin() ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'currentStock', 'shopBalances', 'purchasedStock',
+                           'soldStock', 'salesReturnStock', 'supplierReturnStock',
+                           'damagedStock', 'updatedBy', 'updatedAt'
+                         ])
+                       );
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /stock_transactions/{txnId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(txnId) &&
+                       isValidStockTransaction(incoming()) &&
+                       incoming().performedByUid == request.auth.uid && (
+                         isAdmin() ||
+                         incoming().transactionType in ['SALE', 'SALES_RETURN', 'SUPPLIER_RETURN', 'DAMAGED']
+                       );
+      allow update, delete: if false;
+    }
+
+    match /stock_daily_reports/{reportId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(reportId) &&
+                               isValidStockDailyReport(incoming());
+      allow delete: if false;
+    }
+
+    match /stock_categories/{categoryId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(categoryId) &&
+                       isValidStockCategory(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(categoryId) &&
+                       isValidStockCategory(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /suppliers/{supplierId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(supplierId) &&
+                       isValidSupplier(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(supplierId) &&
+                       isValidSupplier(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(supplierId);
+    }
+
+    match /stock_alerts/{alertId} {
+      allow get, list: if isActiveStaffOrAdmin();
+      allow create: if isActiveStaffOrAdmin() &&
+                       isValidId(alertId) &&
+                       isValidStockAlert(incoming()) &&
+                       incoming().triggeredByUid == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(alertId) &&
+                       isValidStockAlert(incoming()) &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if false;
     }
   }
 }

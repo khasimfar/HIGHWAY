@@ -37,6 +37,7 @@ import com.example.data.DomainAppLinkRouter
 import com.example.data.SHIFT_DURATION_MS
 import com.example.data.ServiceTicket
 import com.example.data.SpeedAlertPolicy
+import com.example.data.StockAlert
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.formatShiftDuration
@@ -65,6 +66,7 @@ enum class AppModule(
     TICKETS("Service Tickets", "Jobs & customer support", Icons.Default.ConfirmationNumber, "module_tickets"),
     FIBER_CUTS("Fiber Cut Reports", "Core specs & splice logs", Icons.Default.Cable, "module_fiber_cuts"),
     INVENTORY("Inventory", "Network stock & thresholds", Icons.Default.Inventory2, "module_inventory"),
+    STOCK_MANAGEMENT("Stock Management", "Dashboard, daily report, ledger & alerts", Icons.Default.Warehouse, "module_stock_management"),
     BARCODE_MATERIALS("Barcode & Material", "Item barcodes & employee material tracking", Icons.Default.QrCodeScanner, "module_barcode_materials"),
     BARCODE_BILLING("Barcode Billing & GST", "Scan barcodes to bill & export GST PDFs", Icons.AutoMirrored.Filled.ReceiptLong, "module_barcode_billing"),
     MATERIALS("Material Requests", "Field equipment requests", Icons.Default.BuildCircle, "module_materials"),
@@ -103,12 +105,14 @@ fun OverviewScreen(
     onNavigateRoute: (String) -> Unit = {},
     standaloneSpeedGuardEnabled: Boolean = false,
     onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
-    onFeedback: (String) -> Unit = {}
+    onFeedback: (String) -> Unit = {},
+    stockAlerts: List<StockAlert> = emptyList()
 ) {
     val context = LocalContext.current
     val role = profile.userRole
     val availableModules = when (role) {
         UserRole.ADMIN -> listOf(
+            AppModule.STOCK_MANAGEMENT,
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,
             AppModule.WHATSAPP_BUSINESS_TICKET,
@@ -133,6 +137,7 @@ fun OverviewScreen(
             AppModule.DOMAIN_APK_ACCESS
         )
         UserRole.STAFF -> listOf(
+            AppModule.STOCK_MANAGEMENT,
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,
             AppModule.WHATSAPP_BUSINESS_TICKET,
@@ -565,6 +570,54 @@ fun OverviewScreen(
                                 .testTag("metric_card_today_attendance"),
                             onClick = { onOpenModule(AppModule.ATTENDANCE) }
                         )
+                    }
+                }
+            }
+
+            if (stockAlerts.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenModule(AppModule.STOCK_MANAGEMENT) }
+                            .testTag("overview_stock_alerts_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Warehouse,
+                                contentDescription = "Stock alerts",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Stock Alerts (${stockAlerts.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = stockAlerts.firstOrNull()?.message.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open stock management",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
                 }
             }

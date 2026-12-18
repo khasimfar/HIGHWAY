@@ -18,6 +18,7 @@ import com.example.ui.dashboard.BillingAndIspViewModel
 import com.example.ui.dashboard.HighwayEyeViewModel
 import com.example.ui.dashboard.MainAppScaffold
 import com.example.ui.dashboard.SmartOperationsViewModel
+import com.example.ui.dashboard.StockViewModel
 import com.example.ui.theme.HighwayEyeTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -129,10 +130,24 @@ fun HighwayEyeRoot(
                     }
                 }
             )
+            val stockViewModel: StockViewModel = viewModel(
+                key = "stock_$uid",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        StockViewModel(StockRepository(db))
+                    }
+                }
+            )
             MainAppScaffold(
                 viewModel = viewModel,
                 smartViewModel = smartViewModel,
                 billingIspViewModel = billingIspViewModel,
+                stockViewModel = stockViewModel,
                 initialDeepLinkRoute = initialDeepLinkRoute
             )
         }

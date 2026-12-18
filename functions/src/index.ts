@@ -32,6 +32,12 @@ export {
   submitCustomerPortalTicket,
   getCustomerPortalTickets,
 } from "./customerPortal";
+export {
+  processStockTransaction,
+  onGstDocumentStockSync,
+  onProductStockAlertTrigger,
+  generateDailyStockReportJob,
+} from "./stockManagement";
 
 /**
  * Triggered on new service_tickets document creation:

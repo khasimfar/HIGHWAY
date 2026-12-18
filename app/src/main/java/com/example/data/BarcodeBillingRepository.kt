@@ -330,7 +330,8 @@ class BarcodeBillingRepository(
         linkedTicketId: String = "",
         notes: String = "",
         companyPrefix: String = "HEN",
-        creatorName: String = ""
+        creatorName: String = "",
+        officeId: String = "office_1"
     ): Result<GstDocument> {
         return try {
             val uid = requireUid()
@@ -361,11 +362,24 @@ class BarcodeBillingRepository(
                 // 1. Read counter & existing doc & products first
                 val counterSnap = tx.get(counterRef)
                 val existingDocSnap = if (!isNew) tx.get(docRef) else null
-                val productSnaps = if (finalize && deductStoreStock && docType.adjustsStockOnFinalize) {
+                val cleanOffice = officeId.trim().ifBlank { "office_1" }
+                val stockAction = StockCalculator.resolveGstDocumentAction(docType)
+                val distinctIds = if (finalize && deductStoreStock && stockAction.deltaSign != 0) {
                     items.filter { it.productId.isNotBlank() && it.qty > 0.0 }
-                        .distinctBy { it.productId }
-                        .associate { it.productId to tx.get(db.collection("business_products").document(it.productId)) }
-                } else emptyMap()
+                        .map { it.productId }
+                        .distinct()
+                } else emptyList()
+
+                val productSnaps = distinctIds.associateWith {
+                    tx.get(db.collection("business_products").document(it))
+                }
+                val masterProductSnaps = distinctIds.associateWith {
+                    tx.get(db.collection("products").document(it))
+                }
+                val existingStockTxnSnaps = distinctIds.associateWith { prodId ->
+                    val idem = StockCalculator.buildIdempotencyKey("gst", docRef.id, stockAction.txnType, prodId, cleanOffice)
+                    tx.get(db.collection("stock_transactions").document(idem))
+                }
 
                 val seqNum = if (counterSnap.exists()) {
                     (counterSnap.getLong("nextNumber") ?: 0L) + 1L
@@ -392,20 +406,28 @@ class BarcodeBillingRepository(
                     )
                 }
 
-                if (finalize && docType.adjustsStockOnFinalize) {
+                if (finalize && stockAction.deltaSign != 0) {
+                    val todayKey = StockCalculator.todayDateKey()
                     val groupedQty = items.filter { it.productId.isNotBlank() && it.qty > 0.0 }
                         .groupBy { it.productId }
                     groupedQty.forEach { (prodId, prodItems) ->
-                        val totalQty = round2(prodItems.sumOf { it.qty })
+                        val totalQty = StockCalculator.roundQty(prodItems.sumOf { it.qty })
                         val firstItem = prodItems.first()
                         val bcCode = firstItem.barcode.ifBlank { firstItem.sku }
+                        val signedDelta = StockCalculator.roundQty(totalQty * stockAction.deltaSign)
+                        val idemId = StockCalculator.buildIdempotencyKey("gst", docRef.id, stockAction.txnType, prodId, cleanOffice)
 
                         if (deductStoreStock) {
+                            if (existingStockTxnSnaps[prodId]?.exists() == true) {
+                                return@forEach // Prevent duplicate stock deduction/addition
+                            }
                             val prodSnap = productSnaps[prodId]
+                            var prevLegacyStock = 0.0
                             if (prodSnap != null && prodSnap.exists()) {
                                 val currentStock = prodSnap.getDouble("currentStock") ?: 0.0
+                                prevLegacyStock = currentStock
                                 val allowNeg = prodSnap.getBoolean("allowNegativeStock") ?: false
-                                val nextStock = round2(currentStock - totalQty)
+                                val nextStock = StockCalculator.roundQty(currentStock + signedDelta)
                                 if (nextStock < 0.0 && !allowNeg) {
                                     throw IllegalStateException("Insufficient stock for ${firstItem.name} (Available: $currentStock).")
                                 }
@@ -418,16 +440,125 @@ class BarcodeBillingRepository(
                                     )
                                 )
                             }
+
+                            val masterSnap = masterProductSnaps[prodId]
+                            var prevStock = prevLegacyStock
+                            var nextStock = StockCalculator.roundQty(prevLegacyStock + signedDelta)
+                            var prodCategory = ""
+                            var prodSupplier = ""
+                            var prodUnit = firstItem.unit.ifBlank { "Piece" }
+                            var minAlert = 0.0
+
+                            if (masterSnap != null && masterSnap.exists()) {
+                                val opening = masterSnap.getDouble("openingStock") ?: 0.0
+                                var purchased = masterSnap.getDouble("purchasedStock") ?: 0.0
+                                var salesRet = masterSnap.getDouble("salesReturnStock") ?: 0.0
+                                var sold = masterSnap.getDouble("soldStock") ?: 0.0
+                                var damaged = masterSnap.getDouble("damagedStock") ?: 0.0
+                                var suppRet = masterSnap.getDouble("supplierReturnStock") ?: 0.0
+                                val adj = masterSnap.getDouble("adjustmentDelta") ?: 0.0
+                                val allowNeg = masterSnap.getBoolean("allowNegativeStock") ?: false
+                                prodCategory = masterSnap.getString("category").orEmpty()
+                                prodSupplier = masterSnap.getString("supplierName").orEmpty()
+                                prodUnit = masterSnap.getString("unit").orEmpty().ifBlank { prodUnit }
+                                minAlert = masterSnap.getDouble("minStockAlert") ?: 0.0
+
+                                prevStock = StockCalculator.calculateAvailableStock(
+                                    opening, purchased, salesRet, sold, damaged, suppRet, adj
+                                )
+                                when (stockAction.txnType) {
+                                    StockTxnType.PURCHASE -> purchased += totalQty
+                                    StockTxnType.SALES_RETURN -> salesRet += totalQty
+                                    StockTxnType.SUPPLIER_RETURN -> suppRet += totalQty
+                                    else -> sold += totalQty
+                                }
+                                nextStock = StockCalculator.calculateAvailableStock(
+                                    opening, purchased, salesRet, sold, damaged, suppRet, adj
+                                )
+                                if (nextStock < 0.0 && !allowNeg) {
+                                    throw IllegalStateException("Insufficient stock for ${firstItem.name} (Available: ${StockCalculator.formatQty(prevStock)} $prodUnit).")
+                                }
+                                @Suppress("UNCHECKED_CAST")
+                                val shopBalances = ((masterSnap.get("shopBalances") as? Map<String, Number>) ?: emptyMap())
+                                    .mapValues { it.value.toDouble() }
+                                    .toMutableMap()
+                                shopBalances[cleanOffice] = StockCalculator.roundQty((shopBalances[cleanOffice] ?: 0.0) + signedDelta)
+
+                                tx.update(
+                                    db.collection("products").document(prodId),
+                                    mapOf(
+                                        "purchasedStock" to StockCalculator.roundQty(purchased),
+                                        "salesReturnStock" to StockCalculator.roundQty(salesRet),
+                                        "soldStock" to StockCalculator.roundQty(sold),
+                                        "supplierReturnStock" to StockCalculator.roundQty(suppRet),
+                                        "currentStock" to nextStock,
+                                        "shopBalances" to shopBalances,
+                                        "updatedBy" to uid,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+
                             tx.set(
-                                db.collection("stock_movements").document(),
+                                db.collection("stock_transactions").document(idemId),
+                                mapOf(
+                                    "idempotencyKey" to idemId,
+                                    "productId" to prodId,
+                                    "productName" to firstItem.name.take(140),
+                                    "sku" to firstItem.sku.take(50),
+                                    "category" to prodCategory,
+                                    "supplierName" to prodSupplier,
+                                    "officeId" to cleanOffice,
+                                    "transactionType" to stockAction.txnType.name,
+                                    "previousQty" to prevStock,
+                                    "qtyAdded" to if (signedDelta > 0.0) totalQty else 0.0,
+                                    "qtyRemoved" to if (signedDelta < 0.0) totalQty else 0.0,
+                                    "newQty" to nextStock,
+                                    "unitPrice" to firstItem.rate,
+                                    "referenceNo" to resolvedDocNumber,
+                                    "referenceDocId" to docRef.id,
+                                    "dateKey" to todayKey,
+                                    "performedByUid" to uid,
+                                    "performedByName" to creatorName.ifBlank { "Staff" },
+                                    "remarks" to "[BC:$bcCode] ${docType.label} $resolvedDocNumber ($cleanPartyName)",
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+
+                            val eval = StockCalculator.evaluateAlert(firstItem.name, prodUnit, nextStock, minAlert)
+                            if (eval.alertType != null && masterSnap?.exists() == true) {
+                                tx.set(
+                                    db.collection("stock_alerts").document("stock_${prodId}_${eval.alertType}".take(128)),
+                                    mapOf(
+                                        "productId" to prodId,
+                                        "productName" to firstItem.name.take(140),
+                                        "sku" to firstItem.sku.take(50),
+                                        "officeId" to cleanOffice,
+                                        "alertType" to eval.alertType,
+                                        "severity" to eval.severity,
+                                        "currentStock" to nextStock,
+                                        "minStockAlert" to minAlert,
+                                        "message" to eval.message,
+                                        "status" to "ACTIVE",
+                                        "triggeredByUid" to uid,
+                                        "triggeredByName" to creatorName.ifBlank { "Staff" },
+                                        "acknowledgedBy" to "",
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+
+                            tx.set(
+                                db.collection("stock_movements").document(idemId),
                                 mapOf(
                                     "productId" to prodId,
                                     "productName" to firstItem.name,
-                                    "movementType" to "SALE",
-                                    "qtyDelta" to -totalQty,
+                                    "movementType" to stockAction.txnType.name,
+                                    "qtyDelta" to signedDelta,
                                     "referenceNo" to "BILL:$resolvedDocNumber",
-                                    "officeId" to "office_1",
-                                    "notes" to "[BC:$bcCode] Billed on $resolvedDocNumber to $cleanPartyName",
+                                    "officeId" to cleanOffice,
+                                    "notes" to "[BC:$bcCode] ${docType.label} $resolvedDocNumber ($cleanPartyName)",
                                     "createdBy" to uid,
                                     "createdAt" to FieldValue.serverTimestamp()
                                 )
@@ -435,14 +566,14 @@ class BarcodeBillingRepository(
                         } else if (usedFromStaffUid.isNotBlank()) {
                             val empTag = usedFromStaffEmpId.ifBlank { usedFromStaffUid.take(8) }
                             tx.set(
-                                db.collection("stock_movements").document(),
+                                db.collection("stock_movements").document(idemId),
                                 mapOf(
                                     "productId" to prodId,
                                     "productName" to firstItem.name,
                                     "movementType" to "SALE",
                                     "qtyDelta" to -totalQty,
                                     "referenceNo" to "EMP_USE:$empTag|$usedFromStaffUid|$usedFromStaffName",
-                                    "officeId" to "office_1",
+                                    "officeId" to cleanOffice,
                                     "notes" to "[BC:$bcCode] Billed from $usedFromStaffName kit on $resolvedDocNumber",
                                     "createdBy" to uid,
                                     "createdAt" to FieldValue.serverTimestamp()
@@ -477,7 +608,7 @@ class BarcodeBillingRepository(
                     "balanceDue" to balanceDue,
                     "paymentMode" to paymentMode.trim().ifBlank { "UPI" }.take(30),
                     "status" to finalStatus,
-                    "sourceCategory" to "BUSINESS_SALES",
+                    "sourceCategory" to if (docType == GstDocumentType.PURCHASE_INVOICE) "PURCHASE" else "BUSINESS_SALES",
                     "linkedTicketId" to linkedTicketId.trim().take(128),
                     "convertedFromId" to "",
                     "notes" to notes.trim().take(400),
@@ -526,6 +657,160 @@ class BarcodeBillingRepository(
             }.await()
 
             Result.success(savedDoc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "gst_documents")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Cancels a finalized invoice/purchase/note and atomically reverses its exact stock movement
+     * using deterministic idempotency keys (safe against retries or double-clicks).
+     */
+    suspend fun cancelGstDocumentAndReverseStock(
+        doc: GstDocument,
+        officeId: String = "office_1",
+        reason: String,
+        actorName: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(doc.id.isNotBlank()) { "Invalid document ID." }
+            require(doc.status == "FINALIZED") { "Only finalized bills can be cancelled." }
+            val cleanOffice = officeId.trim().ifBlank { "office_1" }
+            val parsedType = GstDocumentType.fromRaw(doc.docType)
+            val originalAction = StockCalculator.resolveGstDocumentAction(parsedType)
+            val reversalSign = -originalAction.deltaSign
+            val lineItems = GstBillingCalculator.decodeItems(doc.itemsJson)
+                .filter { it.productId.isNotBlank() && it.qty > 0.0 }
+                .groupBy { it.productId }
+            val todayKey = StockCalculator.todayDateKey()
+
+            db.runTransaction { tx ->
+                val docRef = db.collection("gst_documents").document(doc.id)
+                val docSnap = tx.get(docRef)
+                if (!docSnap.exists() || docSnap.getString("status") == "CANCELLED") {
+                    return@runTransaction
+                }
+
+                val prodIds = if (reversalSign != 0) lineItems.keys.toList() else emptyList()
+                val masterSnaps = prodIds.associateWith { tx.get(db.collection("products").document(it)) }
+                val bpSnaps = prodIds.associateWith { tx.get(db.collection("business_products").document(it)) }
+                val revTxnSnaps = prodIds.associateWith { prodId ->
+                    val idem = StockCalculator.buildIdempotencyKey("gst", doc.id, StockTxnType.INVOICE_CANCEL_REVERSAL, prodId, cleanOffice)
+                    tx.get(db.collection("stock_transactions").document(idem))
+                }
+
+                val noteText = (doc.notes.trim() + " [CANCELLED: ${reason.trim().ifBlank { "Admin cancellation" }}]").trim().take(400)
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "status" to "CANCELLED",
+                        "notes" to noteText,
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (reversalSign != 0) {
+                    lineItems.forEach { (prodId, prodItems) ->
+                        if (revTxnSnaps[prodId]?.exists() == true) return@forEach
+                        val qty = StockCalculator.roundQty(prodItems.sumOf { it.qty })
+                        val signedRev = StockCalculator.roundQty(qty * reversalSign)
+                        val firstItem = prodItems.first()
+                        val idem = StockCalculator.buildIdempotencyKey("gst", doc.id, StockTxnType.INVOICE_CANCEL_REVERSAL, prodId, cleanOffice)
+
+                        val mSnap = masterSnaps[prodId]
+                        var prevStock = 0.0
+                        var nextStock = 0.0
+                        if (mSnap != null && mSnap.exists()) {
+                            val opening = mSnap.getDouble("openingStock") ?: 0.0
+                            val purchased = mSnap.getDouble("purchasedStock") ?: 0.0
+                            val salesRet = mSnap.getDouble("salesReturnStock") ?: 0.0
+                            val sold = mSnap.getDouble("soldStock") ?: 0.0
+                            val damaged = mSnap.getDouble("damagedStock") ?: 0.0
+                            val suppRet = mSnap.getDouble("supplierReturnStock") ?: 0.0
+                            val adj = mSnap.getDouble("adjustmentDelta") ?: 0.0
+                            prevStock = StockCalculator.calculateAvailableStock(opening, purchased, salesRet, sold, damaged, suppRet, adj)
+                            val nextAdj = StockCalculator.roundQty(adj + signedRev)
+                            nextStock = StockCalculator.calculateAvailableStock(opening, purchased, salesRet, sold, damaged, suppRet, nextAdj)
+                            @Suppress("UNCHECKED_CAST")
+                            val balances = ((mSnap.get("shopBalances") as? Map<String, Number>) ?: emptyMap())
+                                .mapValues { it.value.toDouble() }
+                                .toMutableMap()
+                            balances[cleanOffice] = StockCalculator.roundQty((balances[cleanOffice] ?: 0.0) + signedRev)
+                            tx.update(
+                                db.collection("products").document(prodId),
+                                mapOf(
+                                    "adjustmentDelta" to nextAdj,
+                                    "currentStock" to nextStock,
+                                    "shopBalances" to balances,
+                                    "updatedBy" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+
+                        val bSnap = bpSnaps[prodId]
+                        if (bSnap != null && bSnap.exists()) {
+                            val curBp = bSnap.getDouble("currentStock") ?: 0.0
+                            if (mSnap == null || !mSnap.exists()) prevStock = curBp
+                            val nextBp = if (mSnap != null && mSnap.exists()) nextStock else StockCalculator.roundQty(curBp + signedRev)
+                            tx.update(
+                                db.collection("business_products").document(prodId),
+                                mapOf(
+                                    "currentStock" to nextBp,
+                                    "updatedBy" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+
+                        tx.set(
+                            db.collection("stock_transactions").document(idem),
+                            mapOf(
+                                "idempotencyKey" to idem,
+                                "productId" to prodId,
+                                "productName" to firstItem.name.take(140),
+                                "sku" to firstItem.sku.take(50),
+                                "category" to (mSnap?.getString("category").orEmpty()),
+                                "supplierName" to (mSnap?.getString("supplierName").orEmpty()),
+                                "officeId" to cleanOffice,
+                                "transactionType" to StockTxnType.INVOICE_CANCEL_REVERSAL.name,
+                                "previousQty" to prevStock,
+                                "qtyAdded" to if (signedRev > 0.0) qty else 0.0,
+                                "qtyRemoved" to if (signedRev < 0.0) qty else 0.0,
+                                "newQty" to nextStock,
+                                "unitPrice" to firstItem.rate,
+                                "referenceNo" to doc.docNumber,
+                                "referenceDocId" to doc.id,
+                                "dateKey" to todayKey,
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.ifBlank { "Admin" },
+                                "remarks" to "Reversed ${doc.docNumber}: ${reason.trim().ifBlank { "Cancelled" }}",
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            db.collection("stock_movements").document(idem),
+                            mapOf(
+                                "productId" to prodId,
+                                "productName" to firstItem.name.take(120),
+                                "movementType" to "INVOICE_CANCEL_REVERSAL",
+                                "qtyDelta" to signedRev,
+                                "referenceNo" to "CANCEL:${doc.docNumber}",
+                                "officeId" to cleanOffice,
+                                "notes" to "Cancelled ${doc.docNumber}: ${reason.trim().ifBlank { "Reversed" }}",
+                                "createdBy" to uid,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

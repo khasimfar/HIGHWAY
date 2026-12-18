@@ -64,7 +64,8 @@ fun MainAppScaffold(
     viewModel: HighwayEyeViewModel,
     smartViewModel: SmartOperationsViewModel,
     billingIspViewModel: BillingAndIspViewModel,
-    initialDeepLinkRoute: String? = null
+    initialDeepLinkRoute: String? = null,
+    stockViewModel: StockViewModel? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -448,6 +449,7 @@ fun MainAppScaffold(
                         viewModel = viewModel,
                         smartViewModel = smartViewModel,
                         billingIspViewModel = billingIspViewModel,
+                        stockViewModel = stockViewModel,
                         initialDeepLinkRoute = initialDeepLinkRoute,
                         onSignOut = performSignOut,
                         onLocalFeedback = { msg ->
@@ -483,7 +485,8 @@ private fun AuthenticatedWorkspace(
     billingIspViewModel: BillingAndIspViewModel,
     initialDeepLinkRoute: String?,
     onSignOut: () -> Unit,
-    onLocalFeedback: (String) -> Unit
+    onLocalFeedback: (String) -> Unit,
+    stockViewModel: StockViewModel? = null
 ) {
     val context = LocalContext.current
     val isCustomerOnly = isCustomerServiceDeskOnly(profile.userRole)
@@ -526,6 +529,7 @@ private fun AuthenticatedWorkspace(
                 "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
                 "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
                 "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
+                "STOCK_MANAGEMENT" -> activeModule = AppModule.STOCK_MANAGEMENT
                 "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
                 "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
                 "CUSTOMER_QR_PORTAL" -> activeModule = AppModule.QR_ACCESS
@@ -773,6 +777,7 @@ private fun AuthenticatedWorkspace(
                         val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
                         if (module != null) {
                             when (module) {
+                                AppModule.STOCK_MANAGEMENT,
                                 AppModule.BARCODE_MATERIALS,
                                 AppModule.BARCODE_BILLING,
                                 AppModule.WHATSAPP_BUSINESS_TICKET,
@@ -796,7 +801,9 @@ private fun AuthenticatedWorkspace(
                                         onFeedback = onLocalFeedback,
                                         prefillQrData = pendingQrTicketPrefill,
                                         onClearPrefillQr = { pendingQrTicketPrefill = null },
-                                        onShowTicketOnMap = onShowTicketOnMap
+                                        onShowTicketOnMap = onShowTicketOnMap,
+                                        stockViewModel = stockViewModel,
+                                        onCloseModule = { activeModule = null }
                                     )
                                 AppModule.EMPLOYEES -> StaffManagementScreen(
                                     staffRegistry = staffRegistry,
@@ -950,35 +957,39 @@ private fun AuthenticatedWorkspace(
                             }
                         } else {
                             when (currentTab) {
-                                MainTab.OVERVIEW -> OverviewScreen(
-                                    profile = profile,
-                                    metrics = metrics,
-                                    attendance = attendance,
-                                    tickets = tickets,
-                                    onOpenModule = { activeModule = it },
-                                    onOpenMap = { currentTab = MainTab.MAP },
-                                    serviceTickets = serviceTickets,
-                                    onClaimServiceTicket = smartViewModel::claimAvailableTicket,
-                                    onClaimLegacyTicket = viewModel::claimTicket,
-                                    isSubmitting = isSubmitting,
-                                    companyName = companyConfig.companyName,
-                                    whatsappSupportPhone = companyConfig.whatsappSupportPhone,
-                                    onRaiseTicketFromQrPrefill = { data ->
-                                        pendingQrTicketPrefill = data
-                                        activeModule = AppModule.SERVICE_DESK
-                                    },
-                                    liveTelemetry = liveTelemetry,
-                                    speedAlertPolicy = speedAlertPolicy,
-                                    gpsDisabledAlerts = gpsDisabledAlerts,
-                                    speedAlerts = speedAlerts,
-                                    onRequestLocationPermission = requestLocationPerm,
-                                    onMarkAlertRead = smartViewModel::markNotificationRead,
-                                    onTrackEmployeeLocation = onTrackEmployeeLocation,
-                                    onNavigateRoute = navigateByRoute,
-                                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
-                                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
-                                    onFeedback = onLocalFeedback
-                                )
+                                MainTab.OVERVIEW -> {
+                                    val liveStockAlerts = stockViewModel?.activeAlerts?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    OverviewScreen(
+                                        profile = profile,
+                                        metrics = metrics,
+                                        attendance = attendance,
+                                        tickets = tickets,
+                                        onOpenModule = { activeModule = it },
+                                        onOpenMap = { currentTab = MainTab.MAP },
+                                        serviceTickets = serviceTickets,
+                                        onClaimServiceTicket = smartViewModel::claimAvailableTicket,
+                                        onClaimLegacyTicket = viewModel::claimTicket,
+                                        isSubmitting = isSubmitting,
+                                        companyName = companyConfig.companyName,
+                                        whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                                        onRaiseTicketFromQrPrefill = { data ->
+                                            pendingQrTicketPrefill = data
+                                            activeModule = AppModule.SERVICE_DESK
+                                        },
+                                        liveTelemetry = liveTelemetry,
+                                        speedAlertPolicy = speedAlertPolicy,
+                                        gpsDisabledAlerts = gpsDisabledAlerts,
+                                        speedAlerts = speedAlerts,
+                                        onRequestLocationPermission = requestLocationPerm,
+                                        onMarkAlertRead = smartViewModel::markNotificationRead,
+                                        onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                        onNavigateRoute = navigateByRoute,
+                                        standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                                        onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
+                                        onFeedback = onLocalFeedback,
+                                        stockAlerts = liveStockAlerts
+                                    )
+                                }
                                 MainTab.MAP -> FieldMapScreen(
                                     fiberCuts = fiberCuts,
                                     tickets = tickets,

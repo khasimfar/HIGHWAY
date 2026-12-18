@@ -858,6 +858,7 @@ class BillingAndIspViewModel(
         notes: String = "",
         companyPrefix: String = "HEN",
         creatorName: String = "",
+        officeId: String = "office_1",
         onSaved: (GstDocument) -> Unit = {}
     ) {
         val repo = barcodeRepo ?: return
@@ -885,7 +886,8 @@ class BillingAndIspViewModel(
                     linkedTicketId = linkedTicketId,
                     notes = notes,
                     companyPrefix = companyPrefix,
-                    creatorName = creatorName
+                    creatorName = creatorName,
+                    officeId = officeId
                 ).onSuccess { doc ->
                     _feedback.value = if (finalize) {
                         "Finalized ${doc.docNumber} (Total ₹${String.format(java.util.Locale.US, "%.2f", doc.grandTotal)})."
@@ -895,6 +897,36 @@ class BillingAndIspViewModel(
                     onSaved(doc)
                 }.onFailure { err ->
                     _feedback.value = err.message ?: "Failed to save bill."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun cancelGstBillAndReverseStock(
+        doc: GstDocument,
+        officeId: String = "office_1",
+        reason: String,
+        actorName: String,
+        onDone: () -> Unit = {}
+    ) {
+        val repo = barcodeRepo ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.cancelGstDocumentAndReverseStock(
+                    doc = doc,
+                    officeId = officeId,
+                    reason = reason,
+                    actorName = actorName
+                ).onSuccess {
+                    _feedback.value = "Cancelled ${doc.docNumber} and reversed stock movement."
+                    onDone()
+                }.onFailure { err ->
+                    _feedback.value = err.message ?: "Failed to cancel bill."
                 }
             } catch (e: CancellationException) {
                 throw e
