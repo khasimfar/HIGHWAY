@@ -173,4 +173,49 @@ class StockManagementTest {
         assertEquals(3.0, summary.todayStockOut, 0.001)
         assertEquals(1, summary.activeAlertsCount)
     }
+
+    @Test
+    fun safeMapperAndRounding_handleMalformedWebDocsAndNonFiniteNumbers() {
+        assertEquals(0.0, StockCalculator.roundQty(Double.NaN), 0.001)
+        assertEquals(0.0, StockCalculator.roundQty(Double.POSITIVE_INFINITY), 0.001)
+        assertEquals("0", StockCalculator.formatQty(Double.NaN))
+
+        val prod = com.example.data.StockSafeMapper.productFromMap(
+            id = "p_web_1",
+            data = mapOf(
+                "name" to "Patch Cord 2m",
+                "sku" to "PC-2M",
+                "purchasePrice" to "120.5",
+                "sellingPrice" to 200L,
+                "currentStock" to Double.NaN,
+                "officeId" to "office_2",
+                "shopBalances" to mapOf("office_1" to 4L, "office_2" to "7", "bad" to null),
+                "active" to "true",
+                "createdAt" to 1_700_000_000_000L
+            )
+        )
+        assertEquals("p_web_1", prod.id)
+        assertEquals(120.5, prod.purchasePrice, 0.001)
+        assertEquals(200.0, prod.sellingPrice, 0.001)
+        assertEquals(0.0, prod.currentStock, 0.001)
+        assertEquals("office_2", prod.defaultOfficeId)
+        assertEquals(4.0, prod.shopBalances["office_1"] ?: 0.0, 0.001)
+        assertEquals(7.0, prod.shopBalances["office_2"] ?: 0.0, 0.001)
+        assertEquals(0.0, prod.shopBalances["bad"] ?: 0.0, 0.001)
+        assertTrue(prod.active)
+        assertTrue(prod.createdAt != null)
+
+        val txn = com.example.data.StockSafeMapper.transactionFromMap(
+            id = "t_bad_1",
+            data = mapOf(
+                "productName" to "Patch Cord",
+                "qtyAdded" to "3",
+                "qtyRemoved" to null,
+                "createdAt" to "not-a-timestamp"
+            )
+        )
+        assertEquals(3.0, txn.qtyAdded, 0.001)
+        assertEquals(0.0, txn.qtyRemoved, 0.001)
+        assertNull(txn.createdAt)
+    }
 }

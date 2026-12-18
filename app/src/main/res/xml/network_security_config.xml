@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Deny cleartext by default for all cloud/internet hosts -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!--
+      Android's network_security_config XML does not support CIDR subnet wildcards
+      (e.g., 192.168.0.0/16 or 10.0.0.0/8). Only specific local hostnames/domains
+      such as "localhost" and ".local" mDNS camera names are permitted below.
+      Raw HTTP ONVIF/ISAPI/CGI calls to LAN IPv4 camera addresses are validated at
+      runtime in NetworkSafetyValidator to allow ONLY private/link-local RFC1918
+      addresses inside the technician's approved subnet. For cameras requiring plain
+      HTTP on Android 9+, use HTTPS where supported or explicit device IP entries.
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="true">local</domain>
+    </domain-config>
+</network-security-config>

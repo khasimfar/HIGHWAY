@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -90,6 +91,7 @@ data class StockProduct(
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
+    @get:Exclude
     val computedAvailable: Double
         get() = StockCalculator.calculateAvailableStock(
             openingStock = openingStock,
@@ -106,9 +108,13 @@ data class StockProduct(
         return shopBalances[officeId] ?: if (defaultOfficeId == officeId) currentStock else 0.0
     }
 
+    @get:Exclude
     val isOutOfStock: Boolean get() = currentStock <= 0.0
+    @get:Exclude
     val isLowStock: Boolean get() = currentStock > 0.0 && minStockAlert > 0.0 && currentStock <= minStockAlert
+    @get:Exclude
     val purchaseValue: Double get() = StockCalculator.roundQty(currentStock.coerceAtLeast(0.0) * purchasePrice)
+    @get:Exclude
     val sellingValue: Double get() = StockCalculator.roundQty(currentStock.coerceAtLeast(0.0) * sellingPrice)
 }
 
@@ -242,7 +248,12 @@ data class GstStockAction(
 )
 
 object StockCalculator {
-    fun roundQty(value: Double): Double = (value * 1000.0).roundToLong() / 1000.0
+    fun roundQty(value: Double): Double {
+        if (!value.isFinite()) return 0.0
+        val scaled = value * 1000.0
+        if (!scaled.isFinite()) return 0.0
+        return scaled.roundToLong() / 1000.0
+    }
 
     fun formatQty(value: Double): String {
         val rounded = roundQty(value)

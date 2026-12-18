@@ -76,7 +76,9 @@ enum class AppModule(
     LEAVES("Leave Requests", "Casual & sick leave", Icons.Default.EventBusy, "module_leaves"),
     QR_ACCESS("QR Access Pass", "Customer verification", Icons.Default.QrCode2, "module_qr"),
     OFFLINE_MAPS("Offline Maps", "Download OSM areas & manage storage", Icons.Default.CloudDownload, "module_offline_maps"),
-    DOMAIN_APK_ACCESS("Domain & APK Portal", "Access via tickets.anamnetworks.com & share APK", Icons.Default.Language, "module_domain_apk_access")
+    DOMAIN_APK_ACCESS("Domain & APK Portal", "Access via tickets.anamnetworks.com & share APK", Icons.Default.Language, "module_domain_apk_access"),
+    CAMERA_SCANNER("IP Camera Scanner", "LAN scan, ONVIF, RTSP & NVR channels", Icons.Default.Videocam, "module_camera_scanner"),
+    REMOTE_SUPPORT("Chrome Remote Support", "Chrome & Remote Desktop staff help", Icons.Default.DesktopWindows, "module_remote_support")
 }
 
 @Composable
@@ -112,6 +114,8 @@ fun OverviewScreen(
     val role = profile.userRole
     val availableModules = when (role) {
         UserRole.ADMIN -> listOf(
+            AppModule.CAMERA_SCANNER,
+            AppModule.REMOTE_SUPPORT,
             AppModule.STOCK_MANAGEMENT,
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,
@@ -137,6 +141,8 @@ fun OverviewScreen(
             AppModule.DOMAIN_APK_ACCESS
         )
         UserRole.STAFF -> listOf(
+            AppModule.CAMERA_SCANNER,
+            AppModule.REMOTE_SUPPORT,
             AppModule.STOCK_MANAGEMENT,
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,

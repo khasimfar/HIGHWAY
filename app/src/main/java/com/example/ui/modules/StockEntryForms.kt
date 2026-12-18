@@ -10,8 +10,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,7 +80,7 @@ private fun encodePickedPhotoThumbnail(context: android.content.Context, uri: Ur
     }.getOrDefault("")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StockAddEditItemForm(
     existing: StockProduct?,
@@ -229,7 +227,7 @@ fun StockAddEditItemForm(
                     }
 
                     if (categories.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                             categories.take(8).forEach { cat ->
                                 FilterChip(
                                     selected = category.equals(cat.name, ignoreCase = true),
@@ -316,7 +314,7 @@ fun StockAddEditItemForm(
                     }
 
                     Text("Unit", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                         StockUnits.ALL.forEach { u ->
                             FilterChip(
                                 selected = unit == u,
@@ -334,7 +332,7 @@ fun StockAddEditItemForm(
                         modifier = Modifier.fillMaxWidth().testTag("stock_item_supplier_input")
                     )
                     if (suppliers.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                             suppliers.take(6).forEach { sup ->
                                 FilterChip(
                                     selected = supplier.equals(sup.name, ignoreCase = true),
@@ -346,7 +344,7 @@ fun StockAddEditItemForm(
                     }
 
                     Text("Shop Location", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StockWrapRow(horizontalSpacing = 8.dp, verticalSpacing = 4.dp) {
                         StockDefaultShops.SHOPS.forEach { (id, label) ->
                             FilterChip(
                                 selected = officeId == id,
@@ -454,7 +452,7 @@ fun StockAddEditItemForm(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StockTransactionEntryForm(
     modeTitle: String,
@@ -512,7 +510,7 @@ fun StockTransactionEntryForm(
                             label = { Text("Select Item *") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productMenuOpen) },
                             modifier = Modifier
-                                .menuAnchor()
+                                .menuAnchor(androidx.compose.material3.MenuAnchorType.PrimaryNotEditable)
                                 .fillMaxWidth()
                                 .testTag("stock_txn_product_dropdown")
                         )
@@ -535,7 +533,7 @@ fun StockTransactionEntryForm(
 
                     if (allowedTypes.size > 1) {
                         Text("Transaction Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                             allowedTypes.forEach { t ->
                                 FilterChip(
                                     selected = txnType == t,
@@ -547,7 +545,7 @@ fun StockTransactionEntryForm(
                     }
 
                     Text("Shop Location", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StockWrapRow(horizontalSpacing = 8.dp, verticalSpacing = 4.dp) {
                         StockDefaultShops.SHOPS.forEach { (id, label) ->
                             FilterChip(
                                 selected = officeId == id,

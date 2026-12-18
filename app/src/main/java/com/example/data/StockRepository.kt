@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -11,6 +13,161 @@ import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 /**
+ * Pure defensive mappers preventing uncaught RuntimeExceptions inside Firestore
+ * snapshot listeners when documents come from Web/Cloud Functions or legacy schemas.
+ */
+object StockSafeMapper {
+    fun safeDouble(value: Any?, default: Double = 0.0): Double {
+        val parsed = when (value) {
+            is Number -> value.toDouble()
+            is String -> value.trim().toDoubleOrNull()
+            else -> null
+        }
+        return if (parsed != null && parsed.isFinite()) parsed else default
+    }
+
+    fun safeString(value: Any?, default: String = ""): String = when (value) {
+        is String -> value
+        null -> default
+        else -> value.toString()
+    }
+
+    fun safeBoolean(value: Any?, default: Boolean = false): Boolean = when (value) {
+        is Boolean -> value
+        is String -> value.equals("true", ignoreCase = true)
+        is Number -> value.toInt() != 0
+        else -> default
+    }
+
+    fun safeTimestamp(value: Any?): Timestamp? = when (value) {
+        is Timestamp -> value
+        is java.util.Date -> Timestamp(value)
+        is Number -> {
+            val ms = value.toLong()
+            if (ms > 0L) Timestamp(ms / 1000L, ((ms % 1000L) * 1_000_000L).toInt()) else null
+        }
+        else -> null
+    }
+
+    fun safeDoubleMap(value: Any?): Map<String, Double> {
+        val raw = value as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, Double>(raw.size)
+        for ((k, v) in raw) {
+            val key = k?.toString()?.trim().orEmpty()
+            if (key.isNotBlank()) {
+                out[key] = safeDouble(v, 0.0)
+            }
+        }
+        return out
+    }
+
+    fun productFromMap(id: String, data: Map<String, Any?>): StockProduct = StockProduct(
+        id = id,
+        name = safeString(data["name"]),
+        sku = safeString(data["sku"]),
+        barcode = safeString(data["barcode"]),
+        hsnCode = safeString(data["hsnCode"]),
+        category = safeString(data["category"]),
+        brand = safeString(data["brand"]),
+        purchasePrice = safeDouble(data["purchasePrice"]),
+        sellingPrice = safeDouble(data["sellingPrice"]),
+        wholesalePrice = safeDouble(data["wholesalePrice"]),
+        gstRatePercent = safeDouble(data["gstRatePercent"], 18.0),
+        openingStock = safeDouble(data["openingStock"]),
+        purchasedStock = safeDouble(data["purchasedStock"]),
+        salesReturnStock = safeDouble(data["salesReturnStock"]),
+        soldStock = safeDouble(data["soldStock"]),
+        damagedStock = safeDouble(data["damagedStock"]),
+        supplierReturnStock = safeDouble(data["supplierReturnStock"]),
+        adjustmentDelta = safeDouble(data["adjustmentDelta"]),
+        currentStock = safeDouble(data["currentStock"]),
+        minStockAlert = safeDouble(data["minStockAlert"], 5.0),
+        supplierId = safeString(data["supplierId"]),
+        supplierName = safeString(data["supplierName"]),
+        unit = safeString(data["unit"], "Piece").ifBlank { "Piece" },
+        purchaseDate = safeString(data["purchaseDate"]),
+        photoUri = safeString(data["photoUri"]),
+        defaultOfficeId = safeString(data["defaultOfficeId"])
+            .ifBlank { safeString(data["officeId"], "office_1") }
+            .ifBlank { "office_1" },
+        shopBalances = safeDoubleMap(data["shopBalances"]),
+        allowNegativeStock = safeBoolean(data["allowNegativeStock"], false),
+        active = safeBoolean(data["active"], true),
+        createdBy = safeString(data["createdBy"]),
+        updatedBy = safeString(data["updatedBy"]),
+        createdAt = safeTimestamp(data["createdAt"]),
+        updatedAt = safeTimestamp(data["updatedAt"])
+    )
+
+    fun transactionFromMap(id: String, data: Map<String, Any?>): StockTransaction = StockTransaction(
+        id = id,
+        idempotencyKey = safeString(data["idempotencyKey"]),
+        productId = safeString(data["productId"]),
+        productName = safeString(data["productName"]),
+        sku = safeString(data["sku"]),
+        category = safeString(data["category"]),
+        supplierName = safeString(data["supplierName"]),
+        officeId = safeString(data["officeId"], "office_1").ifBlank { "office_1" },
+        transactionType = safeString(data["transactionType"], "OPENING").ifBlank { "OPENING" },
+        previousQty = safeDouble(data["previousQty"]),
+        qtyAdded = safeDouble(data["qtyAdded"]),
+        qtyRemoved = safeDouble(data["qtyRemoved"]),
+        newQty = safeDouble(data["newQty"]),
+        unitPrice = safeDouble(data["unitPrice"]),
+        referenceNo = safeString(data["referenceNo"]),
+        referenceDocId = safeString(data["referenceDocId"]),
+        dateKey = safeString(data["dateKey"]),
+        performedByUid = safeString(data["performedByUid"]),
+        performedByName = safeString(data["performedByName"]),
+        remarks = safeString(data["remarks"]),
+        createdAt = safeTimestamp(data["createdAt"])
+    )
+
+    fun categoryFromMap(id: String, data: Map<String, Any?>): StockCategory = StockCategory(
+        id = id,
+        name = safeString(data["name"]),
+        description = safeString(data["description"]),
+        active = safeBoolean(data["active"], true),
+        updatedBy = safeString(data["updatedBy"]),
+        createdAt = safeTimestamp(data["createdAt"]),
+        updatedAt = safeTimestamp(data["updatedAt"])
+    )
+
+    fun supplierFromMap(id: String, data: Map<String, Any?>): SupplierRecord = SupplierRecord(
+        id = id,
+        name = safeString(data["name"]),
+        contactPerson = safeString(data["contactPerson"]),
+        phone = safeString(data["phone"]),
+        email = safeString(data["email"]),
+        address = safeString(data["address"]),
+        gstin = safeString(data["gstin"]),
+        active = safeBoolean(data["active"], true),
+        updatedBy = safeString(data["updatedBy"]),
+        createdAt = safeTimestamp(data["createdAt"]),
+        updatedAt = safeTimestamp(data["updatedAt"])
+    )
+
+    fun alertFromMap(id: String, data: Map<String, Any?>): StockAlert = StockAlert(
+        id = id,
+        productId = safeString(data["productId"]),
+        productName = safeString(data["productName"]),
+        sku = safeString(data["sku"]),
+        officeId = safeString(data["officeId"], "office_1").ifBlank { "office_1" },
+        alertType = safeString(data["alertType"], "LOW_STOCK").ifBlank { "LOW_STOCK" },
+        severity = safeString(data["severity"], "WARNING").ifBlank { "WARNING" },
+        currentStock = safeDouble(data["currentStock"]),
+        minStockAlert = safeDouble(data["minStockAlert"]),
+        message = safeString(data["message"]),
+        status = safeString(data["status"], "ACTIVE").ifBlank { "ACTIVE" },
+        triggeredByUid = safeString(data["triggeredByUid"]),
+        triggeredByName = safeString(data["triggeredByName"]),
+        acknowledgedBy = safeString(data["acknowledgedBy"]),
+        createdAt = safeTimestamp(data["createdAt"]),
+        updatedAt = safeTimestamp(data["updatedAt"])
+    )
+}
+
+/**
  * Repository for the complete Stock Management System.
  * Uses Firestore transactions with deterministic idempotency keys,
  * preserves immutable stock_transactions ledger, supports multi-location
@@ -18,74 +175,60 @@ import java.util.UUID
  */
 class StockRepository(private val db: FirebaseFirestore) {
 
-    fun observeProducts(): Flow<List<StockProduct>> = callbackFlow {
-        val reg = db.collection("products")
-            .orderBy("name", Query.Direction.ASCENDING)
-            .addSnapshotListener { snap, err ->
+    private fun <T> observeSafeList(
+        query: Query,
+        mapper: (id: String, data: Map<String, Any?>) -> T
+    ): Flow<List<T>> = callbackFlow {
+        val reg = try {
+            query.addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snap?.documents?.mapNotNull { it.toObject(StockProduct::class.java) }.orEmpty()
+                val list = runCatching {
+                    snap?.documents?.mapNotNull { doc ->
+                        val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: return@mapNotNull null
+                        runCatching { mapper(doc.id, data) }.getOrNull()
+                    }.orEmpty()
+                }.getOrDefault(emptyList())
                 trySend(list)
             }
-        awaitClose { reg.remove() }
+        } catch (_: Exception) {
+            trySend(emptyList())
+            null
+        }
+        awaitClose { reg?.remove() }
     }
 
-    fun observeTransactions(limit: Long = 300): Flow<List<StockTransaction>> = callbackFlow {
-        val reg = db.collection("stock_transactions")
+    fun observeProducts(): Flow<List<StockProduct>> = observeSafeList(
+        query = db.collection("products").orderBy("name", Query.Direction.ASCENDING),
+        mapper = StockSafeMapper::productFromMap
+    )
+
+    fun observeTransactions(limit: Long = 300): Flow<List<StockTransaction>> = observeSafeList(
+        query = db.collection("stock_transactions")
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(limit)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                val list = snap?.documents?.mapNotNull { it.toObject(StockTransaction::class.java) }.orEmpty()
-                trySend(list)
-            }
-        awaitClose { reg.remove() }
-    }
+            .limit(limit),
+        mapper = StockSafeMapper::transactionFromMap
+    )
 
-    fun observeCategories(): Flow<List<StockCategory>> = callbackFlow {
-        val reg = db.collection("stock_categories")
-            .orderBy("name", Query.Direction.ASCENDING)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                trySend(snap?.documents?.mapNotNull { it.toObject(StockCategory::class.java) }.orEmpty())
-            }
-        awaitClose { reg.remove() }
-    }
+    fun observeCategories(): Flow<List<StockCategory>> = observeSafeList(
+        query = db.collection("stock_categories").orderBy("name", Query.Direction.ASCENDING),
+        mapper = StockSafeMapper::categoryFromMap
+    )
 
-    fun observeSuppliers(): Flow<List<SupplierRecord>> = callbackFlow {
-        val reg = db.collection("suppliers")
-            .orderBy("name", Query.Direction.ASCENDING)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                trySend(snap?.documents?.mapNotNull { it.toObject(SupplierRecord::class.java) }.orEmpty())
-            }
-        awaitClose { reg.remove() }
-    }
+    fun observeSuppliers(): Flow<List<SupplierRecord>> = observeSafeList(
+        query = db.collection("suppliers").orderBy("name", Query.Direction.ASCENDING),
+        mapper = StockSafeMapper::supplierFromMap
+    )
 
-    fun observeAlerts(): Flow<List<StockAlert>> = callbackFlow {
-        val reg = db.collection("stock_alerts")
+    fun observeAlerts(): Flow<List<StockAlert>> = observeSafeList(
+        query = db.collection("stock_alerts")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
-            .limit(120)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                trySend(snap?.documents?.mapNotNull { it.toObject(StockAlert::class.java) }.orEmpty())
-            }
-        awaitClose { reg.remove() }
-    }
+            .limit(120),
+        mapper = StockSafeMapper::alertFromMap
+    )
 
     suspend fun addNewProduct(
         name: String,
@@ -307,13 +450,13 @@ class StockRepository(private val db: FirebaseFirestore) {
             require(snap.exists()) { "Product not found." }
             val bpSnap = tx.get(bpRef)
 
-            val prevOpening = snap.getDouble("openingStock") ?: 0.0
-            val prevPurchased = snap.getDouble("purchasedStock") ?: 0.0
-            val prevSalesRet = snap.getDouble("salesReturnStock") ?: 0.0
-            val prevSold = snap.getDouble("soldStock") ?: 0.0
-            val prevDamaged = snap.getDouble("damagedStock") ?: 0.0
-            val prevSuppRet = snap.getDouble("supplierReturnStock") ?: 0.0
-            val prevAdj = snap.getDouble("adjustmentDelta") ?: 0.0
+            val prevOpening = StockSafeMapper.safeDouble(snap.get("openingStock"))
+            val prevPurchased = StockSafeMapper.safeDouble(snap.get("purchasedStock"))
+            val prevSalesRet = StockSafeMapper.safeDouble(snap.get("salesReturnStock"))
+            val prevSold = StockSafeMapper.safeDouble(snap.get("soldStock"))
+            val prevDamaged = StockSafeMapper.safeDouble(snap.get("damagedStock"))
+            val prevSuppRet = StockSafeMapper.safeDouble(snap.get("supplierReturnStock"))
+            val prevAdj = StockSafeMapper.safeDouble(snap.get("adjustmentDelta"))
             val prevGlobal = StockCalculator.calculateAvailableStock(
                 prevOpening, prevPurchased, prevSalesRet, prevSold, prevDamaged, prevSuppRet, prevAdj
             )
@@ -327,10 +470,7 @@ class StockRepository(private val db: FirebaseFirestore) {
                 throw IllegalStateException("Stock cannot go below zero (Available: $prevGlobal).")
             }
 
-            @Suppress("UNCHECKED_CAST")
-            val balances = ((snap.get("shopBalances") as? Map<String, Number>) ?: emptyMap())
-                .mapValues { it.value.toDouble() }
-                .toMutableMap()
+            val balances = StockSafeMapper.safeDoubleMap(snap.get("shopBalances")).toMutableMap()
             balances[cleanOffice] = StockCalculator.roundQty((balances[cleanOffice] ?: 0.0) + delta)
 
             val ts = FieldValue.serverTimestamp()
@@ -526,20 +666,20 @@ class StockRepository(private val db: FirebaseFirestore) {
             require(snap.exists()) { "Product not found in Stock Management." }
             val bpSnap = tx.get(bpRef)
 
-            var opening = snap.getDouble("openingStock") ?: 0.0
-            var purchased = snap.getDouble("purchasedStock") ?: 0.0
-            var salesRet = snap.getDouble("salesReturnStock") ?: 0.0
-            var sold = snap.getDouble("soldStock") ?: 0.0
-            var damaged = snap.getDouble("damagedStock") ?: 0.0
-            var suppRet = snap.getDouble("supplierReturnStock") ?: 0.0
-            var adj = snap.getDouble("adjustmentDelta") ?: 0.0
-            val allowNeg = snap.getBoolean("allowNegativeStock") ?: false
-            val minAlert = snap.getDouble("minStockAlert") ?: 0.0
-            val name = snap.getString("name").orEmpty()
-            val sku = snap.getString("sku").orEmpty()
-            val category = snap.getString("category").orEmpty()
-            val unit = snap.getString("unit").orEmpty().ifBlank { "Piece" }
-            val supplier = supplierNameOverride.ifBlank { snap.getString("supplierName").orEmpty() }
+            var opening = StockSafeMapper.safeDouble(snap.get("openingStock"))
+            var purchased = StockSafeMapper.safeDouble(snap.get("purchasedStock"))
+            var salesRet = StockSafeMapper.safeDouble(snap.get("salesReturnStock"))
+            var sold = StockSafeMapper.safeDouble(snap.get("soldStock"))
+            var damaged = StockSafeMapper.safeDouble(snap.get("damagedStock"))
+            var suppRet = StockSafeMapper.safeDouble(snap.get("supplierReturnStock"))
+            var adj = StockSafeMapper.safeDouble(snap.get("adjustmentDelta"))
+            val allowNeg = StockSafeMapper.safeBoolean(snap.get("allowNegativeStock"), false)
+            val minAlert = StockSafeMapper.safeDouble(snap.get("minStockAlert"))
+            val name = StockSafeMapper.safeString(snap.get("name"))
+            val sku = StockSafeMapper.safeString(snap.get("sku"))
+            val category = StockSafeMapper.safeString(snap.get("category"))
+            val unit = StockSafeMapper.safeString(snap.get("unit"), "Piece").ifBlank { "Piece" }
+            val supplier = supplierNameOverride.ifBlank { StockSafeMapper.safeString(snap.get("supplierName")) }
 
             val prevGlobal = StockCalculator.calculateAvailableStock(
                 opening, purchased, salesRet, sold, damaged, suppRet, adj
@@ -569,10 +709,7 @@ class StockRepository(private val db: FirebaseFirestore) {
                 throw IllegalStateException("Insufficient stock for $name (Available: ${StockCalculator.formatQty(prevGlobal)} $unit).")
             }
 
-            @Suppress("UNCHECKED_CAST")
-            val balances = ((snap.get("shopBalances") as? Map<String, Number>) ?: emptyMap())
-                .mapValues { it.value.toDouble() }
-                .toMutableMap()
+            val balances = StockSafeMapper.safeDoubleMap(snap.get("shopBalances")).toMutableMap()
             balances[cleanOffice] = StockCalculator.roundQty((balances[cleanOffice] ?: 0.0) + delta)
 
             val ts = FieldValue.serverTimestamp()

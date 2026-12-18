@@ -3,8 +3,6 @@ package com.example.ui.modules
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
@@ -52,7 +50,6 @@ import com.example.data.StockTransaction
 import java.util.Calendar
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StockDailyReportScreen(
     products: List<StockProduct>,
@@ -148,7 +145,7 @@ fun StockDailyReportScreen(
                     )
 
                     Text("Category Filter", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                         categories.take(10).forEach { cat ->
                             FilterChip(
                                 selected = selectedCategory == cat,
@@ -161,7 +158,7 @@ fun StockDailyReportScreen(
 
                     if (suppliers.size > 1) {
                         Text("Supplier Filter", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StockWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 4.dp) {
                             suppliers.take(8).forEach { sup ->
                                 FilterChip(
                                     selected = selectedSupplier == sup,
@@ -173,7 +170,7 @@ fun StockDailyReportScreen(
                         }
                     }
 
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StockWrapRow(horizontalSpacing = 8.dp, verticalSpacing = 8.dp) {
                         Button(
                             onClick = {
                                 StockReportExporter.exportDailyReportPdf(context, selectedDate, officeLabel, rows)
@@ -242,7 +239,7 @@ fun StockDailyReportScreen(
                 }
             }
         } else {
-            items(rows, key = { it.id }) { r ->
+            itemsIndexed(rows, key = { idx, it -> "${it.id.ifBlank { "row" }}_$idx" }) { _, r ->
                 val badgeBg = when {
                     r.isOutOfStock -> MaterialTheme.colorScheme.errorContainer
                     r.isLowStock -> MaterialTheme.colorScheme.tertiaryContainer
@@ -279,7 +276,7 @@ fun StockDailyReportScreen(
                             }
                         }
 
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StockWrapRow(horizontalSpacing = 10.dp, verticalSpacing = 4.dp) {
                             Text("Open: ${StockCalculator.formatQty(r.openingStock)}", style = MaterialTheme.typography.bodySmall)
                             Text("In: +${StockCalculator.formatQty(r.purchasedQty)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                             Text("Sold: -${StockCalculator.formatQty(r.soldQty)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

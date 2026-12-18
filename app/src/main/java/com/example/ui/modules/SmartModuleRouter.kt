@@ -1,9 +1,14 @@
 package com.example.ui.modules
 
+import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.camscanner.ui.CameraScannerScreen
+import com.example.camscanner.ui.CameraScannerViewModel
 import com.example.data.*
 import com.example.ui.dashboard.BillingAndIspViewModel
 import com.example.ui.dashboard.SmartOperationsViewModel
@@ -87,6 +92,24 @@ fun SmartModuleRouter(
     val hasActiveCheckIn = attendance.any { it.userId == profile.userId && it.status == "CHECKED_IN" }
 
     when (module) {
+        AppModule.CAMERA_SCANNER -> {
+            val app = context.applicationContext as Application
+            val camVm: CameraScannerViewModel = viewModel(
+                factory = ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+            )
+            CameraScannerScreen(
+                viewModel = camVm,
+                onExitModule = onCloseModule,
+                onFeedback = onFeedback
+            )
+        }
+        AppModule.REMOTE_SUPPORT -> {
+            ChromeRemoteSupportScreen(
+                profile = profile,
+                whatsappSupportPhone = companyConfig.whatsappSupportPhone,
+                onFeedback = onFeedback
+            )
+        }
         AppModule.STOCK_MANAGEMENT -> {
             if (stockViewModel != null) {
                 StockManagementScreen(

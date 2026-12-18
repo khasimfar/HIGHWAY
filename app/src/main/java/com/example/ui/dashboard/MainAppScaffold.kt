@@ -530,6 +530,8 @@ private fun AuthenticatedWorkspace(
                 "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
                 "BARCODE_BILLING" -> activeModule = AppModule.BARCODE_BILLING
                 "STOCK_MANAGEMENT" -> activeModule = AppModule.STOCK_MANAGEMENT
+                "CAMERA_SCANNER" -> activeModule = AppModule.CAMERA_SCANNER
+                "REMOTE_SUPPORT" -> activeModule = AppModule.REMOTE_SUPPORT
                 "LOCAL_NETWORK" -> activeModule = AppModule.LOCAL_NETWORK
                 "DOMAIN_APK_ACCESS" -> activeModule = AppModule.DOMAIN_APK_ACCESS
                 "CUSTOMER_QR_PORTAL" -> activeModule = AppModule.QR_ACCESS
@@ -777,6 +779,8 @@ private fun AuthenticatedWorkspace(
                         val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
                         if (module != null) {
                             when (module) {
+                                AppModule.CAMERA_SCANNER,
+                                AppModule.REMOTE_SUPPORT,
                                 AppModule.STOCK_MANAGEMENT,
                                 AppModule.BARCODE_MATERIALS,
                                 AppModule.BARCODE_BILLING,

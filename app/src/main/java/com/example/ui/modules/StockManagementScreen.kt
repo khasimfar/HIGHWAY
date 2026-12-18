@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,7 +71,6 @@ import com.example.ui.dashboard.StockViewModel
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StockManagementScreen(
     stockViewModel: StockViewModel,
@@ -422,7 +421,6 @@ fun StockManagementScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StockDashboardContent(
     summary: StockDashboardSummary,
@@ -469,7 +467,7 @@ private fun StockDashboardContent(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Quick Actions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StockWrapRow(horizontalSpacing = 8.dp, verticalSpacing = 8.dp) {
                         if (isAdmin) {
                             AssistChip(onClick = { onNavigate(StockSubScreen.ADD_ITEM) }, label = { Text("Add Item") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(16.dp)) })
                             AssistChip(onClick = { onNavigate(StockSubScreen.PURCHASE_ENTRY) }, label = { Text("Purchase Entry") }, leadingIcon = { Icon(Icons.Default.ShoppingCart, null, Modifier.size(16.dp)) })
@@ -506,7 +504,7 @@ private fun StockDashboardContent(
                 }
             }
         } else {
-            items(alerts.take(25), key = { it.id }) { alert ->
+            itemsIndexed(alerts.take(25), key = { idx, it -> "${it.id.ifBlank { "alert" }}_$idx" }) { _, alert ->
                 val bg = when (alert.severity) {
                     "CRITICAL" -> MaterialTheme.colorScheme.errorContainer
                     "WARNING" -> MaterialTheme.colorScheme.tertiaryContainer
@@ -617,7 +615,7 @@ private fun StockListContent(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { p ->
+            itemsIndexed(filtered, key = { idx, it -> "${it.id.ifBlank { "prod" }}_$idx" }) { _, p ->
                 val bal = p.balanceAt(officeFilter)
                 val out = bal <= 0.0
                 val low = !out && p.minStockAlert > 0.0 && bal <= p.minStockAlert
@@ -722,7 +720,7 @@ private fun StockLedgerContent(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { t ->
+            itemsIndexed(filtered, key = { idx, it -> "${it.id.ifBlank { "txn" }}_$idx" }) { _, t ->
                 val added = t.qtyAdded > 0.0
                 val removed = t.qtyRemoved > 0.0
                 Card(
@@ -768,3 +766,72 @@ private fun StockLedgerContent(
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
+
+/**
+ * Binary-safe wrapping row built on core Compose Layout.
+ * Avoids FlowRow NoSuchMethodError caused by mismatched transitive foundation-layout versions.
+ */
+@Composable
+internal fun StockWrapRow(
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 8.dp,
+    verticalSpacing: Dp = 4.dp,
+    content: @Composable () -> Unit
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val hGap = horizontalSpacing.roundToPx()
+        val vGap = verticalSpacing.roundToPx()
+        val maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+
+        val rows = mutableListOf<MutableList<Pair<androidx.compose.ui.layout.Placeable, Int>>>()
+        var currentRow = mutableListOf<Pair<androidx.compose.ui.layout.Placeable, Int>>()
+        var rowWidth = 0
+        var rowHeight = 0
+        var totalHeight = 0
+        var widestRow = 0
+        val rowHeights = mutableListOf<Int>()
+
+        measurables.forEach { measurable ->
+            val placeable = measurable.measure(childConstraints)
+            val neededWidth = if (currentRow.isEmpty()) placeable.width else rowWidth + hGap + placeable.width
+            if (currentRow.isNotEmpty() && neededWidth > maxWidth) {
+                rows.add(currentRow)
+                rowHeights.add(rowHeight)
+                widestRow = maxOf(widestRow, rowWidth)
+                totalHeight += rowHeight + vGap
+                currentRow = mutableListOf()
+                rowWidth = 0
+                rowHeight = 0
+            }
+            val x = if (currentRow.isEmpty()) 0 else rowWidth + hGap
+            currentRow.add(placeable to x)
+            rowWidth = x + placeable.width
+            rowHeight = maxOf(rowHeight, placeable.height)
+        }
+        if (currentRow.isNotEmpty()) {
+            rows.add(currentRow)
+            rowHeights.add(rowHeight)
+            widestRow = maxOf(widestRow, rowWidth)
+            totalHeight += rowHeight
+        }
+
+        val layoutWidth = if (constraints.hasBoundedWidth) {
+            widestRow.coerceIn(constraints.minWidth, constraints.maxWidth)
+        } else {
+            widestRow.coerceAtLeast(constraints.minWidth)
+        }
+        val layoutHeight = totalHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+
+        layout(layoutWidth, layoutHeight) {
+            var y = 0
+            rows.forEachIndexed { idx, row ->
+                row.forEach { (placeable, x) ->
+                    placeable.placeRelative(x, y)
+                }
+                y += rowHeights[idx] + vGap
+            }
+        }
+    }
+}
+
