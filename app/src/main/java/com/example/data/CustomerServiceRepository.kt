@@ -22,7 +22,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 class CustomerServiceRepository(
@@ -48,7 +50,7 @@ class CustomerServiceRepository(
     fun observeServiceTickets(role: UserRole): Flow<List<CustomerServiceTicket>> = flow {
         val uid = requireUid()
         when (role) {
-            UserRole.ADMIN -> {
+            UserRole.ADMIN, UserRole.ACCOUNTS -> {
                 emitAll(
                     db.collection("service_tickets").snapshots().map { snap ->
                         snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -74,9 +76,7 @@ class CustomerServiceRepository(
                     .guardErrors(uid, OperationType.LIST, "service_tickets")
                 emitAll(
                     combine(mineFlow, poolFlow) { mine, pool ->
-                        (mine + pool)
-                            .distinctBy { it.id }
-                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        TicketScheduling.sortTicketsByVisitTime((mine + pool).distinctBy { it.id })
                     }
                 )
             }
@@ -111,7 +111,7 @@ class CustomerServiceRepository(
         val uid = requireUid()
         val query = when (role) {
             UserRole.ADMIN -> db.collection("ai_call_logs")
-            UserRole.STAFF -> db.collection("ai_call_logs").whereEqualTo("createdBy", uid)
+            UserRole.STAFF, UserRole.ACCOUNTS -> db.collection("ai_call_logs").whereEqualTo("createdBy", uid)
             UserRole.CUSTOMER -> db.collection("ai_call_logs").whereEqualTo("customerUid", uid)
         }
         emitAll(
@@ -126,7 +126,7 @@ class CustomerServiceRepository(
         val uid = requireUid()
         val query = when (role) {
             UserRole.ADMIN -> db.collection("customer_feedback")
-            UserRole.STAFF -> db.collection("customer_feedback").whereEqualTo("assignedStaffUid", uid)
+            UserRole.STAFF, UserRole.ACCOUNTS -> db.collection("customer_feedback").whereEqualTo("assignedStaffUid", uid)
             UserRole.CUSTOMER -> db.collection("customer_feedback").whereEqualTo("customerUid", uid)
         }
         emitAll(
@@ -204,7 +204,15 @@ class CustomerServiceRepository(
         longitude: Double,
         preferredAppointmentTime: String,
         aiCallConsent: Boolean,
-        priority: String = TicketPriority.MEDIUM.value
+        priority: String = TicketPriority.MEDIUM.value,
+        preferredSlot: String = "",
+        assignedTechnician: UserProfile? = null,
+        scheduledStartUtc: String = "",
+        scheduledEndUtc: String = "",
+        freeServiceApplied: Boolean = false,
+        freeServiceNumber: Int = 0,
+        freeServicesRemainingAfter: Int = 0,
+        installationDateIso: String = ""
     ): Result<String> {
         var path = "service_tickets"
         return try {
@@ -224,6 +232,65 @@ class CustomerServiceRepository(
             val docRef = db.collection("service_tickets").document()
             path = docRef.path
 
+            val cleanStartUtc = scheduledStartUtc.trim().take(40)
+            val cleanEndUtc = scheduledEndUtc.trim().take(40)
+            val resolvedSlot = preferredSlot.trim().take(80)
+            val resolvedAppointment = when {
+                cleanStartUtc.isNotBlank() && cleanEndUtc.isNotBlank() ->
+                    TicketScheduling.formatScheduledWindowIst(cleanStartUtc, cleanEndUtc, preferredAppointmentTime)
+                preferredAppointmentTime.isNotBlank() -> preferredAppointmentTime.trim()
+                resolvedSlot.isNotBlank() -> resolvedSlot
+                else -> {
+                    val cal = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }
+                    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(cal.time)
+                }
+            }.take(80)
+
+            val canAssignOnCreate = profile.userRole == UserRole.ADMIN && assignedTechnician != null
+            val lockedAssignedAt = if (canAssignOnCreate) TicketScheduling.nowUtcIso() else ""
+            val assignedUid = if (canAssignOnCreate) assignedTechnician!!.userId else ""
+            val assignedName = if (canAssignOnCreate) assignedTechnician!!.name.take(100) else ""
+            val initialHistory = if (canAssignOnCreate) {
+                TicketScheduling.historyListToFirestoreMaps(
+                    listOf(
+                        TicketAssignmentHistoryEntry(
+                            technicianId = assignedUid,
+                            technicianName = assignedName,
+                            assignedAt = lockedAssignedAt,
+                            assignedByUid = uid,
+                            reason = "Initial assignment on ticket creation"
+                        )
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            val cleanInstallDate = installationDateIso.trim().take(40)
+            val resolvedWarranty = if (freeServiceApplied) {
+                val safeNum = freeServiceNumber.coerceIn(1, ServiceChargePolicy.NEW_INSTALL_FREE_SERVICES_LIMIT)
+                NewInstallationWarrantyStatus(
+                    isNewInstallationCustomer = true,
+                    installationDateIso = cleanInstallDate,
+                    usedFreeServices = (safeNum - 1).coerceAtLeast(0),
+                    freeServicesRemaining = (freeServicesRemainingAfter + 1).coerceAtLeast(1),
+                    isWithinOneYear = true,
+                    isEligibleForFreeService = true,
+                    serviceNumberIfApplied = safeNum
+                )
+            } else {
+                NewInstallationWarrantyStatus(
+                    isNewInstallationCustomer = cleanInstallDate.isNotBlank(),
+                    installationDateIso = cleanInstallDate
+                )
+            }
+            val chargeEstimate = ServiceChargePolicy.estimateForTicket(
+                category = category,
+                latitude = latitude,
+                longitude = longitude,
+                warranty = resolvedWarranty
+            )
+
             val payload = mapOf(
                 "ticketNumber" to ticketNumber,
                 "customerUid" to uid,
@@ -239,11 +306,28 @@ class CustomerServiceRepository(
                 "beforePhotoUri2" to "",
                 "latitude" to latitude,
                 "longitude" to longitude,
-                "preferredAppointmentTime" to preferredAppointmentTime.ifBlank { "Today 10:00 AM - 01:00 PM" }.take(80),
-                "assignedStaffUid" to "",
-                "assignedStaffName" to "",
+                "preferredAppointmentTime" to resolvedAppointment,
+                "preferredSlot" to resolvedSlot,
+                "assignedStaffUid" to assignedUid,
+                "assignedStaffName" to assignedName,
+                "assignedTechnicianId" to assignedUid,
+                "assignedAt" to lockedAssignedAt,
+                "scheduledStart" to cleanStartUtc,
+                "scheduledEnd" to cleanEndUtc,
+                "actualCheckInAt" to "",
+                "assignmentHistory" to initialHistory,
+                "rescheduleHistory" to emptyList<Map<String, String>>(),
+                "baseVisitingChargeInr" to chargeEstimate.baseVisitingChargeInr,
+                "distanceFromMedakKm" to chargeEstimate.distanceFromMedakKm,
+                "extraDistanceKm" to chargeEstimate.extraDistanceKm,
+                "petrolChargeApplicable" to chargeEstimate.petrolChargeApplicable,
+                "freeServiceApplied" to chargeEstimate.freeServiceApplied,
+                "freeServiceNumber" to chargeEstimate.freeServiceNumber,
+                "freeServicesRemainingAfter" to chargeEstimate.freeServicesRemainingAfter,
+                "installationDateIso" to cleanInstallDate,
+                "chargePolicySummary" to chargeEstimate.summaryText,
                 "priority" to resolvedPriority,
-                "status" to "AVAILABLE",
+                "status" to if (canAssignOnCreate) "ASSIGNED" else "AVAILABLE",
                 "aiCallConsent" to aiCallConsent,
                 "aiOptOut" to !aiCallConsent,
                 "aiConfirmationStatus" to if (aiCallConsent) "PENDING" else "OPTED_OUT",
@@ -324,7 +408,7 @@ class CustomerServiceRepository(
                 ticketId = docRef.id,
                 ticketNumber = ticketNumber,
                 title = "${urgentPrefix}New Service Ticket $ticketNumber",
-                message = "$customerName reported $category ($resolvedPriority) at $address • $gpsText • Nav: $navLink".take(490),
+                message = "$customerName reported $category ($resolvedPriority) at $address • Tech Reaching: $resolvedAppointment • $gpsText • Nav: $navLink".take(490),
                 type = "TICKET_NEW"
             )
             postAlert(
@@ -333,7 +417,7 @@ class CustomerServiceRepository(
                 ticketId = docRef.id,
                 ticketNumber = ticketNumber,
                 title = "Navigate Customer $ticketNumber ($category)".take(115),
-                message = "$customerName • $address • $gpsText • Navigate: $navLink".take(490),
+                message = "$customerName • $address • Tech Reaching: $resolvedAppointment • $gpsText • Navigate: $navLink".take(490),
                 type = "TICKET_AVAILABLE"
             )
             Result.success(ticketNumber)
@@ -348,16 +432,102 @@ class CustomerServiceRepository(
     suspend fun assignServiceTicket(
         ticket: CustomerServiceTicket,
         staff: UserProfile,
-        etaLabel: String
+        etaLabel: String,
+        scheduledStartUtc: String = ticket.scheduledStart,
+        scheduledEndUtc: String = ticket.scheduledEnd,
+        preferredSlot: String = ticket.preferredSlot,
+        reason: String = ""
     ): Result<Unit> {
         val path = "service_tickets/${ticket.id}"
         return try {
             val uid = requireUid()
+            val nowUtc = TicketScheduling.nowUtcIso()
+            val cleanStartUtc = scheduledStartUtc.trim().take(40)
+            val cleanEndUtc = scheduledEndUtc.trim().take(40)
+            val resolvedSlot = preferredSlot.trim().take(80)
+            val resolvedEta = when {
+                cleanStartUtc.isNotBlank() && cleanEndUtc.isNotBlank() ->
+                    TicketScheduling.formatScheduledWindowIst(cleanStartUtc, cleanEndUtc, etaLabel)
+                etaLabel.isNotBlank() -> etaLabel.trim()
+                ticket.preferredAppointmentTime.isNotBlank() -> ticket.preferredAppointmentTime.trim()
+                else -> "Within 60 mins"
+            }.take(80)
+
+            val prevTechId = ticket.effectiveAssignedTechnicianId
+            val isReassign = prevTechId.isNotBlank() && prevTechId != staff.userId
+            val isFirstAssign = prevTechId.isBlank()
+            val isReschedule = ticket.scheduledStart.isNotBlank() &&
+                (ticket.scheduledStart != cleanStartUtc || ticket.scheduledEnd != cleanEndUtc) &&
+                cleanStartUtc.isNotBlank()
+
+            val lockedAssignedAt = if (isFirstAssign || isReassign || ticket.assignedAt.isBlank()) {
+                nowUtc
+            } else {
+                ticket.assignedAt
+            }
+
+            val updatedAssignHistory = ticket.assignmentHistory.toMutableList()
+            if (isReassign && prevTechId.isNotBlank() &&
+                updatedAssignHistory.none { it.technicianId == prevTechId && it.assignedAt == ticket.assignedAt }
+            ) {
+                updatedAssignHistory.add(
+                    TicketAssignmentHistoryEntry(
+                        technicianId = prevTechId,
+                        technicianName = ticket.assignedStaffName,
+                        assignedAt = ticket.assignedAt.ifBlank { nowUtc },
+                        assignedByUid = uid,
+                        reason = "Previous technician before reassignment"
+                    )
+                )
+            }
+            if (isFirstAssign || isReassign || ticket.assignedAt.isBlank()) {
+                updatedAssignHistory.add(
+                    TicketAssignmentHistoryEntry(
+                        technicianId = staff.userId,
+                        technicianName = staff.name,
+                        assignedAt = lockedAssignedAt,
+                        assignedByUid = uid,
+                        reason = reason.trim().ifBlank {
+                            if (isReassign) "Technician reassigned" else "Technician assigned"
+                        }
+                    )
+                )
+            }
+
+            val updatedRescheduleHistory = ticket.rescheduleHistory.toMutableList()
+            if (isReschedule) {
+                updatedRescheduleHistory.add(
+                    TicketRescheduleHistoryEntry(
+                        previousStart = ticket.scheduledStart,
+                        previousEnd = ticket.scheduledEnd,
+                        newStart = cleanStartUtc,
+                        newEnd = cleanEndUtc,
+                        changedAt = nowUtc,
+                        changedByUid = uid,
+                        reason = reason.trim().ifBlank { "Visit window rescheduled" }
+                    )
+                )
+            }
+
+            val nextStatus = when {
+                isReschedule && !isFirstAssign && !isReassign &&
+                    ticket.status.uppercase(Locale.US) !in listOf("IN_PROGRESS", "PARTIALLY_COMPLETED", "COMPLETED", "COMPLETED_PENDING_APPROVAL", "CLOSED") -> "RESCHEDULED"
+                else -> "ASSIGNED"
+            }
+
             db.collection("service_tickets").document(ticket.id).update(
                 mapOf(
                     "assignedStaffUid" to staff.userId,
                     "assignedStaffName" to staff.name,
-                    "status" to "ASSIGNED",
+                    "assignedTechnicianId" to staff.userId,
+                    "assignedAt" to lockedAssignedAt,
+                    "scheduledStart" to cleanStartUtc,
+                    "scheduledEnd" to cleanEndUtc,
+                    "preferredSlot" to resolvedSlot,
+                    "preferredAppointmentTime" to resolvedEta,
+                    "assignmentHistory" to TicketScheduling.historyListToFirestoreMaps(updatedAssignHistory),
+                    "rescheduleHistory" to TicketScheduling.rescheduleListToFirestoreMaps(updatedRescheduleHistory),
+                    "status" to nextStatus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -369,23 +539,74 @@ class CustomerServiceRepository(
                     "staffUid" to staff.userId,
                     "staffName" to staff.name,
                     "assignedByUid" to uid,
-                    "etaLabel" to etaLabel.ifBlank { "Within 60 mins" }.take(80),
-                    "status" to "ASSIGNED",
+                    "etaLabel" to resolvedEta,
+                    "status" to nextStatus,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
+            val assignedIst = TicketScheduling.formatIstDateTime(lockedAssignedAt)
             postAlert(
                 targetUid = staff.userId,
                 targetRole = "STAFF",
                 ticketId = ticket.id,
                 ticketNumber = ticket.ticketNumber,
-                title = "Assigned: ${ticket.ticketNumber}",
-                message = "${ticket.category} for ${ticket.customerName} (${ticket.address})",
+                title = "${if (isReschedule && !isReassign) "Rescheduled" else "Assigned"}: ${ticket.ticketNumber}",
+                message = "${ticket.category} for ${ticket.customerName} (${ticket.address}) • Visit: $resolvedEta • Assigned On: $assignedIst".take(490),
                 type = "TICKET_ASSIGNED"
             )
+            if (ticket.customerUid.isNotBlank()) {
+                postAlert(
+                    targetUid = ticket.customerUid,
+                    targetRole = "CUSTOMER",
+                    ticketId = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    title = "${if (isReschedule && !isReassign) "Visit Rescheduled" else "Technician Assigned"} (${ticket.ticketNumber})",
+                    message = "${staff.name} • Visit: $resolvedEta • Assigned On: $assignedIst".take(490),
+                    type = "TICKET_ASSIGNED"
+                )
+            }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordTechnicianCheckIn(ticket: CustomerServiceTicket): Result<String> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            requireUid()
+            val checkInUtc = TicketScheduling.nowUtcIso()
+            val nextStatus = if (ticket.status.uppercase(Locale.US) in listOf("ASSIGNED", "TECH_EN_ROUTE", "RESCHEDULED", "OPEN", "AVAILABLE", "NEW", "REOPENED", "URGENT")) {
+                "IN_PROGRESS"
+            } else ticket.status
+            db.collection("service_tickets").document(ticket.id).update(
+                mapOf(
+                    "actualCheckInAt" to checkInUtc,
+                    "arrivalNotified" to true,
+                    "status" to nextStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val istLabel = TicketScheduling.formatIstDateTime(checkInUtc)
+            if (ticket.customerUid.isNotBlank()) {
+                runCatching {
+                    postAlert(
+                        targetUid = ticket.customerUid,
+                        targetRole = "CUSTOMER",
+                        ticketId = ticket.id,
+                        ticketNumber = ticket.ticketNumber,
+                        title = "Technician Checked In (${ticket.ticketNumber})",
+                        message = "${ticket.assignedStaffName.ifBlank { "Engineer" }} checked in at your site on $istLabel.".take(490),
+                        type = "TECH_ARRIVAL"
+                    )
+                }
+            }
+            Result.success(checkInUtc)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -405,13 +626,14 @@ class CustomerServiceRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val reachedAtLabel = TicketScheduling.formatIstDateTime(TicketScheduling.nowUtcIso())
             postAlert(
                 targetUid = ticket.customerUid,
                 targetRole = "CUSTOMER",
                 ticketId = ticket.id,
                 ticketNumber = ticket.ticketNumber,
                 title = "Technician Arriving (${ticket.ticketNumber})",
-                message = "${ticket.assignedStaffName.ifBlank { "Engineer" }} is arriving at ${ticket.address}.",
+                message = "${ticket.assignedStaffName.ifBlank { "Engineer" }} is arriving at ${ticket.address} (Notified: $reachedAtLabel).".take(490),
                 type = "TECH_ARRIVAL"
             )
             Result.success(Unit)
@@ -430,6 +652,8 @@ class CustomerServiceRepository(
         val path = "service_tickets/${ticket.id}"
         return try {
             val uid = requireUid()
+            val nowUtc = TicketScheduling.nowUtcIso()
+            val staffDisplayName = staff.name.ifBlank { "Field Technician" }.take(100)
             val ref = db.collection("service_tickets").document(ticket.id)
             db.runTransaction { tx ->
                 val snap = tx.get(ref)
@@ -445,7 +669,20 @@ class CustomerServiceRepository(
                     ref,
                     mapOf(
                         "assignedStaffUid" to uid,
-                        "assignedStaffName" to staff.name.ifBlank { "Field Technician" }.take(100),
+                        "assignedStaffName" to staffDisplayName,
+                        "assignedTechnicianId" to uid,
+                        "assignedAt" to nowUtc,
+                        "assignmentHistory" to TicketScheduling.historyListToFirestoreMaps(
+                            listOf(
+                                TicketAssignmentHistoryEntry(
+                                    technicianId = uid,
+                                    technicianName = staffDisplayName,
+                                    assignedAt = nowUtc,
+                                    assignedByUid = uid,
+                                    reason = "Self-claimed by technician"
+                                )
+                            )
+                        ),
                         "status" to "ASSIGNED",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -830,6 +1067,101 @@ class CustomerServiceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReopenTicketForEditing(
+        adminProfile: UserProfile,
+        ticket: CustomerServiceTicket,
+        reason: String
+    ): Result<Unit> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            val uid = requireUid()
+            val cleanReason = reason.trim().ifBlank { "Reopened by Admin for editing work changes" }.take(500)
+            val stamp = SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US).format(Date())
+            val adminName = adminProfile.name.ifBlank { "Admin" }
+            val logEntry = "[$stamp] Admin ($adminName) REOPENED ticket for work edits: $cleanReason"
+            val updatedLogs = (ticket.dailyWorkLogs + logEntry).takeLast(50)
+            val nextReopenCount = (ticket.reopenCount + 1).coerceAtMost(100)
+            val updates = mapOf(
+                "status" to "REOPENED",
+                "adminApprovalStatus" to "PENDING",
+                "adminApprovedBy" to "",
+                "completedAtMs" to 0L,
+                "pdfSharedWithCustomer" to false,
+                "reopenCount" to nextReopenCount,
+                "dailyWorkLogs" to updatedLogs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("service_tickets").document(ticket.id).update(updates).await()
+
+            if (ticket.assignedStaffUid.isNotBlank() && ticket.assignedStaffUid != uid) {
+                runCatching {
+                    postAlert(
+                        targetUid = ticket.assignedStaffUid,
+                        targetRole = "STAFF",
+                        ticketId = ticket.id,
+                        ticketNumber = ticket.ticketNumber,
+                        title = "Ticket Reopened: ${ticket.ticketNumber}",
+                        message = "Admin reopened this ticket for editing work changes: $cleanReason",
+                        type = "TICKET_REOPENED"
+                    )
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateTicketWorkChanges(
+        adminProfile: UserProfile,
+        ticket: CustomerServiceTicket,
+        description: String,
+        dailyWorkNotes: String,
+        completionNotes: String,
+        resolutionRemarks: String
+    ): Result<Unit> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            requireUid()
+            val stamp = SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US).format(Date())
+            val adminName = adminProfile.name.ifBlank { "Admin" }
+            val logEntry = "[$stamp] Admin ($adminName) updated ticket work changes."
+            val updatedLogs = (ticket.dailyWorkLogs + logEntry).takeLast(50)
+            val updates = mapOf(
+                "description" to description.trim().take(1500),
+                "dailyWorkNotes" to dailyWorkNotes.trim().take(2000),
+                "completionNotes" to completionNotes.trim().take(2000),
+                "resolutionRemarks" to resolutionRemarks.trim().take(1000),
+                "dailyWorkLogs" to updatedLogs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("service_tickets").document(ticket.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteServiceTicket(ticket: CustomerServiceTicket): Result<Unit> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            requireUid()
+            db.collection("service_tickets").document(ticket.id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1230,5 +1562,80 @@ class CustomerServiceRepository(
                 .put("customerDocId", customerDocId)
         )
         Unit
+    }
+
+    suspend fun addTicketReply(
+        ticket: CustomerServiceTicket,
+        profile: UserProfile,
+        replyMessage: String,
+        viaWhatsAppApi: Boolean
+    ): Result<String> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            val uid = requireUid()
+            require(profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.ACCOUNTS) {
+                "Only Admin or Accounts can send reply messages on tickets."
+            }
+            val cleanMsg = replyMessage.trim().take(500)
+            require(cleanMsg.length >= 2) { "Enter a reply message (at least 2 characters)." }
+
+            val nowUtc = TicketScheduling.nowUtcIso()
+            val senderName = profile.name.trim().ifBlank { profile.userRole.label }.take(100)
+            val senderRole = if (profile.userRole == UserRole.ACCOUNTS) "ACCOUNTS" else "ADMIN"
+            val updatedHistory = (ticket.replyHistory + TicketReplyEntry(
+                message = cleanMsg,
+                sentByUid = uid,
+                sentByName = senderName,
+                sentByRole = senderRole,
+                sentAt = nowUtc,
+                viaWhatsAppApi = viaWhatsAppApi
+            )).takeLast(50).map { entry ->
+                mapOf(
+                    "message" to entry.message.take(500),
+                    "sentByUid" to entry.sentByUid.take(128),
+                    "sentByName" to entry.sentByName.take(100),
+                    "sentByRole" to entry.sentByRole.take(20),
+                    "sentAt" to entry.sentAt.take(40),
+                    "viaWhatsAppApi" to entry.viaWhatsAppApi
+                )
+            }
+
+            db.collection("service_tickets").document(ticket.id).update(
+                mapOf(
+                    "latestReplyMessage" to cleanMsg,
+                    "latestReplyByName" to senderName,
+                    "latestReplyByRole" to senderRole,
+                    "latestReplyAt" to nowUtc,
+                    "replyHistory" to updatedHistory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (ticket.customerUid.isNotBlank()) {
+                runCatching {
+                    db.collection("customer_notifications").document().set(
+                        mapOf(
+                            "targetUid" to ticket.customerUid,
+                            "targetRole" to "CUSTOMER",
+                            "ticketId" to ticket.id,
+                            "ticketNumber" to ticket.ticketNumber.take(30),
+                            "title" to "${if (senderRole == "ACCOUNTS") "Accounts" else "Admin"} Reply: ${ticket.ticketNumber}".take(120),
+                            "message" to cleanMsg.take(500),
+                            "type" to "TICKET_REPLY",
+                            "read" to false,
+                            "createdBy" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(nowUtc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 }

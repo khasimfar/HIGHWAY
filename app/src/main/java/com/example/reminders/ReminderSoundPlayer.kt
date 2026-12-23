@@ -45,6 +45,7 @@ object ReminderSoundPlayer {
         loop: Boolean = true,
         maxDurationMs: Long = ALARM_MAX_DURATION_MS
     ) {
+        val safeMaxDurationMs = if (maxDurationMs <= 0L) ALARM_MAX_DURATION_MS else maxDurationMs.coerceAtMost(ALARM_MAX_DURATION_MS)
         val played = playRawResource(
             context = context.applicationContext,
             resId = R.raw.alarm_sound,
@@ -52,18 +53,17 @@ object ReminderSoundPlayer {
             loop = loop
         )
         _isAlarmPlaying.value = true
-        lastAutoStopDurationMs = maxDurationMs.coerceAtLeast(0L)
-        if (maxDurationMs > 0L) {
-            val runnable = Runnable {
-                stopAll()
-            }
-            synchronized(this) {
-                autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
-                autoStopRunnable = runnable
-            }
-            mainHandler.postDelayed(runnable, maxDurationMs)
-        } else if (!played) {
-            _isAlarmPlaying.value = false
+        lastAutoStopDurationMs = safeMaxDurationMs
+        val runnable = Runnable {
+            stopAll()
+        }
+        synchronized(this) {
+            autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoStopRunnable = runnable
+        }
+        mainHandler.postDelayed(runnable, safeMaxDurationMs)
+        if (!played) {
+            Log.w(TAG, "Alarm MediaPlayer did not start; auto-stop armed for ${safeMaxDurationMs}ms")
         }
     }
 

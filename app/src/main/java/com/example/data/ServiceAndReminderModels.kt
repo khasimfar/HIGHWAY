@@ -226,6 +226,17 @@ data class CustomerPortalQrResult(
 
 @Keep
 @IgnoreExtraProperties
+data class TicketReplyEntry(
+    val message: String = "",
+    val sentByUid: String = "",
+    val sentByName: String = "",
+    val sentByRole: String = "",
+    val sentAt: String = "",
+    val viaWhatsAppApi: Boolean = false
+)
+
+@Keep
+@IgnoreExtraProperties
 data class CustomerServiceTicket(
     @DocumentId val id: String = "",
     val ticketNumber: String = "",
@@ -245,8 +256,30 @@ data class CustomerServiceTicket(
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
     val preferredAppointmentTime: String = "Today 10:00 AM - 01:00 PM",
+    val preferredSlot: String = "",
     val assignedStaffUid: String = "",
     val assignedStaffName: String = "",
+    val assignedTechnicianId: String = "",
+    val assignedAt: String = "",
+    val scheduledStart: String = "",
+    val scheduledEnd: String = "",
+    val actualCheckInAt: String = "",
+    val assignmentHistory: List<TicketAssignmentHistoryEntry> = emptyList(),
+    val rescheduleHistory: List<TicketRescheduleHistoryEntry> = emptyList(),
+    val baseVisitingChargeInr: Int = 0,
+    val distanceFromMedakKm: Double = 0.0,
+    val extraDistanceKm: Double = 0.0,
+    val petrolChargeApplicable: Boolean = false,
+    val freeServiceApplied: Boolean = false,
+    val freeServiceNumber: Int = 0,
+    val freeServicesRemainingAfter: Int = 0,
+    val installationDateIso: String = "",
+    val chargePolicySummary: String = "",
+    val latestReplyMessage: String = "",
+    val latestReplyByName: String = "",
+    val latestReplyByRole: String = "",
+    val latestReplyAt: String = "",
+    val replyHistory: List<TicketReplyEntry> = emptyList(),
     val priority: String = "NORMAL",
     val status: String = "AVAILABLE",
     val resolutionRemarks: String = "",
@@ -279,6 +312,55 @@ data class CustomerServiceTicket(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val effectiveAssignedTechnicianId: String
+        get() = assignedTechnicianId.ifBlank { assignedStaffUid }
+
+    val formattedScheduledVisitIst: String
+        get() = TicketScheduling.formatScheduledWindowIst(
+            scheduledStartUtc = scheduledStart,
+            scheduledEndUtc = scheduledEnd,
+            fallback = preferredAppointmentTime
+        )
+
+    val formattedAssignedOnIst: String
+        get() = TicketScheduling.formatIstDateTime(assignedAt)
+
+    val formattedCheckInIst: String
+        get() = TicketScheduling.formatIstDateTime(actualCheckInAt)
+
+    val formattedCreatedAtIst: String
+        get() = createdAt?.let { TicketScheduling.formatIstDateTime(TicketScheduling.epochMillisToUtcIso(it.toDate().time)) }.orEmpty()
+
+    val formattedLatestReplyAtIst: String
+        get() = TicketScheduling.formatIstDateTime(latestReplyAt)
+
+    val resolvedChargeEstimate: ServiceChargeEstimate
+        get() {
+            val warranty = if (freeServiceApplied) {
+                NewInstallationWarrantyStatus(
+                    isNewInstallationCustomer = true,
+                    installationDateIso = installationDateIso,
+                    usedFreeServices = (freeServiceNumber - 1).coerceAtLeast(0),
+                    freeServicesRemaining = (freeServicesRemainingAfter + 1).coerceAtLeast(1),
+                    isWithinOneYear = true,
+                    isEligibleForFreeService = true,
+                    serviceNumberIfApplied = freeServiceNumber.coerceIn(1, ServiceChargePolicy.NEW_INSTALL_FREE_SERVICES_LIMIT),
+                    statusNote = "Free Service #$freeServiceNumber/${ServiceChargePolicy.NEW_INSTALL_FREE_SERVICES_LIMIT} applied • Fuel charges applicable"
+                )
+            } else {
+                NewInstallationWarrantyStatus(
+                    isNewInstallationCustomer = installationDateIso.isNotBlank(),
+                    installationDateIso = installationDateIso
+                )
+            }
+            return ServiceChargePolicy.estimateForTicket(
+                category = category,
+                latitude = latitude,
+                longitude = longitude,
+                warranty = warranty
+            )
+        }
+
     fun isUrgentTicket(): Boolean =
         priority.equals("URGENT", ignoreCase = true) || status.equals("URGENT", ignoreCase = true)
 }

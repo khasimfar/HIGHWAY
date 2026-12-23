@@ -161,19 +161,19 @@ class SmartOperationsViewModel(
     val salarySettingsState: StateFlow<UiState<List<SalarySetting>>> = _activeProfile
         .flatMapLatest { p ->
             if (p == null || !p.active || p.userRole == UserRole.CUSTOMER) flowOf(emptyList())
-            else enterpriseRepo.observeSalarySettings(isAdmin = p.userRole == UserRole.ADMIN)
+            else enterpriseRepo.observeSalarySettings(isAdmin = p.userRole == UserRole.ADMIN || p.userRole == UserRole.ACCOUNTS)
         }.toSafeState("SalarySettingsVM", "Failed to load daily wage settings")
 
     val salaryRecordsState: StateFlow<UiState<List<SalaryRecord>>> = _activeProfile
         .flatMapLatest { p ->
             if (p == null || !p.active || p.userRole == UserRole.CUSTOMER) flowOf(emptyList())
-            else enterpriseRepo.observeSalaryRecords(isAdmin = p.userRole == UserRole.ADMIN)
+            else enterpriseRepo.observeSalaryRecords(isAdmin = p.userRole == UserRole.ADMIN || p.userRole == UserRole.ACCOUNTS)
         }.toSafeState("SalaryRecordsVM", "Failed to load salary records")
 
     val paymentRequestsState: StateFlow<UiState<List<SalaryPaymentRequest>>> = _activeProfile
         .flatMapLatest { p ->
             if (p == null || !p.active || p.userRole == UserRole.CUSTOMER) flowOf(emptyList())
-            else enterpriseRepo.observePaymentRequests(isAdmin = p.userRole == UserRole.ADMIN)
+            else enterpriseRepo.observePaymentRequests(isAdmin = p.userRole == UserRole.ADMIN || p.userRole == UserRole.ACCOUNTS)
         }.toSafeState("PaymentRequestsVM", "Failed to load salary payout requests")
 
     val auditLogsState: StateFlow<UiState<List<AuditLogEntry>>> = _activeProfile
@@ -332,6 +332,21 @@ class SmartOperationsViewModel(
         }
     }
 
+    fun clearAlertNotifications(notificationIds: List<String>, label: String) {
+        if (notificationIds.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            employeeRepo.deleteNotificationsByIds(notificationIds)
+                .onSuccess { count ->
+                    _feedback.value = "Cleared $count $label."
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Could not clear $label.")
+                }
+            _isBusy.value = false
+        }
+    }
+
     fun createCustomerServiceTicket(
         customerName: String,
         customerId: String,
@@ -345,7 +360,15 @@ class SmartOperationsViewModel(
         longitude: Double,
         preferredAppointmentTime: String,
         aiCallConsent: Boolean,
-        priority: String = TicketPriority.MEDIUM.value
+        priority: String = TicketPriority.MEDIUM.value,
+        preferredSlot: String = "",
+        assignedTechnician: UserProfile? = null,
+        scheduledStartUtc: String = "",
+        scheduledEndUtc: String = "",
+        freeServiceApplied: Boolean = false,
+        freeServiceNumber: Int = 0,
+        freeServicesRemainingAfter: Int = 0,
+        installationDateIso: String = ""
     ) {
         val profile = _activeProfile.value ?: return
         viewModelScope.launch {
@@ -364,13 +387,25 @@ class SmartOperationsViewModel(
                 longitude = longitude,
                 preferredAppointmentTime = preferredAppointmentTime,
                 aiCallConsent = aiCallConsent,
-                priority = priority
+                priority = priority,
+                preferredSlot = preferredSlot,
+                assignedTechnician = assignedTechnician,
+                scheduledStartUtc = scheduledStartUtc,
+                scheduledEndUtc = scheduledEndUtc,
+                freeServiceApplied = freeServiceApplied,
+                freeServiceNumber = freeServiceNumber,
+                freeServicesRemainingAfter = freeServicesRemainingAfter,
+                installationDateIso = installationDateIso
             ).onSuccess { ticketNo ->
                 _lastCreatedTicketConfirmation.value = CreatedTicketConfirmation(
                     ticketNumber = ticketNo,
                     category = category
                 )
-                _feedback.value = "Ticket $ticketNo registered! Admin & staff notified."
+                _feedback.value = if (assignedTechnician != null) {
+                    "Ticket $ticketNo registered & assigned to ${assignedTechnician.name}!"
+                } else {
+                    "Ticket $ticketNo registered! Admin & staff notified."
+                }
             }.onFailure { err ->
                 _feedback.value = unwrapFirestoreMessage(err, "Unable to create ticket.")
             }
@@ -378,10 +413,39 @@ class SmartOperationsViewModel(
         }
     }
 
-    fun assignServiceTicket(ticket: CustomerServiceTicket, staff: UserProfile, etaLabel: String) =
-        runOp("Ticket ${ticket.ticketNumber} assigned to ${staff.name}.") {
-            serviceRepo.assignServiceTicket(ticket, staff, etaLabel)
+    fun assignServiceTicket(
+        ticket: CustomerServiceTicket,
+        staff: UserProfile,
+        etaLabel: String,
+        scheduledStartUtc: String = ticket.scheduledStart,
+        scheduledEndUtc: String = ticket.scheduledEnd,
+        preferredSlot: String = ticket.preferredSlot,
+        reason: String = ""
+    ) = runOp("Ticket ${ticket.ticketNumber} assigned to ${staff.name}.") {
+        serviceRepo.assignServiceTicket(
+            ticket = ticket,
+            staff = staff,
+            etaLabel = etaLabel,
+            scheduledStartUtc = scheduledStartUtc,
+            scheduledEndUtc = scheduledEndUtc,
+            preferredSlot = preferredSlot,
+            reason = reason
+        )
+    }
+
+    fun checkInOnServiceTicket(ticket: CustomerServiceTicket) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            serviceRepo.recordTechnicianCheckIn(ticket)
+                .onSuccess { checkInUtc ->
+                    _feedback.value = "Checked in at site (${TicketScheduling.formatIstDateTime(checkInUtc)})."
+                }
+                .onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Unable to record check-in.")
+                }
+            _isBusy.value = false
         }
+    }
 
     fun notifyTechnicianArrival(ticket: CustomerServiceTicket) =
         runOp("Arrival alert sent to ${ticket.customerName}.") {
@@ -478,6 +542,62 @@ class SmartOperationsViewModel(
         runOp(if (share) "Service PDF shared with customer." else "Customer PDF access revoked.") {
             serviceRepo.adminToggleShareTicketPdf(ticket, share)
         }
+
+    fun adminReopenTicketForEditing(ticket: CustomerServiceTicket, reason: String) {
+        val profile = _activeProfile.value ?: return
+        runOp("Ticket ${ticket.ticketNumber} reopened for editing work changes.") {
+            serviceRepo.adminReopenTicketForEditing(profile, ticket, reason)
+        }
+    }
+
+    fun adminUpdateTicketWorkChanges(
+        ticket: CustomerServiceTicket,
+        description: String,
+        dailyWorkNotes: String,
+        completionNotes: String,
+        resolutionRemarks: String
+    ) {
+        val profile = _activeProfile.value ?: return
+        runOp("Work changes saved for ${ticket.ticketNumber}.") {
+            serviceRepo.adminUpdateTicketWorkChanges(
+                adminProfile = profile,
+                ticket = ticket,
+                description = description,
+                dailyWorkNotes = dailyWorkNotes,
+                completionNotes = completionNotes,
+                resolutionRemarks = resolutionRemarks
+            )
+        }
+    }
+
+    fun adminDeleteServiceTicket(ticket: CustomerServiceTicket) =
+        runOp("Ticket ${ticket.ticketNumber} deleted.") {
+            serviceRepo.adminDeleteServiceTicket(ticket)
+        }
+
+    fun replyToServiceTicket(
+        ticket: CustomerServiceTicket,
+        message: String,
+        viaWhatsAppApi: Boolean,
+        onSaved: () -> Unit = {}
+    ) {
+        val profile = _activeProfile.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            serviceRepo.addTicketReply(
+                ticket = ticket,
+                profile = profile,
+                replyMessage = message,
+                viaWhatsAppApi = viaWhatsAppApi
+            ).onSuccess { msg ->
+                _feedback.value = msg
+                onSaved()
+            }.onFailure { err ->
+                _feedback.value = unwrapFirestoreMessage(err, "Failed to send ticket reply.")
+            }
+            _isBusy.value = false
+        }
+    }
 
     fun saveOfficeConfig(
         officeKey: String,
@@ -585,6 +705,45 @@ class SmartOperationsViewModel(
         paymentReference: String
     ) = runOp("Salary request updated to $newStatus.") {
         enterpriseRepo.reviewSalaryPaymentRequest(request, newStatus, paymentReference)
+    }
+
+    fun adminSetAttendanceForDate(
+        targetStaff: UserProfile,
+        dateKey: String,
+        status: String,
+        note: String = ""
+    ) {
+        val admin = _activeProfile.value ?: return
+        val label = when (status.uppercase()) {
+            "CHECKED_OUT", "PRESENT" -> "PRESENT"
+            "HALF_DAY" -> "HALF DAY"
+            else -> "ABSENT"
+        }
+        runOp("${targetStaff.name} marked $label for $dateKey.") {
+            enterpriseRepo.adminSetAttendanceForDate(admin, targetStaff, dateKey, status, note)
+        }
+    }
+
+    fun recordStaffAdvancePayment(
+        targetStaff: UserProfile,
+        monthKey: String,
+        amountInr: Double,
+        paymentReference: String,
+        notes: String,
+        status: String = "PAID"
+    ) {
+        val admin = _activeProfile.value ?: return
+        runOp("Advance ₹${amountInr.toInt()} recorded for ${targetStaff.name} ($monthKey).") {
+            enterpriseRepo.recordStaffAdvancePayment(
+                adminProfile = admin,
+                targetStaff = targetStaff,
+                monthKey = monthKey,
+                amountInr = amountInr,
+                paymentReference = paymentReference,
+                notes = notes,
+                status = status
+            )
+        }
     }
 
     fun startOpeningVoicePrompt(ticket: CustomerServiceTicket, stage: String): String {

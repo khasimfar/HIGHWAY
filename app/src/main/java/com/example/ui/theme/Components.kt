@@ -62,7 +62,9 @@ import org.maplibre.compose.expressions.dsl.convertToString
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.format
 import org.maplibre.compose.expressions.dsl.span
+import com.example.location.DrivingRoutePoint
 import org.maplibre.compose.layers.CircleLayer
+import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.sources.GeoJsonData
@@ -70,6 +72,7 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
+import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import androidx.activity.result.PickVisualMediaRequest
@@ -316,33 +319,46 @@ fun fetchCurrentLocationWithMockCheck(
     onError: (String) -> Unit
 ) {
     val client = LocationServices.getFusedLocationProviderClient(context)
+
+    fun deliverLocation(location: android.location.Location) {
+        val lat = location.latitude
+        val lng = location.longitude
+        val isMock = androidx.core.location.LocationCompat.isMock(location)
+        onResult(lat, lng, "GPS ${"%.5f".format(lat)}, ${"%.5f".format(lng)}", isMock)
+    }
+
+    fun fallbackLastLocation(errMsg: String) {
+        client.lastLocation
+            .addOnSuccessListener { last ->
+                if (last != null) deliverLocation(last)
+                else onError(errMsg)
+            }
+            .addOnFailureListener {
+                onError(errMsg)
+            }
+    }
+
+    fun fallbackBalanced() {
+        client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+            .addOnSuccessListener { balanced ->
+                if (balanced != null) deliverLocation(balanced)
+                else fallbackLastLocation("Location unavailable. Enable GPS or use Site Check-In for Admin approval.")
+            }
+            .addOnFailureListener {
+                fallbackLastLocation("Unable to read device GPS. Enable GPS or use Site Check-In.")
+            }
+    }
+
     client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
         .addOnSuccessListener { location ->
             if (location != null) {
-                val lat = location.latitude
-                val lng = location.longitude
-                val isMock = androidx.core.location.LocationCompat.isMock(location)
-                onResult(lat, lng, "GPS ${"%.5f".format(lat)}, ${"%.5f".format(lng)}", isMock)
+                deliverLocation(location)
             } else {
-                client.lastLocation.addOnSuccessListener { last ->
-                    if (last != null) {
-                        val isMock = androidx.core.location.LocationCompat.isMock(last)
-                        onResult(
-                            last.latitude,
-                            last.longitude,
-                            "GPS ${"%.5f".format(last.latitude)}, ${"%.5f".format(last.longitude)}",
-                            isMock
-                        )
-                    } else {
-                        onError("Location unavailable. Enable GPS or enter site coordinates.")
-                    }
-                }.addOnFailureListener {
-                    onError("Unable to read device GPS.")
-                }
+                fallbackBalanced()
             }
         }
         .addOnFailureListener {
-            onError("Location lookup failed.")
+            fallbackBalanced()
         }
 }
 
@@ -1018,15 +1034,23 @@ fun CorridorMapCard(
     centerLat: Double? = null,
     centerLng: Double? = null,
     initialZoom: Double = 11.0,
+    routePoints: List<DrivingRoutePoint> = emptyList(),
+    replayPointIndex: Int = -1,
     onSelectPin: ((NetworkMapPin) -> Unit)? = null
 ) {
     val validPins = remember(pins) {
         pins.filter { it.lat != 0.0 || it.lng != 0.0 }
     }
+    val validRoutePoints = remember(routePoints) {
+        routePoints.filter { it.lat != 0.0 || it.lng != 0.0 }
+    }
+    val activeReplayPoint = if (replayPointIndex in validRoutePoints.indices) validRoutePoints[replayPointIndex] else null
     val initialLat = centerLat?.takeIf { it != 0.0 }
+        ?: validRoutePoints.firstOrNull()?.lat
         ?: validPins.firstOrNull()?.lat
         ?: 28.6139
     val initialLng = centerLng?.takeIf { it != 0.0 }
+        ?: validRoutePoints.firstOrNull()?.lng
         ?: validPins.firstOrNull()?.lng
         ?: 77.2090
 
@@ -1121,6 +1145,96 @@ fun CorridorMapCard(
                                 GeoJsonData.Features(FeatureCollection(myGpsFeatures))
                             )
 
+                            val normalLineFeatures = buildList {
+                                for (i in 0 until validRoutePoints.size - 1) {
+                                    val a = validRoutePoints[i]
+                                    val b = validRoutePoints[i + 1]
+                                    if (!a.isOverspeed && !b.isOverspeed) {
+                                        add(
+                                            Feature(
+                                                geometry = LineString(
+                                                    listOf(
+                                                        Position(longitude = a.lng, latitude = a.lat),
+                                                        Position(longitude = b.lng, latitude = b.lat)
+                                                    )
+                                                ),
+                                                properties = buildJsonObject {}
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            val overspeedLineFeatures = buildList {
+                                for (i in 0 until validRoutePoints.size - 1) {
+                                    val a = validRoutePoints[i]
+                                    val b = validRoutePoints[i + 1]
+                                    if (a.isOverspeed || b.isOverspeed) {
+                                        add(
+                                            Feature(
+                                                geometry = LineString(
+                                                    listOf(
+                                                        Position(longitude = a.lng, latitude = a.lat),
+                                                        Position(longitude = b.lng, latitude = b.lat)
+                                                    )
+                                                ),
+                                                properties = buildJsonObject {}
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            val overspeedPointFeatures = validRoutePoints.filter { it.isOverspeed }.map { pt ->
+                                Feature(
+                                    geometry = Point(Position(longitude = pt.lng, latitude = pt.lat)),
+                                    properties = buildJsonObject {
+                                        put("title", JsonPrimitive("${pt.speedKmh.toInt()} km/h"))
+                                    }
+                                )
+                            }
+                            val replayMarkerFeatures = if (activeReplayPoint != null) {
+                                listOf(
+                                    Feature(
+                                        geometry = Point(Position(longitude = activeReplayPoint.lng, latitude = activeReplayPoint.lat)),
+                                        properties = buildJsonObject {
+                                            put("title", JsonPrimitive("${activeReplayPoint.speedKmh.toInt()} km/h"))
+                                        }
+                                    )
+                                )
+                            } else emptyList()
+
+                            val normalRouteSrc = rememberGeoJsonSource(
+                                GeoJsonData.Features(FeatureCollection(normalLineFeatures))
+                            )
+                            val overspeedRouteSrc = rememberGeoJsonSource(
+                                GeoJsonData.Features(FeatureCollection(overspeedLineFeatures))
+                            )
+                            val overspeedPtsSrc = rememberGeoJsonSource(
+                                GeoJsonData.Features(FeatureCollection(overspeedPointFeatures))
+                            )
+                            val replayMarkerSrc = rememberGeoJsonSource(
+                                GeoJsonData.Features(FeatureCollection(replayMarkerFeatures))
+                            )
+
+                            LineLayer(
+                                id = "hen-route-normal",
+                                source = normalRouteSrc,
+                                color = const(Color(0xFF1E88E5)),
+                                width = const(4.dp)
+                            )
+                            LineLayer(
+                                id = "hen-route-overspeed",
+                                source = overspeedRouteSrc,
+                                color = const(Color(0xFFD32F2F)),
+                                width = const(5.dp)
+                            )
+                            CircleLayer(
+                                id = "hen-route-overspeed-pts",
+                                source = overspeedPtsSrc,
+                                color = const(Color(0xFFD32F2F)),
+                                radius = const(6.dp),
+                                strokeColor = const(IndianWhite),
+                                strokeWidth = const(1.5.dp)
+                            )
                             CircleLayer(
                                 id = "hen-normal-pins",
                                 source = normalSrc,
@@ -1150,6 +1264,14 @@ fun CorridorMapCard(
                                 source = gpsSrc,
                                 color = const(Color(0xFF1E88E5)),
                                 radius = const(9.dp),
+                                strokeColor = const(IndianWhite),
+                                strokeWidth = const(3.dp)
+                            )
+                            CircleLayer(
+                                id = "hen-replay-marker",
+                                source = replayMarkerSrc,
+                                color = const(if (activeReplayPoint?.isOverspeed == true) Color(0xFFD32F2F) else Saffron),
+                                radius = const(11.dp),
                                 strokeColor = const(IndianWhite),
                                 strokeWidth = const(3.dp)
                             )
@@ -1190,6 +1312,43 @@ fun CorridorMapCard(
                                     strokeWidth = 1f
                                 )
                                 y += gridStep
+                            }
+                            if (validRoutePoints.size >= 2) {
+                                val minLat = validRoutePoints.minOf { it.lat }
+                                val maxLat = validRoutePoints.maxOf { it.lat }
+                                val minLng = validRoutePoints.minOf { it.lng }
+                                val maxLng = validRoutePoints.maxOf { it.lng }
+                                val latSpan = (maxLat - minLat).coerceAtLeast(0.0001)
+                                val lngSpan = (maxLng - minLng).coerceAtLeast(0.0001)
+                                fun mapPt(pt: DrivingRoutePoint): Offset {
+                                    val x = ((pt.lng - minLng) / lngSpan).toFloat() * size.width * 0.76f + size.width * 0.12f
+                                    val y = (1f - ((pt.lat - minLat) / latSpan).toFloat()) * size.height * 0.64f + size.height * 0.18f
+                                    return Offset(x, y)
+                                }
+                                for (i in 0 until validRoutePoints.size - 1) {
+                                    val a = validRoutePoints[i]
+                                    val b = validRoutePoints[i + 1]
+                                    val segColor = if (a.isOverspeed || b.isOverspeed) Color(0xFFD32F2F) else Color(0xFF1E88E5)
+                                    drawLine(
+                                        color = segColor,
+                                        start = mapPt(a),
+                                        end = mapPt(b),
+                                        strokeWidth = if (a.isOverspeed || b.isOverspeed) 6f else 4f
+                                    )
+                                }
+                                validRoutePoints.forEachIndexed { idx, pt ->
+                                    val o = mapPt(pt)
+                                    val c = when {
+                                        idx == replayPointIndex -> if (pt.isOverspeed) Color(0xFFD32F2F) else Saffron
+                                        pt.isOverspeed -> Color(0xFFD32F2F)
+                                        else -> Color(0xFF26C6DA)
+                                    }
+                                    drawCircle(
+                                        color = c,
+                                        radius = if (idx == replayPointIndex) 10.dp.toPx() else 4.dp.toPx(),
+                                        center = o
+                                    )
+                                }
                             }
                             validPins.take(16).forEachIndexed { idx, pin ->
                                 val t = (idx + 1f) / (validPins.take(16).size + 1f)

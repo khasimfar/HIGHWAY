@@ -108,7 +108,9 @@ fun OverviewScreen(
     standaloneSpeedGuardEnabled: Boolean = false,
     onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
     onFeedback: (String) -> Unit = {},
-    stockAlerts: List<StockAlert> = emptyList()
+    stockAlerts: List<StockAlert> = emptyList(),
+    onClearGpsDisabledLogs: (() -> Unit)? = null,
+    onClearOverspeedLogs: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -161,6 +163,23 @@ fun OverviewScreen(
             AppModule.PAYMENTS,
             AppModule.LEAVES,
             AppModule.QR_ACCESS,
+            AppModule.DOMAIN_APK_ACCESS
+        )
+        UserRole.ACCOUNTS -> listOf(
+            AppModule.BARCODE_BILLING,
+            AppModule.WHATSAPP_BUSINESS_TICKET,
+            AppModule.PAYMENTS,
+            AppModule.EXPENSES,
+            AppModule.GOOGLE_PAY,
+            AppModule.SALARY_PAYROLL,
+            AppModule.STOCK_MANAGEMENT,
+            AppModule.INVENTORY,
+            AppModule.BARCODE_MATERIALS,
+            AppModule.SERVICE_DESK,
+            AppModule.TICKETS,
+            AppModule.ATTENDANCE,
+            AppModule.REMINDERS,
+            AppModule.LEAVES,
             AppModule.DOMAIN_APK_ACCESS
         )
         UserRole.CUSTOMER -> listOf(
@@ -631,6 +650,30 @@ fun OverviewScreen(
             val unreadGpsAlerts = gpsDisabledAlerts.filter { !it.read }
             if (unreadGpsAlerts.isNotEmpty()) {
                 item {
+                    var confirmClearGps by remember { mutableStateOf(false) }
+                    if (confirmClearGps) {
+                        AlertDialog(
+                            onDismissRequest = { confirmClearGps = false },
+                            title = { Text("Clear GPS Disabled Logs?") },
+                            text = { Text("Delete all ${gpsDisabledAlerts.size} GPS disabled alert log(s)? This cannot be undone.") },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        confirmClearGps = false
+                                        onClearGpsDisabledLogs?.invoke()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Clear Logs") }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { confirmClearGps = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Cancel") }
+                            }
+                        )
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = StatusRedContainer),
@@ -649,7 +692,8 @@ fun OverviewScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.GpsOff, contentDescription = "GPS Disabled Alert", tint = StatusRed)
                                     Text(
@@ -660,6 +704,20 @@ fun OverviewScreen(
                                     )
                                 }
                                 StatusBadge(text = "GPS OFF")
+                            }
+                            if (onClearGpsDisabledLogs != null) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(
+                                        onClick = { confirmClearGps = true },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("overview_clear_gps_logs_button")
+                                    ) {
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear GPS logs", tint = StatusRed, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Clear Logs", color = StatusRed, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                             unreadGpsAlerts.take(3).forEach { alert ->
                                 Surface(
@@ -711,6 +769,30 @@ fun OverviewScreen(
             val unreadSpeedAlerts = speedAlerts.filter { !it.read }
             if (unreadSpeedAlerts.isNotEmpty()) {
                 item {
+                    var confirmClearSpeed by remember { mutableStateOf(false) }
+                    if (confirmClearSpeed) {
+                        AlertDialog(
+                            onDismissRequest = { confirmClearSpeed = false },
+                            title = { Text("Clear Overspeed Logs?") },
+                            text = { Text("Delete all ${speedAlerts.size} overspeed alert log(s) and reset shift overspeed counters? This cannot be undone.") },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        confirmClearSpeed = false
+                                        onClearOverspeedLogs?.invoke()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Clear Logs") }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { confirmClearSpeed = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Cancel") }
+                            }
+                        )
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = StatusRedContainer),
@@ -729,7 +811,8 @@ fun OverviewScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Default.Speed, contentDescription = "Employee Overspeed Alert", tint = StatusRed)
                                     Text(
@@ -740,6 +823,20 @@ fun OverviewScreen(
                                     )
                                 }
                                 StatusBadge(text = "OVERSPEED")
+                            }
+                            if (onClearOverspeedLogs != null) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(
+                                        onClick = { confirmClearSpeed = true },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("overview_clear_overspeed_logs_button")
+                                    ) {
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear overspeed logs", tint = StatusRed, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Clear Logs", color = StatusRed, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                             unreadSpeedAlerts.take(3).forEach { alert ->
                                 Surface(

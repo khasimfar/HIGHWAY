@@ -745,12 +745,14 @@ function renderTickets() {
       : "";
     const hasGps = Number(t.latitude || 0) !== 0 || Number(t.longitude || 0) !== 0;
     const gpsPart = hasGps ? ` • GPS: ${Number(t.latitude).toFixed(5)}, ${Number(t.longitude).toFixed(5)}` : "";
+    const reachLabel = String(t.preferredAppointmentTime || "").trim();
+    const reachPart = reachLabel ? ` • Tech Reaching: ${reachLabel}` : "";
     if (isUrgent) {
       left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY • IMMEDIATE ATTENTION"));
     }
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${reachPart}${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
     );
     const right = el("div", "form-actions");
     const prioClass =
@@ -818,6 +820,32 @@ function renderTickets() {
     }
 
     if (role === "ADMIN" && t.status !== "CLOSED") {
+      const reachBtn = el("button", "btn btn-outline", "Reach Time");
+      reachBtn.type = "button";
+      reachBtn.addEventListener("click", async () => {
+        const currentReach = String(t.preferredAppointmentTime || "").trim();
+        const nextReach = window.prompt(
+          `Set technician reaching date & time for ${t.ticketNumber || t.id}\nExample: 20 Dec 2026, 02:30 PM`,
+          currentReach
+        );
+        if (nextReach === null) return;
+        const trimmed = nextReach.trim().slice(0, 80);
+        if (!trimmed) {
+          showBanner("Enter a valid reaching date and time.");
+          return;
+        }
+        try {
+          await updateDoc(doc(db, "service_tickets", t.id), {
+            preferredAppointmentTime: trimmed,
+            updatedAt: serverTimestamp()
+          });
+          showBanner(`Technician reaching time updated to ${trimmed} for ${t.ticketNumber || t.id}.`);
+        } catch (err) {
+          showBanner(err?.message || "Unable to update reaching date & time.");
+        }
+      });
+      right.append(reachBtn);
+
       const resolveBtn = el("button", "btn btn-green", "Resolve");
       resolveBtn.type = "button";
       resolveBtn.addEventListener("click", async () => {
@@ -1525,6 +1553,40 @@ function bindEvents() {
     );
   });
 
+  function getDefaultReachDateAndTime() {
+    const dt = new Date();
+    dt.setHours(dt.getHours() + 1);
+    const rem = dt.getMinutes() % 15;
+    if (rem !== 0) dt.setMinutes(dt.getMinutes() + (15 - rem));
+    const pad = (n) => String(n).padStart(2, "0");
+    return {
+      date: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`,
+      time: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`
+    };
+  }
+
+  function formatReachDateTime(dateStr, timeStr) {
+    if (!dateStr || !timeStr) return "";
+    const [y, m, d] = String(dateStr).split("-").map(Number);
+    const [hh, mm] = String(timeStr).split(":").map(Number);
+    if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return "";
+    const dt = new Date(y, m - 1, d, hh, mm);
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const ampm = hh >= 12 ? "PM" : "AM";
+    const h12 = hh % 12 || 12;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(dt.getDate())} ${months[dt.getMonth()]} ${dt.getFullYear()}, ${pad(h12)}:${pad(mm)} ${ampm}`;
+  }
+
+  function resetWebReachInputs() {
+    const def = getDefaultReachDateAndTime();
+    const dateEl = $("ticketReachDateInput");
+    const timeEl = $("ticketReachTimeInput");
+    if (dateEl && !dateEl.value) dateEl.value = def.date;
+    if (timeEl && !timeEl.value) timeEl.value = def.time;
+  }
+  resetWebReachInputs();
+
   $("newTicketForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const submitBtn = $("submitTicketBtn");
@@ -1537,9 +1599,20 @@ function bindEvents() {
     const customerNameInput = $("ticketCustomerNameInput")?.value.trim() || "";
     const customerPhoneInput = $("ticketPhoneInput")?.value.trim() || "";
     const category = $("ticketCategoryInput")?.value || "New CCTV Installation";
-    const preferredTime = ($("ticketPreferredTimeInput")?.value || "As soon as possible").trim().slice(0, 80);
+    const reachDateVal = $("ticketReachDateInput")?.value.trim() || "";
+    const reachTimeVal = $("ticketReachTimeInput")?.value.trim() || "";
+    const preferredTime = formatReachDateTime(reachDateVal, reachTimeVal).slice(0, 80);
     const address = $("ticketAddressInput")?.value.trim() || "";
     const description = $("ticketDescInput")?.value.trim() || "";
+
+    if (!preferredTime) {
+      if (statusDiv) {
+        statusDiv.classList.add("error");
+        statusDiv.textContent = "Select both the technician reaching date and time.";
+      }
+      showBanner("Select technician reaching date and time before submitting.");
+      return;
+    }
 
     if (address.length < 3 || description.length < 3) {
       if (statusDiv) {
@@ -1657,7 +1730,7 @@ function bindEvents() {
           ticketId: tRef.id,
           ticketNumber: ticketNo,
           title: `${urgentPrefix}Navigate Customer ${ticketNo} (${category})`.slice(0, 120),
-          message: `${customerLabel} • ${address} • Priority: ${priority} • GPS: ${lat}, ${lng} • Navigate: ${navUrl}`.slice(0, 500),
+          message: `${customerLabel} • ${address} • Tech Reaching: ${preferredTime} • Priority: ${priority} • GPS: ${lat}, ${lng} • Navigate: ${navUrl}`.slice(0, 500),
           type: "TICKET_AVAILABLE",
           read: false,
           createdBy: uid,
@@ -1670,7 +1743,7 @@ function bindEvents() {
           ticketId: tRef.id,
           ticketNumber: ticketNo,
           title: `${urgentPrefix}New Customer Web Ticket (${ticketNo})`.slice(0, 120),
-          message: `${customerLabel} raised ${category} (${priority}) (${address}) • GPS: ${lat}, ${lng} • Nav: ${navUrl}`.slice(0, 500),
+          message: `${customerLabel} raised ${category} (${priority}) (${address}) • Tech Reaching: ${preferredTime} • GPS: ${lat}, ${lng} • Nav: ${navUrl}`.slice(0, 500),
           type: "TICKET_NEW",
           read: false,
           createdBy: uid,
@@ -1684,14 +1757,35 @@ function bindEvents() {
       if ($("ticketAddressInput")) $("ticketAddressInput").value = "";
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
       if ($("ticketPriorityInput")) $("ticketPriorityInput").value = "MEDIUM";
+      const nextDef = getDefaultReachDateAndTime();
+      if ($("ticketReachDateInput")) $("ticketReachDateInput").value = nextDef.date;
+      if ($("ticketReachTimeInput")) $("ticketReachTimeInput").value = nextDef.time;
       state.ticketGps = { captured: false, lat: 0, lng: 0 };
       updateWebTicketGpsUi();
 
       if (statusDiv) {
         statusDiv.classList.remove("error");
-        statusDiv.textContent = `Ticket Raised! ID: ${ticketNo} • Live GPS saved. Staff can navigate to your location.`;
+        statusDiv.replaceChildren();
+        statusDiv.append(
+          document.createTextNode(`Ticket Raised! ID: ${ticketNo} • Technician Reaching: ${preferredTime} • Live GPS saved. `)
+        );
+        const waText =
+          `HIGHWAY EYE NETWORK — NEW TICKET\n` +
+          `Ticket: ${ticketNo} | Priority: ${priority}\n` +
+          `Customer: ${customerLabel}${customerPhoneInput ? ` (${customerPhoneInput})` : ""}\n` +
+          `Category: ${category}\n` +
+          `Address: ${address}\n` +
+          `Details: ${description}\n` +
+          `Tech Reaching: ${preferredTime}\n` +
+          `GPS Map: ${navUrl}`;
+        const adminWaLink = el("a", "btn btn-green", "Send to Admin WhatsApp (7300100108)");
+        adminWaLink.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
+        adminWaLink.target = "_blank";
+        adminWaLink.rel = "noopener noreferrer";
+        adminWaLink.style.marginLeft = "8px";
+        statusDiv.append(adminWaLink);
       }
-      showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com.`);
+      showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com (Tech Reaching: ${preferredTime}).`);
     } catch (err) {
       const errText = err?.message || "Failed to raise ticket.";
       if (statusDiv) {

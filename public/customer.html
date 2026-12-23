@@ -143,8 +143,9 @@
               <strong>Ticket Status Check QR Code</strong>
               <p id="successStatusQrUrl" class="muted" style="font-size:12px;word-break:break-all;margin:4px 0 8px;"></p>
               <div class="form-actions">
+                <a id="portalAdminWhatsAppLink" class="btn btn-green" target="_blank" rel="noopener noreferrer" href="https://wa.me/917300100108">Send to Admin WhatsApp (7300100108)</a>
                 <button id="downloadSuccessStatusQrBtn" class="btn btn-outline btn-xs" type="button">Download Status QR PNG</button>
-                <button id="viewMyTicketsAfterSubmitBtn" class="btn btn-green" type="button">View My Ticket Status</button>
+                <button id="viewMyTicketsAfterSubmitBtn" class="btn btn-outline" type="button">View My Ticket Status</button>
               </div>
             </div>
           </div>
@@ -204,6 +205,14 @@
                 <option value="HIGH">High</option>
                 <option value="URGENT">Urgent</option>
               </select>
+            </div>
+            <div>
+              <label for="portalReachDate">Technician Reaching Date *</label>
+              <input id="portalReachDate" type="date" required />
+            </div>
+            <div>
+              <label for="portalReachTime">Technician Reaching Time *</label>
+              <input id="portalReachTime" type="time" required />
             </div>
             <div>
               <label for="portalAddress">Address *</label>

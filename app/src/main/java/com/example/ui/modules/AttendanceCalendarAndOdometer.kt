@@ -80,29 +80,52 @@ fun buildMonthlyCalendarDayStatusMap(
     year: Int,
     monthZeroBased: Int,
     daysInMonth: Int,
-    todayKey: String
+    todayKey: String,
+    currentHourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 ): Map<String, Pair<CalendarDayStatus, String>> {
     val map = mutableMapOf<String, Pair<CalendarDayStatus, String>>()
     for (day in 1..daysInMonth) {
         val dateKey = String.format(Locale.US, "%04d-%02d-%02d", year, monthZeroBased + 1, day)
-        val dayRecords = monthRecords.filter { it.dateKey == dateKey }
-        val hasPresent = dayRecords.any { it.status == "CHECKED_IN" || it.status == "CHECKED_OUT" }
+        val dayRecords = monthRecords.filter { it.dateKey == dateKey && !it.mockLocationFlagged }
+        val adminOverride = dayRecords
+            .filter { it.geofenceStatus == "ADMIN_MARKED" }
+            .maxByOrNull { maxOf(it.approvedAtMs, (it.updatedAt?.seconds ?: 0L) * 1000L, it.checkInTimeMs) }
+        val hasOnTimePresent = dayRecords.any {
+            (it.status == "CHECKED_IN" || it.status == "CHECKED_OUT") && !StaffSalaryDefaults.isLateAfterCutoff(it)
+        }
+        val hasLateCheckIn = dayRecords.any {
+            (it.status == "CHECKED_IN" || it.status == "CHECKED_OUT") && StaffSalaryDefaults.isLateAfterCutoff(it)
+        }
         val hasHalf = dayRecords.any { it.status == "HALF_DAY" }
         val hasMarkedAbsent = dayRecords.any { it.status == "ABSENT" }
         val hasLeave = approvedLeaves.any { dateKey >= it.startDate && dateKey <= it.endDate }
 
         // All 365 days in a year (366 in leap years) are active working days including Sundays.
+        // Staff who do not check in before 13:00 (1:00 PM) are marked ABSENT unless overridden by Admin.
         val status = when {
-            hasPresent -> CalendarDayStatus.PRESENT
+            adminOverride != null -> when (adminOverride.status) {
+                "ABSENT" -> CalendarDayStatus.ABSENT
+                "HALF_DAY" -> CalendarDayStatus.HALF_DAY
+                "CHECKED_IN", "CHECKED_OUT" -> CalendarDayStatus.PRESENT
+                else -> CalendarDayStatus.ABSENT
+            }
+            hasOnTimePresent -> CalendarDayStatus.PRESENT
             hasHalf -> CalendarDayStatus.HALF_DAY
             hasLeave -> CalendarDayStatus.LEAVE
-            hasMarkedAbsent -> CalendarDayStatus.ABSENT
+            hasMarkedAbsent || hasLateCheckIn -> CalendarDayStatus.ABSENT
             dateKey > todayKey -> CalendarDayStatus.UPCOMING
             dateKey < todayKey -> CalendarDayStatus.ABSENT
-            else -> CalendarDayStatus.UPCOMING // Today before check-in
+            currentHourOfDay >= StaffSalaryDefaults.CHECK_IN_CUTOFF_HOUR -> CalendarDayStatus.ABSENT
+            else -> CalendarDayStatus.UPCOMING // Today before 13:00 cutoff
         }
         val badge = when {
-            dayRecords.isNotEmpty() -> "${dayRecords.size}"
+            adminOverride != null -> when (status) {
+                CalendarDayStatus.PRESENT -> "P"
+                CalendarDayStatus.HALF_DAY -> "H"
+                CalendarDayStatus.ABSENT -> "A"
+                else -> ""
+            }
+            dayRecords.isNotEmpty() -> if (status == CalendarDayStatus.ABSENT && hasLateCheckIn) "L13" else "${dayRecords.size}"
             status == CalendarDayStatus.LEAVE -> "L"
             status == CalendarDayStatus.ABSENT -> "A"
             else -> ""
@@ -665,8 +688,8 @@ fun EmployeeAttendanceCalendarCard(
                     color = NavyBlue
                 )
                 IconButton(
-                    onClick = { if (monthOffset < 0) monthOffset += 1 },
-                    enabled = monthOffset < 0,
+                    onClick = { if (isAdmin || monthOffset < 0) monthOffset += 1 },
+                    enabled = isAdmin || monthOffset < 0,
                     modifier = Modifier.testTag("calendar_next_month_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
@@ -817,10 +840,39 @@ fun AdminGpsDisabledAlertsCard(
     gpsDisabledAlerts: List<CustomerNotification>,
     onMarkAlertRead: (String) -> Unit,
     onTrackEmployeeLocation: (String) -> Unit = {},
+    onClearLogs: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (gpsDisabledAlerts.isEmpty()) return
     val unreadCount = gpsDisabledAlerts.count { !it.read }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear GPS Disabled Logs?") },
+            text = { Text("Delete all ${gpsDisabledAlerts.size} GPS disabled alert log(s)? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClear = false
+                        onClearLogs?.invoke()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_clear_gps_logs_button")
+                ) { Text("Clear Logs") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmClear = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = StatusRedContainer),
@@ -839,7 +891,8 @@ fun AdminGpsDisabledAlertsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.GpsOff, contentDescription = null, tint = StatusRed)
                     Text(
@@ -850,6 +903,29 @@ fun AdminGpsDisabledAlertsCard(
                     )
                 }
                 StatusBadge(text = if (unreadCount > 0) "$unreadCount NEW" else "${gpsDisabledAlerts.size} LOGS")
+            }
+
+            if (onClearLogs != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("clear_gps_disabled_logs_button")
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteSweep,
+                            contentDescription = "Clear GPS disabled logs",
+                            tint = StatusRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clear Logs", color = StatusRed, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
             gpsDisabledAlerts.take(5).forEach { alert ->
@@ -906,10 +982,39 @@ fun AdminOverspeedAlertsCard(
     overspeedShifts: List<AttendanceRecord>,
     onMarkAlertRead: (String) -> Unit,
     onTrackEmployeeLocation: (String) -> Unit = {},
+    onClearLogs: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (speedAlerts.isEmpty() && overspeedShifts.isEmpty()) return
     val unreadCount = speedAlerts.count { !it.read }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear Overspeed Logs?") },
+            text = { Text("Delete ${speedAlerts.size} overspeed alert(s) and reset overspeed counters on ${overspeedShifts.size} shift(s)? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClear = false
+                        onClearLogs?.invoke()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_clear_overspeed_logs_button")
+                ) { Text("Clear Logs") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmClear = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = StatusRedContainer),
@@ -928,7 +1033,8 @@ fun AdminOverspeedAlertsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.Speed, contentDescription = null, tint = StatusRed)
                     Text(
@@ -939,6 +1045,29 @@ fun AdminOverspeedAlertsCard(
                     )
                 }
                 StatusBadge(text = if (unreadCount > 0) "$unreadCount NEW" else "${speedAlerts.size + overspeedShifts.size} LOGS")
+            }
+
+            if (onClearLogs != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("clear_overspeed_logs_button")
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteSweep,
+                            contentDescription = "Clear overspeed logs",
+                            tint = StatusRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clear Logs", color = StatusRed, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
             speedAlerts.take(5).forEach { alert ->

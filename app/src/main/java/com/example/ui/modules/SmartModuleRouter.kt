@@ -251,9 +251,59 @@ fun SmartModuleRouter(
                     cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent, prio
                 )
             },
+            onCreateTicketWithSchedule = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent, prio, prefSlot, assignedTech, startUtc, endUtc ->
+                smartViewModel.createCustomerServiceTicket(
+                    customerName = cName,
+                    customerId = cId,
+                    customerMobile = cMob,
+                    address = addr,
+                    category = cat,
+                    description = desc,
+                    photoUri1 = p1,
+                    photoUri2 = p2,
+                    latitude = lt,
+                    longitude = lg,
+                    preferredAppointmentTime = pref,
+                    aiCallConsent = consent,
+                    priority = prio,
+                    preferredSlot = prefSlot,
+                    assignedTechnician = assignedTech,
+                    scheduledStartUtc = startUtc,
+                    scheduledEndUtc = endUtc
+                )
+            },
+            onCreateTicketWithScheduleAndWarranty = { cName, cId, cMob, addr, cat, desc, p1, p2, lt, lg, pref, consent, prio, prefSlot, assignedTech, startUtc, endUtc, freeApplied, freeNum, freeRem, installDateIso ->
+                smartViewModel.createCustomerServiceTicket(
+                    customerName = cName,
+                    customerId = cId,
+                    customerMobile = cMob,
+                    address = addr,
+                    category = cat,
+                    description = desc,
+                    photoUri1 = p1,
+                    photoUri2 = p2,
+                    latitude = lt,
+                    longitude = lg,
+                    preferredAppointmentTime = pref,
+                    aiCallConsent = consent,
+                    priority = prio,
+                    preferredSlot = prefSlot,
+                    assignedTechnician = assignedTech,
+                    scheduledStartUtc = startUtc,
+                    scheduledEndUtc = endUtc,
+                    freeServiceApplied = freeApplied,
+                    freeServiceNumber = freeNum,
+                    freeServicesRemainingAfter = freeRem,
+                    installationDateIso = installDateIso
+                )
+            },
             lastCreatedTicketConfirmation = lastCreatedTicketConfirmation,
             onDismissCreatedTicketConfirmation = smartViewModel::dismissCreatedTicketConfirmation,
             onAssignTicket = smartViewModel::assignServiceTicket,
+            onAssignTicketWithSchedule = { ticket, staff, etaLabel, startUtc, endUtc, prefSlot, reason ->
+                smartViewModel.assignServiceTicket(ticket, staff, etaLabel, startUtc, endUtc, prefSlot, reason)
+            },
+            onTechCheckIn = smartViewModel::checkInOnServiceTicket,
             onClaimTicket = smartViewModel::claimAvailableTicket,
             onNotifyArrival = smartViewModel::notifyTechnicianArrival,
             onStartWorkWithBeforePhotos = smartViewModel::startTicketWorkWithBeforePhotos,
@@ -263,6 +313,9 @@ fun SmartModuleRouter(
             onAdminReviewCompletion = smartViewModel::adminReviewTicketCompletion,
             onAdminQuickResolve = smartViewModel::adminQuickResolveTicket,
             onAdminToggleSharePdf = smartViewModel::adminToggleShareTicketPdf,
+            onAdminReopenTicket = smartViewModel::adminReopenTicketForEditing,
+            onAdminEditTicketWork = smartViewModel::adminUpdateTicketWorkChanges,
+            onAdminDeleteTicket = smartViewModel::adminDeleteServiceTicket,
             onStartOpeningVoicePrompt = smartViewModel::startOpeningVoicePrompt,
             onEvaluateVoice = smartViewModel::runAiVoiceEvaluation,
             onDirectDtmf = smartViewModel::logDirectDtmfAiCall,
@@ -306,7 +359,33 @@ fun SmartModuleRouter(
                 )
             },
             onRecordInvoicePayment = billingIspViewModel::recordGstBillPayment,
-            onShowTicketOnMap = onShowTicketOnMap
+            onShowTicketOnMap = onShowTicketOnMap,
+            waConfig = waConfig,
+            onReplyTicket = { ticket, message, sendViaWhatsAppApi, sessionBearerToken ->
+                val cleanMsg = message.trim()
+                val roleLabel = if (profile.userRole == UserRole.ACCOUNTS) "Accounts" else "Admin"
+                val targetPhone = ticket.whatsappSenderPhone.ifBlank { ticket.customerMobile }
+                smartViewModel.replyToServiceTicket(
+                    ticket = ticket,
+                    message = cleanMsg,
+                    viaWhatsAppApi = sendViaWhatsAppApi && targetPhone.isNotBlank(),
+                    onSaved = {
+                        if (sendViaWhatsAppApi && targetPhone.isNotBlank()) {
+                            billingIspViewModel.sendWhatsAppBusinessApiMessage(
+                                recipientPhone = targetPhone,
+                                recipientName = ticket.customerName,
+                                useTemplate = false,
+                                templateName = "",
+                                templateLanguage = waConfig.defaultLanguage.ifBlank { "en" },
+                                messageBody = "$roleLabel Reply [${ticket.ticketNumber}]: $cleanMsg",
+                                phoneNumberId = waConfig.phoneNumberId,
+                                graphVersion = waConfig.graphVersion.ifBlank { "v22.0" },
+                                sessionBearerToken = sessionBearerToken
+                            )
+                        }
+                    }
+                )
+            }
         )
         AppModule.AI_DASHBOARD -> AdminTicketAiDashboardScreen(
             metrics = adminAiMetrics,
@@ -329,6 +408,8 @@ fun SmartModuleRouter(
             onCalculateMonthlySalary = smartViewModel::generateMonthlySalaryRecord,
             onSubmitSalaryRequest = smartViewModel::submitSalaryPaymentRequest,
             onReviewSalaryRequest = smartViewModel::reviewSalaryPaymentRequest,
+            onAdminMarkAttendanceForDate = smartViewModel::adminSetAttendanceForDate,
+            onRecordAdvancePayment = smartViewModel::recordStaffAdvancePayment,
             onFeedback = onFeedback
         )
         AppModule.COMPANY_OFFICES -> OfficeGeofenceSettingsScreen(

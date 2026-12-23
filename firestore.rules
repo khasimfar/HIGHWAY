@@ -53,11 +53,22 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isActiveAccounts() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ACCOUNTS' &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAdminOrAccounts() {
+      return isAdmin() || isActiveAccounts();
+    }
+
     function isActiveStaffOrAdmin() {
       return isAdmin() || (
         isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['STAFF', 'ACCOUNTS'] &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
       );
     }
@@ -83,7 +94,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.email is string && data.email.size() <= 150 && (data.email.size() >= 3 || (data.role == 'CUSTOMER' && data.phone.size() >= 6)) &&
              data.phone is string && data.phone.size() <= 30 &&
-             data.role in ['ADMIN', 'STAFF', 'CUSTOMER'] &&
+             data.role in ['ADMIN', 'STAFF', 'ACCOUNTS', 'CUSTOMER'] &&
              data.active is bool &&
              data.employeeId is string && data.employeeId.size() <= 40 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -184,7 +195,29 @@ service cloud.firestore {
              (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
              (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
              (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL']));
+             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
+             (!('preferredSlot' in data) || (data.preferredSlot is string && data.preferredSlot.size() <= 80)) &&
+             (!('assignedTechnicianId' in data) || (data.assignedTechnicianId is string && data.assignedTechnicianId.size() <= 128)) &&
+             (!('assignedAt' in data) || (data.assignedAt is string && data.assignedAt.size() <= 40)) &&
+             (!('scheduledStart' in data) || (data.scheduledStart is string && data.scheduledStart.size() <= 40)) &&
+             (!('scheduledEnd' in data) || (data.scheduledEnd is string && data.scheduledEnd.size() <= 40)) &&
+             (!('actualCheckInAt' in data) || (data.actualCheckInAt is string && data.actualCheckInAt.size() <= 40)) &&
+             (!('assignmentHistory' in data) || (data.assignmentHistory is list && data.assignmentHistory.size() <= 50)) &&
+             (!('rescheduleHistory' in data) || (data.rescheduleHistory is list && data.rescheduleHistory.size() <= 50)) &&
+             (!('baseVisitingChargeInr' in data) || (data.baseVisitingChargeInr is int && data.baseVisitingChargeInr >= 0 && data.baseVisitingChargeInr <= 100000)) &&
+             (!('distanceFromMedakKm' in data) || (data.distanceFromMedakKm is number && data.distanceFromMedakKm >= 0 && data.distanceFromMedakKm <= 5000)) &&
+             (!('extraDistanceKm' in data) || (data.extraDistanceKm is number && data.extraDistanceKm >= 0 && data.extraDistanceKm <= 5000)) &&
+             (!('petrolChargeApplicable' in data) || data.petrolChargeApplicable is bool) &&
+             (!('freeServiceApplied' in data) || data.freeServiceApplied is bool) &&
+             (!('freeServiceNumber' in data) || (data.freeServiceNumber is int && data.freeServiceNumber >= 0 && data.freeServiceNumber <= 5)) &&
+             (!('freeServicesRemainingAfter' in data) || (data.freeServicesRemainingAfter is int && data.freeServicesRemainingAfter >= 0 && data.freeServicesRemainingAfter <= 5)) &&
+             (!('installationDateIso' in data) || (data.installationDateIso is string && data.installationDateIso.size() <= 40)) &&
+             (!('chargePolicySummary' in data) || (data.chargePolicySummary is string && data.chargePolicySummary.size() <= 200)) &&
+             (!('latestReplyMessage' in data) || (data.latestReplyMessage is string && data.latestReplyMessage.size() <= 500)) &&
+             (!('latestReplyByName' in data) || (data.latestReplyByName is string && data.latestReplyByName.size() <= 100)) &&
+             (!('latestReplyByRole' in data) || (data.latestReplyByRole in ['ADMIN', 'ACCOUNTS', ''])) &&
+             (!('latestReplyAt' in data) || (data.latestReplyAt is string && data.latestReplyAt.size() <= 40)) &&
+             (!('replyHistory' in data) || (data.replyHistory is list && data.replyHistory.size() <= 50));
     }
 
     function isValidServiceTicket(data) {
@@ -192,8 +225,14 @@ service cloud.firestore {
                'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
                'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
                'beforePhotoUri1', 'beforePhotoUri2',
-               'latitude', 'longitude', 'preferredAppointmentTime', 'assignedStaffUid',
-               'assignedStaffName', 'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
+               'latitude', 'longitude', 'preferredAppointmentTime', 'preferredSlot', 'assignedStaffUid',
+               'assignedStaffName', 'assignedTechnicianId', 'assignedAt', 'scheduledStart', 'scheduledEnd',
+               'actualCheckInAt', 'assignmentHistory', 'rescheduleHistory',
+               'baseVisitingChargeInr', 'distanceFromMedakKm', 'extraDistanceKm', 'petrolChargeApplicable',
+               'freeServiceApplied', 'freeServiceNumber', 'freeServicesRemainingAfter', 'installationDateIso',
+               'chargePolicySummary',
+               'latestReplyMessage', 'latestReplyByName', 'latestReplyByRole', 'latestReplyAt', 'replyHistory',
+               'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
                'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
                'completionNotes', 'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
                'customerSignaturePhotoUri', 'completedAtMs', 'reopenCount', 'adminApprovalStatus', 'adminApprovedBy',
@@ -224,7 +263,7 @@ service cloud.firestore {
              data.priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
                'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
-               'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
+               'RESCHEDULED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
              data.aiCallConsent is bool && data.aiOptOut is bool &&
              data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
@@ -242,11 +281,12 @@ service cloud.firestore {
       return data.priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
                'NEW', 'AVAILABLE', 'OPEN', 'ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED',
-               'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
+               'RESCHEDULED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
              (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
-             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool);
+             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
+             hasValidServiceTicketOptionalFields(data);
     }
 
     function hasValidServiceTicketEmailAuth(data) {
@@ -1456,7 +1496,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        hasValidTimestampsOnCreate(incoming()) && (
                          (incoming().role == 'ADMIN' && isBootstrappedAdmin() && incoming().active == true) ||
-                         (incoming().role == 'STAFF' &&
+                         (incoming().role in ['STAFF', 'ACCOUNTS'] &&
                           isVerifiedEmail() &&
                           incoming().email.lower() == userEmailLower() &&
                           userEmailLower().matches('^[a-zA-Z0-9_.+\\-]+@gmail\\.com$') &&
@@ -1710,13 +1750,13 @@ service cloud.firestore {
 
     match /tickets/{ticketId} {
       allow get: if isSignedIn() && isValidId(ticketId) && (
-        isAdmin() ||
+        isAdminOrAccounts() ||
         existing().employeeId == request.auth.uid ||
         existing().customerId == request.auth.uid ||
         existing().createdBy == request.auth.uid ||
         (isActiveStaffOrAdmin() && existing().employeeId == '' && existing().status == 'PENDING')
       );
-      allow list: if isBootstrappedAdmin() || (
+      allow list: if isAdminOrAccounts() || (
         isSignedIn() && (
           resource.data.employeeId == request.auth.uid ||
           resource.data.customerId == request.auth.uid ||
@@ -1758,14 +1798,14 @@ service cloud.firestore {
 
     match /service_tickets/{ticketId} {
       allow get: if isSignedIn() && isValidId(ticketId) && (
-        isAdmin() ||
+        isAdminOrAccounts() ||
         existing().customerUid == request.auth.uid ||
         existing().createdBy == request.auth.uid ||
         (isVerifiedEmail() && existing().customerEmail == userEmailLower()) ||
         existing().assignedStaffUid == request.auth.uid ||
         (isActiveStaffOrAdmin() && existing().assignedStaffUid == '' && existing().status in ['NEW', 'AVAILABLE', 'OPEN'])
       );
-      allow list: if isBootstrappedAdmin() || (
+      allow list: if isAdminOrAccounts() || (
         isSignedIn() && (
           resource.data.customerUid == request.auth.uid ||
           resource.data.createdBy == request.auth.uid ||
@@ -1800,20 +1840,25 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time && (
                          (isAdmin() && isValidServiceTicketAdminUpdate(incoming())) ||
+                         (isActiveAccounts() &&
+                          hasValidServiceTicketOptionalFields(incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'latestReplyMessage', 'latestReplyByName', 'latestReplyByRole', 'latestReplyAt', 'replyHistory', 'updatedAt'
+                          ])) ||
                          (existing().assignedStaffUid == '' &&
                           existing().status in ['NEW', 'AVAILABLE', 'OPEN'] &&
                           incoming().assignedStaffUid == request.auth.uid &&
                           incoming().assignedStaffName is string && incoming().assignedStaffName.size() <= 100 &&
                           incoming().status == 'ASSIGNED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffUid', 'assignedStaffName', 'status', 'updatedAt']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffUid', 'assignedStaffName', 'assignedTechnicianId', 'assignedAt', 'assignmentHistory', 'status', 'updatedAt']) &&
                           isActiveStaffOrAdmin()) ||
                          (existing().assignedStaffUid == request.auth.uid &&
                           existing().status != 'CLOSED' &&
-                          incoming().status in ['ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL'] &&
+                          incoming().status in ['ASSIGNED', 'TECH_EN_ROUTE', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'RESCHEDULED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL'] &&
                           incoming().completedAtMs is int && incoming().completedAtMs >= 0 &&
                           (!('adminApprovalStatus' in incoming()) || incoming().adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED']) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'status', 'arrivalNotified', 'beforePhotoUri1', 'beforePhotoUri2',
+                            'status', 'arrivalNotified', 'actualCheckInAt', 'beforePhotoUri1', 'beforePhotoUri2',
                             'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
                             'completionNotes', 'resolutionRemarks', 'completionPhotoUri1', 'completionPhotoUri2',
                             'completionPhotoUris', 'customerSignatureData', 'customerSignaturePhotoUri',
@@ -2082,11 +2127,11 @@ service cloud.firestore {
 
     match /payment_records/{paymentId} {
       allow get: if isSignedIn() && isValidId(paymentId) && (
-        isAdmin() ||
+        isAdminOrAccounts() ||
         existing().collectedByUid == request.auth.uid ||
         existing().customerId == request.auth.uid
       );
-      allow list: if isBootstrappedAdmin() || (
+      allow list: if isAdminOrAccounts() || (
         isSignedIn() && (
           resource.data.collectedByUid == request.auth.uid ||
           resource.data.customerId == request.auth.uid
@@ -2151,8 +2196,8 @@ service cloud.firestore {
     }
 
     match /salary_settings/{staffUid} {
-      allow get: if isSignedIn() && isValidId(staffUid) && (isAdmin() || isOwner(staffUid));
-      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(staffUid) && (isAdminOrAccounts() || isOwner(staffUid));
+      allow list: if isAdminOrAccounts() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
       allow create: if isAdmin() &&
                        isValidId(staffUid) &&
                        isValidSalarySetting(incoming()) &&
@@ -2169,8 +2214,8 @@ service cloud.firestore {
     }
 
     match /salary_records/{recordId} {
-      allow get: if isSignedIn() && isValidId(recordId) && (isAdmin() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
-      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(recordId) && (isAdminOrAccounts() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
+      allow list: if isAdminOrAccounts() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
       allow create: if isAdmin() &&
                        isValidId(recordId) &&
                        isValidSalaryRecord(incoming()) &&
@@ -2185,8 +2230,8 @@ service cloud.firestore {
     }
 
     match /payment_requests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (isAdmin() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
-      allow list: if isBootstrappedAdmin() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(requestId) && (isAdminOrAccounts() || (isActiveStaffOrAdmin() && existing().staffUid == request.auth.uid));
+      allow list: if isAdminOrAccounts() || (isActiveStaffOrAdmin() && resource.data.staffUid == request.auth.uid);
       allow create: if isActiveStaffOrAdmin() &&
                        isValidId(requestId) &&
                        isValidPaymentRequest(incoming()) &&
@@ -2324,11 +2369,11 @@ service cloud.firestore {
 
     match /gst_documents/{docId} {
       allow get: if isSignedIn() && isValidId(docId) && (
-        isAdmin() ||
+        isAdminOrAccounts() ||
         (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid) ||
         (existing().partyUid == request.auth.uid && existing().status == 'FINALIZED')
       );
-      allow list: if isBootstrappedAdmin() || (
+      allow list: if isAdminOrAccounts() || (
         isSignedIn() && (
           (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid) ||
           (resource.data.partyUid == request.auth.uid && resource.data.status == 'FINALIZED')
@@ -2536,7 +2581,8 @@ service cloud.firestore {
     }
 
     match /whatsapp_config/{configId} {
-      allow get, list: if isAdmin();
+      allow get: if isAdminOrAccounts();
+      allow list: if isAdmin();
       allow create: if isAdmin() &&
                        isValidId(configId) &&
                        isValidWhatsAppConfig(incoming()) &&
@@ -2552,7 +2598,7 @@ service cloud.firestore {
 
     match /whatsapp_outbox/{jobId} {
       allow get, list: if isActiveStaffOrAdmin();
-      allow create: if isAdmin() &&
+      allow create: if isAdminOrAccounts() &&
                        isValidId(jobId) &&
                        isValidWhatsAppOutboxJob(incoming()) &&
                        incoming().createdBy == request.auth.uid &&

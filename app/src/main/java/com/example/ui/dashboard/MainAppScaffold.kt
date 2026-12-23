@@ -116,46 +116,44 @@ fun MainAppScaffold(
         }
     }
 
-    var notificationsPrimed by remember { mutableStateOf(false) }
-    val seenUnreadIds = remember { mutableStateListOf<String>() }
-    LaunchedEffect(notificationsState) {
+    val currentSessionUid = profile?.userId.orEmpty()
+    val sessionLoginSec = remember(currentSessionUid) { System.currentTimeMillis() / 1000L }
+    var notificationsPrimed by remember(currentSessionUid) { mutableStateOf(false) }
+    val seenUnreadIds = remember(currentSessionUid) { mutableStateListOf<String>() }
+    LaunchedEffect(notificationsState, currentSessionUid) {
+        if (currentSessionUid.isBlank()) return@LaunchedEffect
         val list = (notificationsState as? UiState.Success)?.data ?: return@LaunchedEffect
         val unread = list.filter { !it.read }
-        val unreadIds = unread.map { it.id }
-        val nowSec = System.currentTimeMillis() / 1000L
+        val unreadIds = unread.map { it.id }.filter { it.isNotBlank() }
         val candidateAlerts = if (!notificationsPrimed) {
+            // Never replay old/existing notifications when logging in: mark all current IDs seen once.
             seenUnreadIds.addAll(unreadIds)
+            ReminderAlarmReceiver.markPushedAlertKeys(context, unreadIds.map { "NOTIF_$it" })
             notificationsPrimed = true
-            unread.filter { alert ->
-                val isCritical = alert.type == "SPEED_ALERT" || alert.type == "GPS_DISABLED_ALERT"
-                val isTicketPush = ReminderAlarmReceiver.isCustomerTicketPushType(
-                    type = alert.type,
-                    ticketId = alert.ticketId,
-                    ticketNumber = alert.ticketNumber
-                )
-                val createdSec = alert.createdAt?.seconds ?: 0L
-                val isFreshCritical = isCritical && (createdSec == 0L || (nowSec - createdSec) <= 120L)
-                val isFreshTicket = isTicketPush && (createdSec == 0L || (nowSec - createdSec) <= 600L)
-                (isFreshCritical || isFreshTicket) &&
-                    !ReminderAlarmReceiver.hasPushedAlertKey(context, "NOTIF_${alert.id}")
-            }
+            emptyList()
         } else {
-            val newAlerts = unread.filter {
-                it.id.isNotBlank() &&
-                    it.id !in seenUnreadIds &&
-                    !ReminderAlarmReceiver.hasPushedAlertKey(context, "NOTIF_${it.id}")
+            val newAlerts = unread.filter { alert ->
+                val createdSec = alert.createdAt?.seconds ?: 0L
+                val isAfterLogin = createdSec == 0L || createdSec >= (sessionLoginSec - 120L)
+                alert.id.isNotBlank() &&
+                    isAfterLogin &&
+                    alert.id !in seenUnreadIds &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, "NOTIF_${alert.id}")
             }
             seenUnreadIds.addAll(newAlerts.map { it.id })
             newAlerts
         }
         if (candidateAlerts.isNotEmpty()) {
             val pushedKeys = mutableListOf<String>()
-            candidateAlerts.take(3).forEachIndexed { idx, alert ->
+            candidateAlerts.take(5).forEachIndexed { idx, alert ->
                 val isSpeedAlert = alert.type == "SPEED_ALERT"
                 val isGpsDisabledAlert = alert.type == "GPS_DISABLED_ALERT"
                 val isAttendanceAlert = isSpeedAlert || isGpsDisabledAlert || alert.type == "ATTENDANCE_SITE_APPROVAL"
+                val isWakeAlarmPush = alert.type == "ALARM_PUSH" ||
+                    alert.title.contains("8:00 AM", ignoreCase = true) ||
+                    alert.title.contains("08:00 AM", ignoreCase = true)
                 val isAlarm = isSpeedAlert || isGpsDisabledAlert ||
-                    alert.type == "ALARM_PUSH" ||
+                    isWakeAlarmPush ||
                     alert.type.contains("ALARM", ignoreCase = true)
                 val isTicketAlert = ReminderAlarmReceiver.isCustomerTicketPushType(
                     type = alert.type,
@@ -178,7 +176,14 @@ fun MainAppScaffold(
                     pushedKeys.add(ticketPoolDedupKey)
                 }
 
-                if (!alreadyPushedFromPool) {
+                // Prevent duplicate 8:00 AM alarm push if local alarm already fired today
+                val skipDuplicateWakeAlarm = isWakeAlarmPush && ReminderAlarmReceiver.hasWakeAlarmFiredToday(context)
+                if (isWakeAlarmPush && !skipDuplicateWakeAlarm) {
+                    ReminderAlarmReceiver.markWakeAlarmFiredToday(context)
+                }
+
+                val skipDisabledTicketPush = isTicketAlert && !ReminderAlarmReceiver.isTicketPushEnabled(context)
+                if (!alreadyPushedFromPool && !skipDuplicateWakeAlarm && !skipDisabledTicketPush) {
                     val route = when {
                         isAttendanceAlert -> "ATTENDANCE"
                         alert.type.contains("REMINDER", ignoreCase = true) || isAlarm -> "REMINDERS"
@@ -201,8 +206,8 @@ fun MainAppScaffold(
         }
     }
 
-    var ticketPoolPrimed by remember { mutableStateOf(false) }
-    val seenOpenPoolKeys = remember { mutableStateListOf<String>() }
+    var ticketPoolPrimed by remember(currentSessionUid) { mutableStateOf(false) }
+    val seenOpenPoolKeys = remember(currentSessionUid) { mutableStateListOf<String>() }
     LaunchedEffect(serviceTicketsState, ticketsState, profile) {
         val active = profile ?: return@LaunchedEffect
         if (!active.active || (active.userRole != UserRole.ADMIN && active.userRole != UserRole.STAFF)) {
@@ -212,7 +217,6 @@ fun MainAppScaffold(
         val legList = (ticketsState as? UiState.Success)?.data
         if (svcList == null && legList == null) return@LaunchedEffect
 
-        val nowSec = System.currentTimeMillis() / 1000L
         data class TicketPushCandidate(
             val key: String,
             val title: String,
@@ -227,11 +231,12 @@ fun MainAppScaffold(
                 .forEach { t ->
                     val hasGps = t.latitude != 0.0 || t.longitude != 0.0
                     val gpsInfo = if (hasGps) " • GPS: ${"%.5f".format(t.latitude)}, ${"%.5f".format(t.longitude)}" else ""
+                    val reachInfo = if (t.preferredAppointmentTime.isNotBlank()) " • Reach: ${t.preferredAppointmentTime}" else ""
                     add(
                         TicketPushCandidate(
                             key = "SVC_${t.id}",
                             title = "New Customer Ticket: ${t.ticketNumber.ifBlank { t.category }}",
-                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }}$gpsInfo — Tap to Navigate / Assign",
+                            message = "${t.customerName.ifBlank { "Customer" }} • ${t.address.ifBlank { t.category }}$reachInfo$gpsInfo — Tap to Navigate / Assign",
                             createdSec = t.createdAt?.seconds ?: 0L,
                             lat = t.latitude,
                             lng = t.longitude
@@ -255,24 +260,26 @@ fun MainAppScaffold(
         }
 
         val ticketsToPush = if (!ticketPoolPrimed) {
-            seenOpenPoolKeys.addAll(currentPool.map { it.key })
+            // Never replay old open tickets on login: mark all existing pool items seen silently.
+            val existingKeys = currentPool.map { it.key }
+            seenOpenPoolKeys.addAll(existingKeys)
+            ReminderAlarmReceiver.markPushedAlertKeys(context, existingKeys)
             ticketPoolPrimed = true
-            currentPool.filter { cand ->
-                (cand.createdSec == 0L || (nowSec - cand.createdSec) <= 600L) &&
-                    !ReminderAlarmReceiver.hasPushedAlertKey(context, cand.key)
-            }
+            emptyList()
         } else {
-            val brandNew = currentPool.filter {
-                it.key !in seenOpenPoolKeys &&
-                    !ReminderAlarmReceiver.hasPushedAlertKey(context, it.key)
+            val brandNew = currentPool.filter { cand ->
+                val isAfterLogin = cand.createdSec == 0L || cand.createdSec >= (sessionLoginSec - 120L)
+                isAfterLogin &&
+                    cand.key !in seenOpenPoolKeys &&
+                    !ReminderAlarmReceiver.hasPushedAlertKey(context, cand.key)
             }
             seenOpenPoolKeys.addAll(brandNew.map { it.key })
             brandNew
         }
 
-        if (ticketsToPush.isNotEmpty()) {
+        if (ticketsToPush.isNotEmpty() && ReminderAlarmReceiver.isTicketPushEnabled(context)) {
             val pushedPoolKeys = mutableListOf<String>()
-            ticketsToPush.take(3).forEachIndexed { idx, item ->
+            ticketsToPush.take(5).forEachIndexed { idx, item ->
                 pushedPoolKeys.add(item.key)
                 ReminderAlarmReceiver.showPushAlertNotification(
                     context = context,
@@ -287,6 +294,8 @@ fun MainAppScaffold(
                 )
             }
             ReminderAlarmReceiver.markPushedAlertKeys(context, pushedPoolKeys)
+        } else if (ticketsToPush.isNotEmpty()) {
+            ReminderAlarmReceiver.markPushedAlertKeys(context, ticketsToPush.map { it.key })
         }
     }
 
@@ -371,7 +380,7 @@ fun MainAppScaffold(
                                     modifier = Modifier.padding(22.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text("Staff Authorization Required", style = MaterialTheme.typography.headlineSmall)
+                                    Text("Staff / Accounts Authorization Required", style = MaterialTheme.typography.headlineSmall)
                                     TricolourAccentBar()
                                     Text(
                                         text = stringResource(R.string.error_staff_not_authorized),
@@ -379,7 +388,7 @@ fun MainAppScaffold(
                                     )
                                     if (!isGmail) {
                                         Text(
-                                            text = "Only Admin-authorized @gmail.com IDs can log in as Staff.",
+                                            text = "Only Admin-authorized @gmail.com IDs can log in as Staff or Accounts.",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.error
                                         )
@@ -393,6 +402,10 @@ fun MainAppScaffold(
                                         onClick = { viewModel.activateProfile(UserRole.STAFF) },
                                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
                                     ) { Text("Check Staff Authorization Again") }
+                                    FilledTonalButton(
+                                        onClick = { viewModel.activateProfile(UserRole.ACCOUNTS) },
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                    ) { Text("Check Accounts Authorization Again") }
                                     OutlinedButton(
                                         onClick = { viewModel.activateProfile(UserRole.CUSTOMER) },
                                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
@@ -570,8 +583,20 @@ private fun AuthenticatedWorkspace(
         standaloneSpeedGuardEnabled = enabled
         OdometerBackgroundStateStore.setStandaloneSpeedGuardEnabled(context, enabled)
         if (enabled) {
-            onLocalFeedback("Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard enabled")
+            val started = com.example.location.OdometerForegroundService.startStandaloneSpeedGuard(
+                context = context,
+                profile = profile,
+                policy = speedAlertPolicy
+            )
+            if (started) {
+                onLocalFeedback("Background Monitor & >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard active")
+            } else {
+                onLocalFeedback("Background mode enabled — grant location permission to start GPS monitoring")
+            }
         } else {
+            if (activeMyShift == null) {
+                com.example.location.OdometerForegroundService.stopTracking(context)
+            }
             onLocalFeedback("Background >${speedAlertPolicy.step2AlertKmh} km/h Speed Guard paused")
         }
     }
@@ -835,8 +860,20 @@ private fun AuthenticatedWorkspace(
                                     speedAlertPolicy = speedAlertPolicy,
                                     isSubmitting = isSubmitting,
                                     onCheckIn = { lat, lng, addr, note, locType, siteId, dist, geoStatus, isMock, startOdo, gpsVerified ->
-                                        viewModel.checkIn(lat, lng, addr, note, locType, siteId, dist, geoStatus, isMock, startOdo, gpsVerified)
-                                        smartViewModel.notifyCheckInLiveTracking()
+                                        viewModel.checkIn(
+                                            lat = lat,
+                                            lng = lng,
+                                            address = addr,
+                                            selfieNote = note,
+                                            locationType = locType,
+                                            targetSiteId = siteId,
+                                            distanceMeters = dist,
+                                            geofenceStatus = geoStatus,
+                                            mockLocationFlagged = isMock,
+                                            startOdometerKm = startOdo,
+                                            gpsVerified = gpsVerified,
+                                            onSuccess = { smartViewModel.notifyCheckInLiveTracking() }
+                                        )
                                     },
                                     onCheckOut = { attId, lat, lng, addr, gpsKm, maxSpd ->
                                         viewModel.checkOut(attId, lat, lng, addr, gpsKm, maxSpd)
@@ -852,6 +889,24 @@ private fun AuthenticatedWorkspace(
                                     onTrackEmployeeLocation = onTrackEmployeeLocation,
                                     standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
                                     onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
+                                    onAdminMarkAttendanceForDate = smartViewModel::adminSetAttendanceForDate,
+                                    onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
+                                        {
+                                            smartViewModel.clearAlertNotifications(
+                                                gpsDisabledAlerts.map { it.id },
+                                                "GPS disabled logs"
+                                            )
+                                        }
+                                    } else null,
+                                    onClearOverspeedLogs = if (profile.userRole == UserRole.ADMIN) {
+                                        { shifts ->
+                                            smartViewModel.clearAlertNotifications(
+                                                speedAlerts.map { it.id },
+                                                "overspeed alerts"
+                                            )
+                                            viewModel.clearOverspeedShiftLogs(shifts)
+                                        }
+                                    } else null,
                                     onFeedback = onLocalFeedback
                                 )
                                 AppModule.TICKETS -> TicketsScreen(
@@ -991,7 +1046,27 @@ private fun AuthenticatedWorkspace(
                                         standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
                                         onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
                                         onFeedback = onLocalFeedback,
-                                        stockAlerts = liveStockAlerts
+                                        stockAlerts = liveStockAlerts,
+                                        onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
+                                            {
+                                                smartViewModel.clearAlertNotifications(
+                                                    gpsDisabledAlerts.map { it.id },
+                                                    "GPS disabled logs"
+                                                )
+                                            }
+                                        } else null,
+                                        onClearOverspeedLogs = if (profile.userRole == UserRole.ADMIN) {
+                                            {
+                                                val overspeedShifts = attendance.filter {
+                                                    it.maxSpeedKmh > speedAlertPolicy.step2AlertKmh || it.overspeedCount > 0
+                                                }
+                                                smartViewModel.clearAlertNotifications(
+                                                    speedAlerts.map { it.id },
+                                                    "overspeed alerts"
+                                                )
+                                                viewModel.clearOverspeedShiftLogs(overspeedShifts)
+                                            }
+                                        } else null
                                     )
                                 }
                                 MainTab.MAP -> FieldMapScreen(
@@ -1013,7 +1088,34 @@ private fun AuthenticatedWorkspace(
                                     onOpenOfflineMaps = { activeModule = AppModule.OFFLINE_MAPS },
                                     onRequestLocationPermission = requestLocationPerm,
                                     focusedTicketId = focusedTicketId,
-                                    onClearFocusedTicket = { focusedTicketId = null }
+                                    onClearFocusedTicket = { focusedTicketId = null },
+                                    speedAlerts = speedAlerts,
+                                    speedAlertPolicy = speedAlertPolicy,
+                                    onSaveSpeedAlertPolicy = { newPolicy ->
+                                        viewModel.saveSpeedAlertPolicy(newPolicy)
+                                        onLocalFeedback(
+                                            if (newPolicy.speedAlertsEnabled) {
+                                                "Overspeed alerts enabled (${newPolicy.step1WarningKmh}/${newPolicy.step2AlertKmh}/${newPolicy.step3CriticalKmh} km/h)"
+                                            } else {
+                                                "Overspeed alerts paused"
+                                            }
+                                        )
+                                    },
+                                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
+                                    onClearOverspeedLogs = if (profile.userRole == UserRole.ADMIN) {
+                                        {
+                                            val overspeedShifts = attendance.filter {
+                                                it.maxSpeedKmh > speedAlertPolicy.step2AlertKmh || it.overspeedCount > 0
+                                            }
+                                            smartViewModel.clearAlertNotifications(
+                                                speedAlerts.map { it.id },
+                                                "overspeed alerts"
+                                            )
+                                            viewModel.clearOverspeedShiftLogs(overspeedShifts)
+                                            onLocalFeedback("Overspeed logs cleared.")
+                                        }
+                                    } else null
                                 )
                                 MainTab.TICKETS -> TicketsScreen(
                                     profile = profile,

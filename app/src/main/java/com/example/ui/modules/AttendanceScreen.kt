@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MyLocation
@@ -26,12 +27,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
+import java.io.File
 import com.example.data.*
 import com.example.location.LiveDutyTelemetryUi
 import com.example.location.OVERSPEED_THRESHOLD_KMH
@@ -100,6 +105,9 @@ fun AttendanceScreen(
     onTrackEmployeeLocation: (String) -> Unit = {},
     standaloneSpeedGuardEnabled: Boolean = false,
     onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
+    onAdminMarkAttendanceForDate: (UserProfile, String, String, String) -> Unit = { _, _, _, _ -> },
+    onClearGpsDisabledLogs: (() -> Unit)? = null,
+    onClearOverspeedLogs: ((List<AttendanceRecord>) -> Unit)? = null,
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -124,8 +132,20 @@ fun AttendanceScreen(
     var selfieNote by remember { mutableStateOf("") }
     var startOdometerInput by remember { mutableStateOf("") }
     var showSelfieDialog by remember { mutableStateOf(false) }
+    var showAutoCaptureDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val todayDateKey = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    var editorDateKey by remember { mutableStateOf(todayDateKey) }
+    var biometricEnabled by remember(profile.userId) {
+        mutableStateOf(StaffPhotoStore.isBiometricEnabled(context, profile.userId))
+    }
+    var lastAttPhotoPath by remember(profile.userId) {
+        mutableStateOf(StaffPhotoStore.getLastAttendancePhotoPath(context, profile.userId))
+    }
+    val myRefPhotoPath = remember(profile.userId) {
+        StaffPhotoStore.getStaffPhotoPath(context, profile.userId)
+    }
     LaunchedEffect(Unit) {
         val hasFine = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -179,8 +199,12 @@ fun AttendanceScreen(
     val myRecords = remember(records, profile.userId) {
         records.filter { it.userId == profile.userId }
     }
-    val activeShift = myRecords.firstOrNull { it.status == "CHECKED_IN" }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val activeShift = remember(myRecords, todayDateKey, nowMs) {
+        myRecords
+            .filter { !isStaleOpenShift(it, todayKey = todayDateKey, nowMs = nowMs) }
+            .maxByOrNull { it.checkInTimeMs }
+    }
     LaunchedEffect(activeShift?.id) {
         nowMs = System.currentTimeMillis()
         while (activeShift != null) {
@@ -261,6 +285,40 @@ fun AttendanceScreen(
         )
     }
 
+    if (showAutoCaptureDialog) {
+        AutoCaptureAttendanceDialog(
+            title = "Auto-Capture Photo Attendance",
+            referencePhotoPath = myRefPhotoPath,
+            staffName = profile.name.ifBlank { "Staff Member" },
+            onDismiss = { showAutoCaptureDialog = false },
+            onCapturedAndMark = { photoPath, verificationNote ->
+                showAutoCaptureDialog = false
+                if (!photoPath.isNullOrBlank()) {
+                    StaffPhotoStore.saveLastAttendancePhotoPath(context, profile.userId, photoPath)
+                    lastAttPhotoPath = photoPath
+                }
+                selfieNote = verificationNote
+                if (!mockFlagged) {
+                    onCheckIn(
+                        lat,
+                        lng,
+                        locationLabel.ifBlank { selectedType.label },
+                        verificationNote,
+                        selectedType.name,
+                        targetIdStr,
+                        distanceMeters,
+                        computedGeofenceStatus,
+                        mockFlagged,
+                        startOdometerInput.toLongOrNull() ?: 0L,
+                        gpsCaptured
+                    )
+                } else {
+                    onFeedback("Mock GPS detected — attendance blocked.")
+                }
+            }
+        )
+    }
+
     correctingRecord?.let { rec ->
         AlertDialog(
             onDismissRequest = { correctingRecord = null },
@@ -325,7 +383,8 @@ fun AttendanceScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("attendance_lazy_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -350,7 +409,8 @@ fun AttendanceScreen(
                     AdminGpsDisabledAlertsCard(
                         gpsDisabledAlerts = gpsDisabledAlerts,
                         onMarkAlertRead = onMarkAlertRead,
-                        onTrackEmployeeLocation = onTrackEmployeeLocation
+                        onTrackEmployeeLocation = onTrackEmployeeLocation,
+                        onClearLogs = onClearGpsDisabledLogs
                     )
                 }
             }
@@ -490,7 +550,8 @@ fun AttendanceScreen(
                     speedAlerts = speedAlerts,
                     overspeedShifts = overspeedShifts,
                     onMarkAlertRead = onMarkAlertRead,
-                    onTrackEmployeeLocation = onTrackEmployeeLocation
+                    onTrackEmployeeLocation = onTrackEmployeeLocation,
+                    onClearLogs = onClearOverspeedLogs?.let { cb -> { cb(overspeedShifts) } }
                 )
             }
         }
@@ -503,10 +564,33 @@ fun AttendanceScreen(
                 records = records,
                 leaves = leaves,
                 selectedDateKey = selectedCalendarDate,
-                onSelectDateKey = { selectedCalendarDate = it },
+                onSelectDateKey = { picked ->
+                    selectedCalendarDate = picked
+                    if (!picked.isNullOrBlank()) {
+                        editorDateKey = picked
+                    }
+                },
                 selectedEmployeeUid = selectedCalendarStaffUid,
                 onSelectEmployeeUid = { selectedCalendarStaffUid = it }
             )
+        }
+
+        if (isAdmin) {
+            item {
+                AdminAllStaffAttendanceEditorCard(
+                    staffUsers = staffUsers,
+                    records = records,
+                    leaves = leaves,
+                    selectedDateKey = editorDateKey,
+                    onChangeDateKey = { newDate ->
+                        editorDateKey = newDate
+                        selectedCalendarDate = newDate
+                    },
+                    isSubmitting = isSubmitting,
+                    onAdminMarkAttendanceForDate = onAdminMarkAttendanceForDate,
+                    onPhotoUpdated = onFeedback
+                )
+            }
         }
 
         item {
@@ -707,6 +791,129 @@ fun AttendanceScreen(
                         )
                     }
 
+                    if (activeShift == null && !(isAdmin && adminSelectedStaff != null)) {
+                        if (!lastAttPhotoPath.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AsyncImage(
+                                    model = File(lastAttPhotoPath!!),
+                                    contentDescription = "Latest auto-captured attendance photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Text(
+                                    text = "Last auto-captured attendance photo saved",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IndianGreen
+                                )
+                            }
+                        }
+
+                        // Biometric option toggle & fast actions
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = NavyContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("attendance_biometric_photo_panel")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = "Biometric Attendance Option",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyBlue
+                                        )
+                                        Text(
+                                            text = if (biometricEnabled) "Fingerprint / Face / Device Lock enabled" else "Biometric option turned off",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = biometricEnabled,
+                                        onCheckedChange = { enabled ->
+                                            biometricEnabled = enabled
+                                            StaffPhotoStore.setBiometricEnabled(context, profile.userId, enabled)
+                                        },
+                                        modifier = Modifier.testTag("attendance_biometric_toggle")
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (biometricEnabled) {
+                                        Button(
+                                            onClick = {
+                                                BiometricAttendanceHelper.authenticateForAttendance(
+                                                    context = context,
+                                                    onSuccess = { note ->
+                                                        selfieNote = note
+                                                        onCheckIn(
+                                                            lat,
+                                                            lng,
+                                                            locationLabel.ifBlank { selectedType.label },
+                                                            note,
+                                                            selectedType.name,
+                                                            targetIdStr,
+                                                            distanceMeters,
+                                                            computedGeofenceStatus,
+                                                            mockFlagged,
+                                                            startOdometerInput.toLongOrNull() ?: 0L,
+                                                            gpsCaptured
+                                                        )
+                                                    },
+                                                    onError = { err -> onFeedback(err) }
+                                                )
+                                            },
+                                            enabled = !isSubmitting && !mockFlagged,
+                                            colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("attendance_biometric_checkin_button")
+                                        ) {
+                                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Biometric", maxLines = 1)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { showAutoCaptureDialog = true },
+                                        enabled = !isSubmitting && !mockFlagged,
+                                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("attendance_auto_photo_checkin_button")
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Auto Photo", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     val targetStaff = if (isAdmin) adminSelectedStaff else null
                     if (targetStaff != null) {
                         Text(
@@ -792,7 +999,7 @@ fun AttendanceScreen(
                                 onCheckIn(
                                     lat,
                                     lng,
-                                    locationLabel,
+                                    locationLabel.ifBlank { selectedType.label },
                                     selfieNote.ifBlank { "Shift check-in verified" },
                                     selectedType.name,
                                     targetIdStr,

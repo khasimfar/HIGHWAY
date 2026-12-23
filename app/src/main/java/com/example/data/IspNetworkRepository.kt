@@ -51,7 +51,7 @@ class IspNetworkRepository(
     fun observeRailwireSubscribers(role: UserRole): Flow<List<RailwireSubscriber>> = flow {
         val uid = requireUid()
         val query = when (role) {
-            UserRole.ADMIN -> db.collection("railwire_subscribers")
+            UserRole.ADMIN, UserRole.ACCOUNTS -> db.collection("railwire_subscribers")
             UserRole.STAFF -> db.collection("railwire_subscribers").whereEqualTo("assignedStaffUid", uid)
             UserRole.CUSTOMER -> db.collection("railwire_subscribers").whereEqualTo("internalCustomerId", uid)
         }

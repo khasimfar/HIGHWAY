@@ -113,7 +113,7 @@ class HighwayEyeViewModel(
             when {
                 profile == null || !profile.active -> flowOf(emptyList())
                 profile.userRole == UserRole.ADMIN -> repository.observeAttendance(isAdmin = true)
-                profile.userRole == UserRole.STAFF -> repository.observeAttendance(isAdmin = false)
+                profile.userRole == UserRole.STAFF || profile.userRole == UserRole.ACCOUNTS -> repository.observeAttendance(isAdmin = false)
                 else -> flowOf(emptyList())
             }
         }
@@ -197,7 +197,7 @@ class HighwayEyeViewModel(
     val upiConfigState: StateFlow<UpiConfig> = activeProfileFlow
         .flatMapLatest { profile ->
             if (profile != null && profile.active &&
-                (profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.STAFF)
+                (profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.STAFF || profile.userRole == UserRole.ACCOUNTS)
             ) {
                 repository.observeUpiConfig()
                     .map { it ?: UpiConfig() }
@@ -217,7 +217,7 @@ class HighwayEyeViewModel(
             when {
                 profile == null || !profile.active -> flowOf(emptyList())
                 profile.userRole == UserRole.ADMIN -> repository.observeExpenses(isAdmin = true)
-                profile.userRole == UserRole.STAFF -> repository.observeExpenses(isAdmin = false)
+                profile.userRole == UserRole.STAFF || profile.userRole == UserRole.ACCOUNTS -> repository.observeExpenses(isAdmin = false)
                 else -> flowOf(emptyList())
             }
         }
@@ -235,7 +235,7 @@ class HighwayEyeViewModel(
             when {
                 profile == null || !profile.active -> flowOf(emptyList())
                 profile.userRole == UserRole.ADMIN -> repository.observeLeaves(isAdmin = true)
-                profile.userRole == UserRole.STAFF -> repository.observeLeaves(isAdmin = false)
+                profile.userRole == UserRole.STAFF || profile.userRole == UserRole.ACCOUNTS -> repository.observeLeaves(isAdmin = false)
                 else -> flowOf(emptyList())
             }
         }
@@ -350,7 +350,8 @@ class HighwayEyeViewModel(
         geofenceStatus: String = "VERIFIED",
         mockLocationFlagged: Boolean = false,
         startOdometerKm: Long = 0L,
-        gpsVerified: Boolean = false
+        gpsVerified: Boolean = false,
+        onSuccess: () -> Unit = {}
     ) {
         val profile = userProfile.value ?: return
         val isOfficeAuto = profile.userRole == UserRole.ADMIN ||
@@ -362,7 +363,8 @@ class HighwayEyeViewModel(
         } else {
             "Checked in at Site — Sent to Admin for Approval (Auto Check-Out after 10h)."
         }
-        runMutation(successMsg) {
+        viewModelScope.launch {
+            _isSubmitting.value = true
             repository.checkInAttendance(
                 profile = profile,
                 lat = lat,
@@ -376,7 +378,13 @@ class HighwayEyeViewModel(
                 mockLocationFlagged = mockLocationFlagged,
                 startOdometerKm = startOdometerKm,
                 gpsVerified = gpsVerified
-            )
+            ).onSuccess {
+                _actionFeedback.value = successMsg
+                onSuccess()
+            }.onFailure { err ->
+                _actionFeedback.value = unwrapFirestoreMessage(err, "Attendance check-in failed. Please retry.")
+            }
+            _isSubmitting.value = false
         }
     }
 
@@ -396,6 +404,13 @@ class HighwayEyeViewModel(
                 lat = lat,
                 lng = lng
             )
+        }
+    }
+
+    fun clearOverspeedShiftLogs(records: List<AttendanceRecord>) {
+        if (records.isEmpty()) return
+        runMutation("Cleared overspeed shift logs.") {
+            repository.adminClearOverspeedShiftLogs(records).map { }
         }
     }
 

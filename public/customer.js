@@ -471,10 +471,11 @@ function renderMyTickets() {
     if (isUrgent) {
       left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY"));
     }
+    const reachLabel = t.preferredAppointmentTime ? ` • Tech Reaching: ${t.preferredAppointmentTime}` : "";
     left.append(
       el("strong", "", `${t.ticketId} • ${t.category}`),
       el("div", "muted", `${t.description}`),
-      el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)} • ${empLabel}${remarksLabel}`)
+      el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)}${reachLabel} • ${empLabel}${remarksLabel}`)
     );
 
     const right = el("div", "form-actions");
@@ -509,6 +510,7 @@ async function openTicketDetailModal(ticket) {
     ["Description", ticket.description],
     ["Address", ticket.address],
     ...(hasGps ? [["Customer GPS", `${Number(ticket.latitude).toFixed(5)}, ${Number(ticket.longitude).toFixed(5)}`]] : []),
+    ["Technician Reaching Date & Time", ticket.preferredAppointmentTime || "To be assigned"],
     ["Created Date", formatDateTime(ticket.createdAtMs)],
     ["Assigned Employee", ticket.assignedEmployee || "Awaiting Technician Pickup"],
     ["Resolution Remarks", ticket.resolutionRemarks || "No remarks added yet"]
@@ -587,15 +589,55 @@ async function openTicketDetailModal(ticket) {
   modal.classList.remove("hidden");
 }
 
+function getDefaultPortalReach() {
+  const dt = new Date();
+  dt.setHours(dt.getHours() + 1);
+  const rem = dt.getMinutes() % 15;
+  if (rem !== 0) dt.setMinutes(dt.getMinutes() + (15 - rem));
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    date: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`,
+    time: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`
+  };
+}
+
+function formatPortalReachDateTime(dateStr, timeStr) {
+  if (!dateStr || !timeStr) return "";
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  const [hh, mm] = String(timeStr).split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return "";
+  const dt = new Date(y, m - 1, d, hh, mm);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ampm = hh >= 12 ? "PM" : "AM";
+  const h12 = hh % 12 || 12;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(dt.getDate())} ${months[dt.getMonth()]} ${dt.getFullYear()}, ${pad(h12)}:${pad(mm)} ${ampm}`;
+}
+
+function setDefaultPortalReachInputs(force = false) {
+  const def = getDefaultPortalReach();
+  const dateEl = $("portalReachDate");
+  const timeEl = $("portalReachTime");
+  if (dateEl && (force || !dateEl.value)) dateEl.value = def.date;
+  if (timeEl && (force || !timeEl.value)) timeEl.value = def.time;
+}
+
 async function handleSubmitTicket(ev) {
   ev.preventDefault();
   const serviceId = $("portalServiceId")?.value.trim() || "";
   const category = $("portalCategory")?.value || "New CCTV Installation";
   const rawPriority = String($("portalPriority")?.value || "MEDIUM").trim().toUpperCase();
   const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(rawPriority) ? rawPriority : "MEDIUM";
+  const reachDate = $("portalReachDate")?.value.trim() || "";
+  const reachTime = $("portalReachTime")?.value.trim() || "";
+  const preferredAppointmentTime = formatPortalReachDateTime(reachDate, reachTime).slice(0, 80);
   const address = $("portalAddress")?.value.trim() || "";
   const description = $("portalDescription")?.value.trim() || "";
 
+  if (!preferredAppointmentTime) {
+    showBanner("Please select the date and time when the technician should reach.", true);
+    return;
+  }
   if (description.length < 3) {
     showBanner("Please describe your issue (at least 3 characters).", true);
     return;
@@ -621,6 +663,7 @@ async function handleSubmitTicket(ev) {
       serviceId,
       category,
       priority,
+      preferredAppointmentTime,
       address,
       description,
       latitude: state.latitude,
@@ -630,6 +673,9 @@ async function handleSubmitTicket(ev) {
     const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
     $("portalDescription").value = "";
     if ($("portalPriority")) $("portalPriority").value = "MEDIUM";
+    setDefaultPortalReachInputs(true);
+    const submittedLat = state.latitude;
+    const submittedLng = state.longitude;
     state.latitude = 0;
     state.longitude = 0;
     state.gpsCaptured = false;
@@ -639,7 +685,22 @@ async function handleSubmitTicket(ev) {
     state.lastStatusQrUrl = buildStatusCheckQrUrl(ticketId);
     $("ticketSuccessTitle").textContent = `Ticket Registered: ${ticketId}`;
     $("ticketSuccessBody").textContent =
-      `Your ticket (${category}) has been registered with live GPS coordinates. Staff members can navigate directly to your GPS location.`;
+      `Your ticket (${category}) has been registered. Technician Reaching: ${preferredAppointmentTime}. Staff members can navigate directly to your GPS location.`;
+    const adminWaEl = $("portalAdminWhatsAppLink");
+    if (adminWaEl) {
+      const custName = state.customer?.name || $("portalCustName")?.value || "Customer";
+      const custPhone = state.customer?.mobile || $("portalCustMobile")?.value || "";
+      const waText =
+        `HIGHWAY EYE NETWORK — NEW TICKET\n` +
+        `Ticket: ${ticketId} | Priority: ${priority}\n` +
+        `Customer: ${custName}${custPhone ? ` (${custPhone})` : ""}\n` +
+        `Category: ${category}\n` +
+        `Address: ${address}\n` +
+        `Details: ${description}\n` +
+        `Tech Reaching: ${preferredAppointmentTime}\n` +
+        `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submittedLat},${submittedLng}`;
+      adminWaEl.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
+    }
     if ($("successStatusQrUrl")) {
       $("successStatusQrUrl").textContent = state.lastStatusQrUrl;
     }
@@ -648,7 +709,7 @@ async function handleSubmitTicket(ev) {
       QRCode.toCanvas(statusCanvas, state.lastStatusQrUrl, { width: 140, margin: 1 }, () => {});
     }
     $("ticketSuccessCard")?.classList.remove("hidden");
-    showBanner(`Ticket ${ticketId} created successfully.`);
+    showBanner(`Ticket ${ticketId} created (Tech Reaching: ${preferredAppointmentTime}).`);
     loadCustomerTickets();
   } catch (err) {
     showBanner(err?.message || "Failed to submit ticket. Please try again.", true);
@@ -718,6 +779,7 @@ function bindEvents() {
 
 async function boot() {
   bindEvents();
+  setDefaultPortalReachInputs(false);
   const initial = getInitialPortalParams();
   setAuthModeUi(initial.view);
   state.highlightTicketId = initial.tid;

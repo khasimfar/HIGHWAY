@@ -157,7 +157,7 @@ class BillingAndIspViewModel(
     // WhatsApp Cloud API StateFlows
     val waConfigState: StateFlow<WhatsAppConfig> = _activeProfile
         .flatMapLatest { p ->
-            if (p == null || !p.active || p.userRole != UserRole.ADMIN) flowOf(WhatsAppConfig())
+            if (p == null || !p.active || (p.userRole != UserRole.ADMIN && p.userRole != UserRole.ACCOUNTS)) flowOf(WhatsAppConfig())
             else waRepo.observeConfig()
         }.catch { emit(WhatsAppConfig()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WhatsAppConfig())
@@ -614,8 +614,9 @@ class BillingAndIspViewModel(
         graphVersion: String,
         sessionBearerToken: String
     ) {
-        if (_activeProfile.value?.userRole != UserRole.ADMIN) {
-            _feedback.value = "Only Admin can send WhatsApp Business API messages."
+        val role = _activeProfile.value?.userRole
+        if (role != UserRole.ADMIN && role != UserRole.ACCOUNTS) {
+            _feedback.value = "Only Admin or Accounts can send WhatsApp Business API messages."
             return
         }
         viewModelScope.launch {

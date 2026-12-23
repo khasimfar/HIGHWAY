@@ -225,7 +225,7 @@ fun TicketsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (role == UserRole.ADMIN || role == UserRole.CUSTOMER || role == UserRole.STAFF) {
+        if (role == UserRole.ADMIN || role == UserRole.CUSTOMER || role == UserRole.STAFF || role == UserRole.ACCOUNTS) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -236,6 +236,7 @@ fun TicketsScreen(
                         text = when (role) {
                             UserRole.ADMIN -> "Service Tickets"
                             UserRole.STAFF -> "On-Site & Assigned Jobs"
+                            UserRole.ACCOUNTS -> "Billing & Service Tickets"
                             UserRole.CUSTOMER -> "My Support Tickets"
                         },
                         style = MaterialTheme.typography.headlineSmall

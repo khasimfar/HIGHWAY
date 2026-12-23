@@ -76,14 +76,14 @@ fun StaffManagementScreen(
                         )
                     }
                     Text(
-                        text = "Staff login is restricted to Admin-authorized @gmail.com IDs only. Add a technician's Gmail ID below to grant Staff access, or pause/remove access anytime.",
+                        text = "Staff & Accounts login is restricted to Admin-authorized @gmail.com IDs only. Set Department to \"Accounts\" to grant Accounts portal access, or choose another department for field Staff access.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it; localError = null },
-                        label = { Text("Authorized Staff Gmail ID (@gmail.com)") },
+                        label = { Text("Authorized Gmail ID (@gmail.com)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("staff_email_input")
                     )
@@ -118,6 +118,21 @@ fun StaffManagementScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("staff_dept_input")
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Fiber Splicing", "Accounts", "CCTV").forEach { deptOption ->
+                            FilterChip(
+                                selected = department.equals(deptOption, ignoreCase = true),
+                                onClick = { department = deptOption },
+                                label = { Text(deptOption) },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("staff_dept_chip_${deptOption.lowercase().replace(' ', '_')}")
+                            )
+                        }
                     }
                     if (localError != null) {
                         Text(

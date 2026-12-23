@@ -515,6 +515,19 @@ fun WhatsAppBusinessTicketScreen(
                                 }
                             }
 
+                            val waChargeEstimate = remember(selectedCategory, latitude, longitude) {
+                                com.example.data.ServiceChargePolicy.estimateForTicket(
+                                    category = selectedCategory.label,
+                                    latitude = latitude,
+                                    longitude = longitude
+                                )
+                            }
+                            ServiceChargePolicyCard(
+                                estimate = waChargeEstimate,
+                                compact = false,
+                                tagPrefix = "wa_ticket_charge"
+                            )
+
                             OutlinedTextField(
                                 value = description,
                                 onValueChange = { description = it },

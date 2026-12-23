@@ -509,6 +509,170 @@ class EnterpriseRepository(
         }
     }
 
+    suspend fun adminSetAttendanceForDate(
+        adminProfile: UserProfile,
+        targetStaff: UserProfile,
+        dateKey: String,
+        status: String,
+        note: String = ""
+    ): Result<Unit> {
+        val cleanDate = dateKey.trim()
+        val mappedStatus = when (status.trim().uppercase(Locale.US)) {
+            "PRESENT", "CHECKED_OUT", "CHECKED_IN" -> "CHECKED_OUT"
+            "HALF_DAY" -> "HALF_DAY"
+            "ABSENT" -> "ABSENT"
+            else -> return Result.failure(IllegalArgumentException("Invalid status: $status"))
+        }
+        val docId = "admin_${targetStaff.userId}_$cleanDate"
+        val docPath = "attendance/$docId"
+        return try {
+            val adminUid = requireUid()
+            require(adminProfile.userRole == UserRole.ADMIN) { "Only Admin can edit calendar attendance." }
+            require(targetStaff.userId.isNotBlank()) { "Select a registered staff member first." }
+            require(cleanDate.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Invalid date format." }
+
+            val parts = cleanDate.split("-")
+            val y = parts[0].toInt()
+            val m = parts[1].toInt() - 1
+            val d = parts[2].toInt()
+            val checkInCal = Calendar.getInstance().apply {
+                set(y, m, d, 10, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val checkOutCal = Calendar.getInstance().apply {
+                set(y, m, d, 18, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val nowMs = System.currentTimeMillis()
+            val ref = db.collection("attendance").document(docId)
+            val existing = ref.get().await()
+            val createdAtValue: Any = if (existing.exists()) {
+                existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+            } else {
+                FieldValue.serverTimestamp()
+            }
+            val statusLabel = when (mappedStatus) {
+                "CHECKED_OUT" -> "PRESENT"
+                "HALF_DAY" -> "HALF DAY"
+                else -> "ABSENT"
+            }
+            val safeEmpId = targetStaff.employeeId.ifBlank { "EMP-${targetStaff.userId.take(5).uppercase(Locale.US)}" }.take(40)
+            val safeName = targetStaff.name.ifBlank { "Staff Member" }.take(100)
+            val safeNote = note.trim().ifBlank { "Marked $statusLabel on salary calendar by Admin (${adminProfile.name.ifBlank { "Admin" }})" }.take(240)
+
+            ref.set(
+                mapOf(
+                    "userId" to targetStaff.userId,
+                    "employeeId" to safeEmpId,
+                    "employeeName" to safeName,
+                    "dateKey" to cleanDate,
+                    "checkInTimeMs" to checkInCal.timeInMillis,
+                    "checkOutTimeMs" to if (mappedStatus == "CHECKED_OUT") checkOutCal.timeInMillis else 0L,
+                    "checkInLat" to 0.0,
+                    "checkInLng" to 0.0,
+                    "checkInAddress" to "Admin Salary Calendar",
+                    "checkOutLat" to 0.0,
+                    "checkOutLng" to 0.0,
+                    "checkOutAddress" to if (mappedStatus == "CHECKED_OUT") "Admin Salary Calendar" else "",
+                    "selfieNote" to "Calendar override: $statusLabel".take(160),
+                    "status" to mappedStatus,
+                    "locationType" to "OFFICE_1",
+                    "targetSiteId" to "office_1",
+                    "distanceMeters" to 0.0,
+                    "geofenceStatus" to "ADMIN_MARKED",
+                    "mockLocationFlagged" to false,
+                    "adminCorrectionNote" to safeNote,
+                    "startOdometerKm" to 0L,
+                    "gpsDistanceKm" to 0.0,
+                    "liveLatitude" to 0.0,
+                    "liveLongitude" to 0.0,
+                    "lastSpeedKmh" to 0.0,
+                    "maxSpeedKmh" to 0.0,
+                    "overspeedCount" to 0,
+                    "lastTelemetryAtMs" to nowMs,
+                    "approvalStatus" to "APPROVED",
+                    "approvedBy" to adminUid,
+                    "approvedAtMs" to nowMs,
+                    "markedByUid" to adminUid,
+                    "createdAt" to createdAtValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_CALENDAR_ATTENDANCE",
+                targetCollection = "attendance",
+                recordId = docId,
+                summary = "Marked ${targetStaff.name} as $statusLabel on $cleanDate"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordStaffAdvancePayment(
+        adminProfile: UserProfile,
+        targetStaff: UserProfile,
+        monthKey: String,
+        amountInr: Double,
+        paymentReference: String,
+        notes: String,
+        status: String = "PAID"
+    ): Result<Unit> {
+        val cleanMonth = monthKey.trim()
+        val nowMs = System.currentTimeMillis()
+        val requestId = "${StaffSalaryDefaults.ADVANCE_DOC_PREFIX}${targetStaff.userId}_${cleanMonth}_$nowMs"
+        val docPath = "payment_requests/$requestId"
+        return try {
+            val adminUid = requireUid()
+            require(adminProfile.userRole == UserRole.ADMIN) { "Only Admin can record staff advance payments." }
+            require(targetStaff.userId.isNotBlank()) { "Select a registered staff member." }
+            require(cleanMonth.matches(Regex("^\\d{4}-\\d{2}$"))) { "Month must use YYYY-MM format." }
+            require(amountInr in 1.0..5_000_000.0) { "Advance amount must be between ₹1 and ₹50,00,000." }
+            val cleanStatus = status.trim().uppercase(Locale.US).takeIf { it in listOf("PENDING", "APPROVED", "PAID") } ?: "PAID"
+            val dailyWage = StaffSalaryDefaults.resolveDailyWage(targetStaff.name, null).takeIf { it > 0.0 } ?: 1.0
+            val taggedNotes = "${StaffSalaryDefaults.ADVANCE_NOTE_TAG} ${notes.trim().ifBlank { "Cash / UPI staff advance" }}".take(300)
+
+            db.collection("payment_requests").document(requestId).set(
+                mapOf(
+                    "staffUid" to targetStaff.userId,
+                    "staffName" to targetStaff.name.ifBlank { "Staff Member" }.take(100),
+                    "employeeId" to targetStaff.employeeId.take(40),
+                    "monthKey" to cleanMonth,
+                    "approvedWorkingDays" to 0.0,
+                    "dailyWageInr" to dailyWage,
+                    "requestedAmountInr" to StaffSalaryDefaults.round2(amountInr),
+                    "notes" to taggedNotes,
+                    "status" to cleanStatus,
+                    "paymentReference" to paymentReference.trim().take(100),
+                    "reviewedBy" to adminUid,
+                    "reviewedAtMs" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            writeAuditLog(
+                actorRole = "ADMIN",
+                action = "RECORD_STAFF_ADVANCE",
+                targetCollection = "payment_requests",
+                recordId = requestId,
+                summary = "Recorded ₹${amountInr.toInt()} advance ($cleanStatus) for ${targetStaff.name} ($cleanMonth)"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun writeAuditLog(
         actorRole: String,
         action: String,

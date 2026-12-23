@@ -25,18 +25,23 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AttendanceRecord
+import com.example.data.CustomerNotification
 import com.example.data.CustomerServiceTicket
 import com.example.data.FiberCutReport
 import com.example.data.MapTileProviderConfig
 import com.example.data.OfficeLocationConfig
 import com.example.data.ServiceTicket
+import com.example.data.SpeedAlertPolicy
 import com.example.data.StaffLocationRecord
 import com.example.data.UserProfile
+import com.example.location.DrivingRouteReplayBuilder
+import com.example.location.DrivingRouteStore
 import com.example.location.LiveDutyTelemetryUi
 import com.example.location.OVERSPEED_THRESHOLD_KMH
 import com.example.maps.EffectiveMapMode
 import com.example.maps.OfflineMapRepository
 import com.example.ui.theme.*
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,13 +79,100 @@ fun FieldMapScreen(
     onOpenOfflineMaps: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
     focusedTicketId: String? = null,
-    onClearFocusedTicket: () -> Unit = {}
+    onClearFocusedTicket: () -> Unit = {},
+    speedAlerts: List<CustomerNotification> = emptyList(),
+    speedAlertPolicy: SpeedAlertPolicy = SpeedAlertPolicy(),
+    onSaveSpeedAlertPolicy: (SpeedAlertPolicy) -> Unit = {},
+    standaloneSpeedGuardEnabled: Boolean = false,
+    onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
+    onClearOverspeedLogs: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf("ALL") }
     var oneShotLat by remember { mutableStateOf(0.0) }
     var oneShotLng by remember { mutableStateOf(0.0) }
     var gpsStatusNote by remember { mutableStateOf<String?>(null) }
+
+    // Admin Driving Route Replay state
+    var replayStaffUid by remember(focusedStaffUid, staffUsers) {
+        mutableStateOf(
+            focusedStaffUid?.takeIf { it.isNotBlank() }
+                ?: staffUsers.firstOrNull()?.userId
+                ?: ""
+        )
+    }
+    var replayDateFilter by remember { mutableStateOf<String?>(null) }
+    var replayPointIndex by remember { mutableStateOf(0) }
+    var isReplaying by remember { mutableStateOf(false) }
+    var replaySpeedMultiplier by remember { mutableStateOf(1) }
+    var routeVersion by remember { mutableIntStateOf(0) }
+
+    val recordedRoutePoints = remember(context, replayStaffUid, isAdmin, routeVersion) {
+        if (isAdmin && replayStaffUid.isNotBlank()) {
+            DrivingRouteStore.readPoints(context, replayStaffUid)
+        } else {
+            emptyList()
+        }
+    }
+    val replayAvailableDates = remember(replayStaffUid, recordedRoutePoints, attendance, speedAlerts, isAdmin) {
+        if (isAdmin && replayStaffUid.isNotBlank()) {
+            DrivingRouteReplayBuilder.availableDatesForStaff(
+                staffUid = replayStaffUid,
+                recordedPoints = recordedRoutePoints,
+                attendance = attendance,
+                speedAlerts = speedAlerts
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val replayRoutePoints = remember(
+        replayStaffUid,
+        replayDateFilter,
+        recordedRoutePoints,
+        attendance,
+        staffLocations,
+        speedAlerts,
+        speedAlertPolicy.step2AlertKmh,
+        isAdmin
+    ) {
+        if (isAdmin && replayStaffUid.isNotBlank()) {
+            DrivingRouteReplayBuilder.buildRoutePoints(
+                staffUid = replayStaffUid,
+                dateFilter = replayDateFilter,
+                recordedPoints = recordedRoutePoints,
+                attendance = attendance,
+                staffLocations = staffLocations,
+                speedAlerts = speedAlerts,
+                overspeedThresholdKmh = speedAlertPolicy.step2AlertKmh
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(replayStaffUid, replayDateFilter, replayRoutePoints.size) {
+        if (replayPointIndex >= replayRoutePoints.size) {
+            replayPointIndex = (replayRoutePoints.size - 1).coerceAtLeast(0)
+        }
+    }
+
+    LaunchedEffect(isReplaying, replaySpeedMultiplier, replayRoutePoints.size) {
+        if (isReplaying && replayRoutePoints.size >= 2) {
+            val delayMs = when (replaySpeedMultiplier) {
+                4 -> 250L
+                2 -> 500L
+                else -> 1000L
+            }
+            while (isReplaying && replayPointIndex < replayRoutePoints.lastIndex) {
+                delay(delayMs)
+                replayPointIndex += 1
+            }
+            if (replayPointIndex >= replayRoutePoints.lastIndex) {
+                isReplaying = false
+            }
+        }
+    }
 
     LaunchedEffect(focusedStaffUid) {
         if (!focusedStaffUid.isNullOrBlank() && filter !in listOf("ALL", "STAFF")) {
@@ -626,19 +718,94 @@ fun FieldMapScreen(
             }
         }
 
+        if (isAdmin) {
+            item {
+                AdminBackgroundOverspeedCard(
+                    speedAlertPolicy = speedAlertPolicy,
+                    standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
+                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
+                    onSaveSpeedAlertPolicy = onSaveSpeedAlertPolicy,
+                    onClearOverspeedLogs = onClearOverspeedLogs,
+                    overspeedLogCount = speedAlerts.size
+                )
+            }
+            item {
+                AdminDrivingReplayCard(
+                    staffUsers = staffUsers,
+                    selectedStaffUid = replayStaffUid,
+                    onSelectStaff = { uid ->
+                        replayStaffUid = uid
+                        replayDateFilter = null
+                        replayPointIndex = 0
+                        isReplaying = false
+                        onFocusStaff(uid)
+                    },
+                    availableDates = replayAvailableDates,
+                    selectedDateFilter = replayDateFilter,
+                    onSelectDateFilter = { dateKey ->
+                        replayDateFilter = dateKey
+                        replayPointIndex = 0
+                        isReplaying = false
+                    },
+                    routePoints = replayRoutePoints,
+                    replayPointIndex = replayPointIndex,
+                    onReplayIndexChange = { idx ->
+                        isReplaying = false
+                        replayPointIndex = idx
+                    },
+                    isReplaying = isReplaying,
+                    onToggleReplay = {
+                        if (replayRoutePoints.size >= 2) {
+                            if (!isReplaying && replayPointIndex >= replayRoutePoints.lastIndex) {
+                                replayPointIndex = 0
+                            }
+                            isReplaying = !isReplaying
+                        }
+                    },
+                    onResetReplay = {
+                        isReplaying = false
+                        replayPointIndex = 0
+                    },
+                    replaySpeedMultiplier = replaySpeedMultiplier,
+                    onCycleSpeedMultiplier = {
+                        replaySpeedMultiplier = when (replaySpeedMultiplier) {
+                            1 -> 2
+                            2 -> 4
+                            else -> 1
+                        }
+                    },
+                    overspeedThresholdKmh = speedAlertPolicy.step2AlertKmh,
+                    onClearRouteLogs = {
+                        if (replayStaffUid.isNotBlank()) {
+                            DrivingRouteStore.clearPoints(context, replayStaffUid)
+                            isReplaying = false
+                            replayPointIndex = 0
+                            routeVersion += 1
+                        }
+                    }
+                )
+            }
+        }
+
         item {
+            val activeReplayCenter = if (isAdmin && replayPointIndex in replayRoutePoints.indices) {
+                replayRoutePoints[replayPointIndex]
+            } else null
             CorridorMapCard(
                 pins = validPins,
                 styleUrl = effectiveStyleUrl,
                 isOnline = isOnline,
                 hasOfflinePack = packs.any { it.completedResources > 0L },
                 attributionText = mapConfig.attributionText.ifBlank { "© OpenStreetMap contributors" },
-                centerLat = effectiveCenterLat,
-                centerLng = effectiveCenterLng,
+                centerLat = activeReplayCenter?.lat?.takeIf { it != 0.0 } ?: effectiveCenterLat,
+                centerLng = activeReplayCenter?.lng?.takeIf { it != 0.0 } ?: effectiveCenterLng,
                 initialZoom = if (
+                    activeReplayCenter != null ||
                     (focusedTicket != null && (focusedTicket.latitude != 0.0 || focusedTicket.longitude != 0.0)) ||
                     (focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0))
-                ) 15.0 else 11.0
+                ) 15.0 else 11.0,
+                routePoints = if (isAdmin) replayRoutePoints else emptyList(),
+                replayPointIndex = if (isAdmin) replayPointIndex else -1
             )
         }
 

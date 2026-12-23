@@ -326,7 +326,7 @@ class CustomerServiceInvoiceAndUpiQrTest {
         assertEquals("tkt_gps_nav_1", shownOnMapId)
 
         // Open new ticket creation form and verify all 5 highlighted options
-        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performClick()
+        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("highlighted_service_options_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("highlighted_category_NEW_CCTV_INSTALLATION").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("highlighted_category_NEW_INTERNET_CONNECTION").performScrollTo().assertIsDisplayed()

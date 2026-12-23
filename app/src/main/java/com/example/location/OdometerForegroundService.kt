@@ -40,6 +40,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +74,10 @@ class OdometerForegroundService : Service() {
     private val gpsAlertTracker = GpsDisableAlertTracker()
     private var processor: DutyOdometerProcessor? = null
     private var repository: HighwayEyeRepository? = null
+    private var firestore: FirebaseFirestore? = null
+    private var ticketAlertListener: ListenerRegistration? = null
+    private var ticketPoolPrimed: Boolean = false
+    private val seenTicketIds = mutableSetOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,7 +88,9 @@ class OdometerForegroundService : Service() {
         if (runCatching { FirebaseApp.getApps(this).isNotEmpty() }.getOrDefault(false)) {
             runCatching {
                 val dbId = getString(R.string.firestore_database_id)
-                repository = HighwayEyeRepository(FirebaseFirestore.getInstance(dbId), Firebase.auth)
+                val db = FirebaseFirestore.getInstance(dbId)
+                firestore = db
+                repository = HighwayEyeRepository(db, Firebase.auth)
             }
         }
     }
@@ -162,7 +169,12 @@ class OdometerForegroundService : Service() {
         }
 
         val trackingAllowed = if (isStandaloneGuard) {
-            currentPolicy.odometerTrackingEnabled && currentPolicy.speedAlertsEnabled && hasAnyLocationPermission(this)
+            val isAdminGuard = activeUserRole.equals("ADMIN", ignoreCase = true)
+            if (isAdminGuard) {
+                hasAnyLocationPermission(this)
+            } else {
+                currentPolicy.odometerTrackingEnabled && currentPolicy.speedAlertsEnabled && hasAnyLocationPermission(this)
+            }
         } else {
             currentPolicy.odometerTrackingEnabled && hasAnyLocationPermission(this)
         }
@@ -257,8 +269,81 @@ class OdometerForegroundService : Service() {
             registerGpsStatusMonitors()
         }
         scheduleAutoCheckOutMonitor()
+        startBackgroundTicketAlertListener()
 
         return START_STICKY
+    }
+
+    private fun startBackgroundTicketAlertListener() {
+        val isStaffOrAdmin = activeUserRole.equals("ADMIN", ignoreCase = true) ||
+            activeUserRole.equals("STAFF", ignoreCase = true)
+        if (!isStaffOrAdmin) return
+        if (ticketAlertListener != null) return
+        val db = firestore ?: return
+        if (runCatching { Firebase.auth.currentUser == null }.getOrDefault(true)) return
+
+        ticketAlertListener = runCatching {
+            db.collection("service_tickets")
+                .whereEqualTo("assignedStaffUid", "")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val openDocs = snapshot.documents.filter { doc ->
+                        val status = doc.getString("status").orEmpty().uppercase(Locale.US)
+                        status == "NEW" || status == "AVAILABLE" || status == "OPEN"
+                    }
+                    if (!ticketPoolPrimed) {
+                        val existingIds = openDocs.map { it.id }.filter { it.isNotBlank() }
+                        seenTicketIds.addAll(existingIds)
+                        ReminderAlarmReceiver.markPushedAlertKeys(
+                            this,
+                            existingIds.map { "SVC_$it" }
+                        )
+                        ticketPoolPrimed = true
+                        return@addSnapshotListener
+                    }
+
+                    val newDocs = openDocs.filter { doc ->
+                        doc.id.isNotBlank() &&
+                            doc.id !in seenTicketIds &&
+                            !ReminderAlarmReceiver.hasPushedAlertKey(this, "SVC_${doc.id}")
+                    }
+                    if (newDocs.isEmpty()) return@addSnapshotListener
+
+                    val pushedKeys = newDocs.map { "SVC_${it.id}" }
+                    seenTicketIds.addAll(newDocs.map { it.id })
+                    ReminderAlarmReceiver.markPushedAlertKeys(this, pushedKeys)
+
+                    if (!ReminderAlarmReceiver.isTicketPushEnabled(this)) return@addSnapshotListener
+
+                    newDocs.take(5).forEachIndexed { idx, doc ->
+                        val ticketNum = doc.getString("ticketNumber").orEmpty()
+                        val category = doc.getString("category").orEmpty()
+                        val customerName = doc.getString("customerName").orEmpty().ifBlank { "Customer" }
+                        val address = doc.getString("address").orEmpty().ifBlank { category }
+                        val reachTime = doc.getString("preferredAppointmentTime").orEmpty()
+                        val lat = doc.getDouble("latitude") ?: 0.0
+                        val lng = doc.getDouble("longitude") ?: 0.0
+                        val hasGps = lat != 0.0 || lng != 0.0
+                        val reachInfo = if (reachTime.isNotBlank()) " • Reach: $reachTime" else ""
+                        val gpsInfo = if (hasGps) {
+                            " • GPS: ${String.format(Locale.US, "%.5f, %.5f", lat, lng)}"
+                        } else {
+                            ""
+                        }
+                        ReminderAlarmReceiver.showPushAlertNotification(
+                            context = this,
+                            notifId = 6300 + ((doc.id.hashCode() and 0x0FFF) + idx),
+                            title = "New Customer Ticket: ${ticketNum.ifBlank { category.ifBlank { "Service Alert" } }}",
+                            message = "$customerName • $address$reachInfo$gpsInfo — Tap to Navigate / Assign",
+                            route = "SERVICE_DESK",
+                            isAlarm = false,
+                            isTicketAlert = true,
+                            navLat = lat.takeIf { hasGps },
+                            navLng = lng.takeIf { hasGps }
+                        )
+                    }
+                }
+        }.getOrNull()
     }
 
     private fun scheduleAutoCheckOutMonitor() {
@@ -364,6 +449,17 @@ class OdometerForegroundService : Service() {
                 distanceKm = ui.gpsTripDistanceKm,
                 maxSpeedKmh = ui.maxSpeedKmh,
                 overspeedCount = ui.overspeedAlertCount
+            )
+            DrivingRouteStore.appendPoint(
+                context = this,
+                userId = activeUserId,
+                lat = location.latitude,
+                lng = location.longitude,
+                speedKmh = ui.currentSpeedKmh,
+                timestampMs = System.currentTimeMillis(),
+                distanceKm = ui.gpsTripDistanceKm,
+                overspeedThresholdKmh = currentPolicy.step2AlertKmh,
+                label = if (outcome.shouldTriggerSpeedAlert) outcome.alertTierLabel else "GPS"
             )
         }
 
@@ -582,6 +678,8 @@ class OdometerForegroundService : Service() {
         val speedFormatted = String.format(Locale.US, "%.0f", speedKmh)
         val isOverLimit = speedKmh > currentPolicy.step2AlertKmh
         val title = when {
+            activeUserRole == "ADMIN" && isStandaloneGuard ->
+                "Admin Background Monitor Active • Overspeed >${currentPolicy.step2AlertKmh} km/h"
             isOverLimit -> "OVERSPEED >${currentPolicy.step2AlertKmh} km/h: $speedFormatted km/h • +$distFormatted km"
             isStandaloneGuard -> "BG Speed Guard (>${currentPolicy.step2AlertKmh} km/h): $speedFormatted km/h • +$distFormatted km"
             else -> "Odometer Active: +$distFormatted km • $speedFormatted km/h"
@@ -621,6 +719,10 @@ class OdometerForegroundService : Service() {
         autoCheckOutJob = null
         gpsStateReceiver?.let { runCatching { unregisterReceiver(it) } }
         gpsStateReceiver = null
+        ticketAlertListener?.remove()
+        ticketAlertListener = null
+        ticketPoolPrimed = false
+        seenTicketIds.clear()
         OdometerTelemetryBus.setServiceRunning(false)
     }
 
@@ -726,7 +828,11 @@ class OdometerForegroundService : Service() {
             policy: SpeedAlertPolicy
         ): Boolean {
             val uid = profile.userId.ifBlank { profile.id }
-            if (uid.isBlank() || !policy.odometerTrackingEnabled || !policy.speedAlertsEnabled || !hasAnyLocationPermission(context)) {
+            val isAdmin = profile.role.equals("ADMIN", ignoreCase = true)
+            if (uid.isBlank() || !hasAnyLocationPermission(context)) {
+                return false
+            }
+            if (!isAdmin && (!policy.odometerTrackingEnabled || !policy.speedAlertsEnabled)) {
                 return false
             }
             val saved = OdometerBackgroundStateStore.loadActiveSession(context)

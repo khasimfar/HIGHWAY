@@ -672,6 +672,7 @@ export const submitCustomerPortalTicket = onCall(
     }
 
     const priority = normalizePortalPriority(payload.priority);
+    const preferredAppointmentTime = String(payload.preferredAppointmentTime || "").trim().slice(0, 80) || "As soon as possible";
     const nowMs = Date.now();
     const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${coords.latitude},${coords.longitude}`;
     const gpsSummary = `GPS: ${coords.latitude}, ${coords.longitude}`;
@@ -694,7 +695,7 @@ export const submitCustomerPortalTicket = onCall(
       beforePhotoUri2: "",
       latitude: coords.latitude,
       longitude: coords.longitude,
-      preferredAppointmentTime: "As soon as possible",
+      preferredAppointmentTime,
       assignedStaffUid: "",
       assignedStaffName: "",
       priority,
@@ -739,7 +740,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketId: ticketRef.id,
       ticketNumber,
       title: `${urgentPrefix}New Customer Ticket (${ticketNumber})`,
-      message: `${customerName} raised ${category} (${priority}) (${address}) • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
+      message: `${customerName} raised ${category} (${priority}) (${address}) • Tech Reaching: ${preferredAppointmentTime} • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
       type: "TICKET_NEW",
       read: false,
       createdBy: "CLOUD_FUNCTION",
@@ -753,7 +754,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketId: ticketRef.id,
       ticketNumber,
       title: `${urgentPrefix}Navigate Customer ${ticketNumber} (${category})`.slice(0, 120),
-      message: `${customerName} • ${address} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
+      message: `${customerName} • ${address} • Tech Reaching: ${preferredAppointmentTime} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
       type: "TICKET_AVAILABLE",
       read: false,
       createdBy: "CLOUD_FUNCTION",
@@ -766,6 +767,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketNumber,
       customerId,
       priority,
+      preferredAppointmentTime,
       latitude: coords.latitude,
       longitude: coords.longitude,
     });
@@ -776,6 +778,7 @@ export const submitCustomerPortalTicket = onCall(
       ticketId: ticketNumber,
       ticketNumber,
       priority,
+      preferredAppointmentTime,
       latitude: coords.latitude,
       longitude: coords.longitude,
       status: "OPEN",
@@ -860,6 +863,7 @@ export const getCustomerPortalTickets = onCall(
           priority: String(t.priority || "MEDIUM").toUpperCase(),
           status: mapInternalStatusToPortalStatus(t.status, t.assignedStaffUid),
           rawStatus: String(t.status || "OPEN"),
+          preferredAppointmentTime: String(t.preferredAppointmentTime || ""),
           assignedEmployee: String(t.assignedStaffName || ""),
           resolutionRemarks: String(t.resolutionRemarks || t.completionNotes || ""),
           latitude: Number(t.latitude || 0),

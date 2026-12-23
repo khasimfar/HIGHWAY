@@ -55,6 +55,9 @@ fun EmployeeRemindersScreen(
         dailyStatuses.firstOrNull { it.userId == profile.userId && it.dateKey == todayKey }
     }
     var officeNotes by remember { mutableStateOf("") }
+    var ticketPushEnabled by remember {
+        mutableStateOf(ReminderAlarmReceiver.isTicketPushEnabled(context))
+    }
     var hasNotifPerm by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -109,6 +112,87 @@ fun EmployeeRemindersScreen(
             }
         }
 
+        // Customer Ticket Push Notifications Toggle (ON by default)
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Customer Ticket Push Notifications",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Instant sound, vibration & heads-up alert whenever a customer raises a ticket.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        StatusBadge(text = if (ticketPushEnabled) "ON" else "OFF")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Switch(
+                                checked = ticketPushEnabled,
+                                onCheckedChange = { enabled ->
+                                    ticketPushEnabled = enabled
+                                    ReminderAlarmReceiver.setTicketPushEnabled(context, enabled)
+                                    if (enabled && !hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                modifier = Modifier.testTag("ticket_push_toggle_switch")
+                            )
+                            Text(
+                                text = if (ticketPushEnabled) "Alerts Enabled" else "Alerts Paused",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ticketPushEnabled = true
+                                ReminderAlarmReceiver.setTicketPushEnabled(context, true)
+                                ReminderAlarmReceiver.showPushAlertNotification(
+                                    context = context,
+                                    notifId = 6999,
+                                    title = "New Customer Ticket: TEST-101",
+                                    message = "Customer ticket push alert is ON with sound, vibration & banner.",
+                                    route = "SERVICE_DESK",
+                                    isTicketAlert = true
+                                )
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("test_ticket_push_button")
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test Alert")
+                        }
+                    }
+                }
+            }
+        }
+
         // 8:00 AM Wake-up & 9:00 AM Check-in Quick Actions
         item {
             val isAlarmRinging by ReminderSoundPlayer.isAlarmPlaying.collectAsState()
@@ -124,7 +208,7 @@ fun EmployeeRemindersScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "08:00 AM — WAKE UP ALARM (Plays 30s then auto-stops)",
+                                "08:00 AM — WAKE UP ALARM (30s once/day • No repeat)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Saffron
                             )
@@ -141,18 +225,12 @@ fun EmployeeRemindersScreen(
                         StatusBadge(text = if (isAlarmRinging) "RINGING (30s)" else (todayStatus?.wakeUpStatus ?: "PENDING"))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onSnoozeWakeUp,
-                            enabled = !isBusy,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Saffron),
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("wakeup_snooze_button")
-                        ) { Text("Snooze 10m") }
                         Button(
                             onClick = onDismissWakeUp,
                             enabled = !isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("wakeup_dismiss_button")
-                        ) { Text("Dismiss") }
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("wakeup_dismiss_button")
+                        ) { Text("Dismiss Alarm") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(

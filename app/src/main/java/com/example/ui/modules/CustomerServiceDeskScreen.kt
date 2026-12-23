@@ -115,6 +115,9 @@ fun CustomerServiceDeskScreen(
     onAdminReviewCompletion: (CustomerServiceTicket, Boolean, Boolean, String) -> Unit = { _, _, _, _ -> },
     onAdminQuickResolve: (CustomerServiceTicket, String) -> Unit = { _, _ -> },
     onAdminToggleSharePdf: (CustomerServiceTicket, Boolean) -> Unit = { _, _ -> },
+    onAdminReopenTicket: (CustomerServiceTicket, String) -> Unit = { _, _ -> },
+    onAdminEditTicketWork: (CustomerServiceTicket, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onAdminDeleteTicket: (CustomerServiceTicket) -> Unit = {},
     onStartOpeningVoicePrompt: (CustomerServiceTicket, String) -> String,
     onEvaluateVoice: (CustomerServiceTicket, String, String, Int) -> Unit,
     onDirectDtmf: (CustomerServiceTicket, String, String, String, Boolean, Boolean, String) -> Unit,
@@ -144,7 +147,66 @@ fun CustomerServiceDeskScreen(
         onSaved: (GstDocument) -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onRecordInvoicePayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit = { _, _, _ -> },
-    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {}
+    onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {},
+    onCreateTicketWithSchedule: ((
+        customerName: String,
+        customerId: String,
+        customerMobile: String,
+        address: String,
+        category: String,
+        description: String,
+        photoUri1: String,
+        photoUri2: String,
+        lat: Double,
+        lng: Double,
+        preferredAppointmentTime: String,
+        aiCallConsent: Boolean,
+        priority: String,
+        preferredSlot: String,
+        assignedTechnician: UserProfile?,
+        scheduledStartUtc: String,
+        scheduledEndUtc: String
+    ) -> Unit)? = null,
+    onAssignTicketWithSchedule: ((
+        CustomerServiceTicket,
+        UserProfile,
+        String,
+        String,
+        String,
+        String,
+        String
+    ) -> Unit)? = null,
+    onTechCheckIn: (CustomerServiceTicket) -> Unit = {},
+    onCreateTicketWithScheduleAndWarranty: ((
+        customerName: String,
+        customerId: String,
+        customerMobile: String,
+        address: String,
+        category: String,
+        description: String,
+        photoUri1: String,
+        photoUri2: String,
+        lat: Double,
+        lng: Double,
+        preferredAppointmentTime: String,
+        aiCallConsent: Boolean,
+        priority: String,
+        preferredSlot: String,
+        assignedTechnician: UserProfile?,
+        scheduledStartUtc: String,
+        scheduledEndUtc: String,
+        freeServiceApplied: Boolean,
+        freeServiceNumber: Int,
+        freeServicesRemainingAfter: Int,
+        installationDateIso: String
+    ) -> Unit)? = null,
+    waConfig: com.example.data.WhatsAppConfig = com.example.data.WhatsAppConfig(),
+    onReplyTicket: ((
+        ticket: CustomerServiceTicket,
+        message: String,
+        sendViaWhatsAppApi: Boolean,
+        sessionBearerToken: String
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -156,6 +218,8 @@ fun CustomerServiceDeskScreen(
     var address by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(CustomerServiceCategory.INTERNET_NOT_WORKING) }
     var categoryDropdownOpen by remember { mutableStateOf(false) }
+    var manualNewInstallChecked by remember { mutableStateOf(false) }
+    var manualInstallDateMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var description by remember { mutableStateOf("") }
     var photoUri1 by remember { mutableStateOf("") }
     var photoUri2 by remember { mutableStateOf("") }
@@ -163,9 +227,34 @@ fun CustomerServiceDeskScreen(
     var lat by remember { mutableDoubleStateOf(0.0) }
     var lng by remember { mutableDoubleStateOf(0.0) }
     var gpsCaptured by remember { mutableStateOf(false) }
-    var preferredTime by remember { mutableStateOf("Today 10:00 AM - 01:00 PM") }
+    val initialSlotTriple = remember { TicketScheduling.defaultIstTodayPlusWindow(0) }
+    var slotDateCal by remember { mutableStateOf(initialSlotTriple.first) }
+    var slotWindowLabel by remember { mutableStateOf(TicketScheduling.VISIT_WINDOWS.first().label) }
+    var preferredSlotText by remember {
+        mutableStateOf(
+            TicketScheduling.buildPreferredSlotLabel(
+                initialSlotTriple.first.get(java.util.Calendar.YEAR),
+                initialSlotTriple.first.get(java.util.Calendar.MONTH),
+                initialSlotTriple.first.get(java.util.Calendar.DAY_OF_MONTH),
+                TicketScheduling.VISIT_WINDOWS.first().label
+            )
+        )
+    }
+    var scheduledStartUtc by remember { mutableStateOf(initialSlotTriple.second) }
+    var scheduledEndUtc by remember { mutableStateOf(initialSlotTriple.third) }
+    var createAssignedTech by remember { mutableStateOf<UserProfile?>(null) }
+    var createTechDropdownOpen by remember { mutableStateOf(false) }
+    var preferredTime by remember {
+        mutableStateOf(TicketScheduling.formatScheduledWindowIst(initialSlotTriple.second, initialSlotTriple.third))
+    }
     var selectedPriority by remember { mutableStateOf(TicketPriority.MEDIUM) }
     var aiConsent by remember { mutableStateOf(true) }
+    var detailHistoryTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var replyTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    val displayedTickets = remember(serviceTickets, role) {
+        if (role == UserRole.STAFF) TicketScheduling.sortTicketsByVisitTime(serviceTickets)
+        else serviceTickets
+    }
 
     var activeAiDialog by remember { mutableStateOf<Pair<CustomerServiceTicket, String>?>(null) }
     var startingTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
@@ -174,17 +263,26 @@ fun CustomerServiceDeskScreen(
     var adminReviewTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var sharePdfOnApprove by remember { mutableStateOf(true) }
     var reworkNote by remember { mutableStateOf("") }
-    var assignMenuTicketId by remember { mutableStateOf<String?>(null) }
+    var assignTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var exportTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var viewingPdfTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var quickResolveTarget by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var quickResolveNote by remember { mutableStateOf("") }
+    var reopenTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var reopenReasonText by remember { mutableStateOf("") }
+    var editWorkTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
+    var editWorkDescription by remember { mutableStateOf("") }
+    var editWorkDailyNotes by remember { mutableStateOf("") }
+    var editWorkCompletionNotes by remember { mutableStateOf("") }
+    var editWorkResolutionRemarks by remember { mutableStateOf("") }
+    var deleteTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var showWhatsAppQrDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     var statusQrDialogTicketNumber by remember { mutableStateOf<String?>(null) }
     var invoiceTargetTicket by remember { mutableStateOf<Triple<CustomerServiceTicket, List<GstLineItem>, String>?>(null) }
     var activeInvoiceQrDoc by remember { mutableStateOf<GstDocument?>(null) }
+    var pendingAdminWhatsAppText by remember { mutableStateOf<String?>(null) }
 
     fun applyQrPrefill(data: ScannedQrTicketData) {
         if (data.customerName.isNotBlank()) customerName = data.customerName
@@ -213,6 +311,89 @@ fun CustomerServiceDeskScreen(
                 .onFailure { onFeedback(it.message ?: "PDF export failed.") }
         }
         exportTargetTicket = null
+    }
+
+    pendingAdminWhatsAppText?.let { waBody ->
+        AlertDialog(
+            onDismissRequest = { pendingAdminWhatsAppText = null },
+            title = { Text("Send Ticket to Admin WhatsApp") },
+            text = {
+                Text(
+                    "Ticket submitted and push notifications sent to all Admin & Staff. Tap below to send this ticket to Admin WhatsApp Business (7300100108).",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val waIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://wa.me/917300100108?text=${Uri.encode(waBody)}")
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(waIntent) }
+                            .onFailure { onFeedback("WhatsApp is not installed on this device.") }
+                        pendingAdminWhatsAppText = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("send_ticket_admin_whatsapp_button")
+                ) {
+                    Text("Send to 7300100108")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingAdminWhatsAppText = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Done")
+                }
+            }
+        )
+    }
+
+    assignTargetTicket?.let { targetTicket ->
+        AssignTechnicianArrivalDialog(
+            ticket = targetTicket,
+            staffMembers = staffMembers,
+            allTickets = serviceTickets,
+            onDismiss = { assignTargetTicket = null },
+            onConfirm = { staff, reachingDateTime ->
+                onAssignTicket(targetTicket, staff, reachingDateTime)
+                assignTargetTicket = null
+            },
+            onConfirmWithSchedule = if (onAssignTicketWithSchedule != null) {
+                { staff, etaLabel, startUtc, endUtc, prefSlot, reason ->
+                    onAssignTicketWithSchedule(targetTicket, staff, etaLabel, startUtc, endUtc, prefSlot, reason)
+                    assignTargetTicket = null
+                }
+            } else null
+        )
+    }
+
+    detailHistoryTargetTicket?.let { targetTicket ->
+        TicketDetailHistoryDialog(
+            ticket = targetTicket,
+            onDismiss = { detailHistoryTargetTicket = null }
+        )
+    }
+
+    replyTargetTicket?.let { targetTicket ->
+        TicketReplyDialog(
+            ticket = targetTicket,
+            senderRole = role,
+            waConfig = waConfig,
+            isBusy = isBusy,
+            onFeedback = onFeedback,
+            onDismiss = { replyTargetTicket = null },
+            onSend = { message, sendViaWhatsAppApi, sessionBearerToken ->
+                onReplyTicket?.invoke(targetTicket, message, sendViaWhatsAppApi, sessionBearerToken)
+                replyTargetTicket = null
+            }
+        )
     }
 
     viewingPdfTicket?.let { targetTicket ->
@@ -530,6 +711,143 @@ fun CustomerServiceDeskScreen(
         )
     }
 
+    reopenTargetTicket?.let { target ->
+        AlertDialog(
+            onDismissRequest = { reopenTargetTicket = null },
+            title = { Text("Reopen Ticket (${target.ticketNumber})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Reopen '${target.category}' for editing work changes? This unlocks editing and resets approval status to PENDING.")
+                    OutlinedTextField(
+                        value = reopenReasonText,
+                        onValueChange = { reopenReasonText = it },
+                        label = { Text("Reason for reopening (optional)") },
+                        modifier = Modifier.fillMaxWidth().testTag("reopen_ticket_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminReopenTicket(target, reopenReasonText.trim().ifBlank { "Reopened by Admin for editing work changes" })
+                        reopenReasonText = ""
+                        reopenTargetTicket = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Saffron),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_reopen_ticket_button")
+                ) {
+                    Text("Reopen")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { reopenTargetTicket = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    editWorkTargetTicket?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editWorkTargetTicket = null },
+            title = { Text("Edit Work Changes (${target.ticketNumber})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editWorkDescription,
+                        onValueChange = { editWorkDescription = it },
+                        label = { Text("Issue / Work Description") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_work_description_input")
+                    )
+                    OutlinedTextField(
+                        value = editWorkDailyNotes,
+                        onValueChange = { editWorkDailyNotes = it },
+                        label = { Text("Daily Work Notes") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_work_daily_notes_input")
+                    )
+                    OutlinedTextField(
+                        value = editWorkCompletionNotes,
+                        onValueChange = { editWorkCompletionNotes = it },
+                        label = { Text("Completion Notes") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_work_completion_notes_input")
+                    )
+                    OutlinedTextField(
+                        value = editWorkResolutionRemarks,
+                        onValueChange = { editWorkResolutionRemarks = it },
+                        label = { Text("Resolution Remarks") },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_work_resolution_remarks_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminEditTicketWork(
+                            target,
+                            editWorkDescription,
+                            editWorkDailyNotes,
+                            editWorkCompletionNotes,
+                            editWorkResolutionRemarks
+                        )
+                        editWorkTargetTicket = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_edit_work_button")
+                ) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editWorkTargetTicket = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    deleteTargetTicket?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetTicket = null },
+            title = { Text("Delete Ticket (${target.ticketNumber})?") },
+            text = {
+                Text("Permanently delete '${target.category}' for ${target.customerName.ifBlank { "Customer" }}? This action cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminDeleteTicket(target)
+                        deleteTargetTicket = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_delete_ticket_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTargetTicket = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
@@ -595,6 +913,15 @@ fun CustomerServiceDeskScreen(
                         Text("Customer Web Ticket & Status Check QR")
                     }
                 }
+            }
+        }
+
+        if (role == UserRole.CUSTOMER && serviceTickets.any { it.latestReplyMessage.isNotBlank() }) {
+            item(key = "customer_reply_marquee_banner") {
+                CustomerRepliesScrollingBanner(
+                    tickets = serviceTickets,
+                    onOpenTicket = { detailHistoryTargetTicket = it }
+                )
             }
         }
 
@@ -782,6 +1109,115 @@ fun CustomerServiceDeskScreen(
                             }
                         }
 
+                        val autoWarranty = remember(serviceTickets, profile.userId, customerId, customerMobile) {
+                            com.example.data.ServiceChargePolicy.evaluateNewInstallationWarranty(
+                                existingTickets = serviceTickets,
+                                customerUid = if (role == UserRole.CUSTOMER) profile.userId else "",
+                                customerId = customerId,
+                                customerMobile = customerMobile
+                            )
+                        }
+                        val activeWarranty = remember(autoWarranty, manualNewInstallChecked, manualInstallDateMs, serviceTickets, profile.userId, customerId, customerMobile) {
+                            if (manualNewInstallChecked) {
+                                com.example.data.ServiceChargePolicy.evaluateNewInstallationWarranty(
+                                    existingTickets = serviceTickets,
+                                    customerUid = if (role == UserRole.CUSTOMER) profile.userId else "",
+                                    customerId = customerId,
+                                    customerMobile = customerMobile,
+                                    explicitInstallationDateMs = manualInstallDateMs
+                                )
+                            } else {
+                                autoWarranty
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Checkbox(
+                                        checked = manualNewInstallChecked || autoWarranty.isNewInstallationCustomer,
+                                        enabled = !autoWarranty.isNewInstallationCustomer,
+                                        onCheckedChange = { manualNewInstallChecked = it },
+                                        modifier = Modifier.testTag("new_install_warranty_checkbox")
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "New Installation Customer (5 Free Services / 1 Yr)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyBlue
+                                        )
+                                        Text(
+                                            text = if (autoWarranty.isNewInstallationCustomer) {
+                                                "Auto-detected • Installed: ${autoWarranty.installationDateIso} • Fuel charges applicable"
+                                            } else {
+                                                "Tick if installed within last 1 year (Fuel charges still apply)"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (manualNewInstallChecked && !autoWarranty.isNewInstallationCustomer) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cal = java.util.Calendar.getInstance(com.example.data.TicketScheduling.IST_ZONE).apply {
+                                                timeInMillis = manualInstallDateMs
+                                            }
+                                            android.app.DatePickerDialog(
+                                                context,
+                                                { _, y, m, d ->
+                                                    val picked = java.util.Calendar.getInstance(com.example.data.TicketScheduling.IST_ZONE).apply {
+                                                        set(java.util.Calendar.YEAR, y)
+                                                        set(java.util.Calendar.MONTH, m)
+                                                        set(java.util.Calendar.DAY_OF_MONTH, d)
+                                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                                        set(java.util.Calendar.MINUTE, 0)
+                                                        set(java.util.Calendar.SECOND, 0)
+                                                        set(java.util.Calendar.MILLISECOND, 0)
+                                                    }
+                                                    manualInstallDateMs = picked.timeInMillis
+                                                },
+                                                cal.get(java.util.Calendar.YEAR),
+                                                cal.get(java.util.Calendar.MONTH),
+                                                cal.get(java.util.Calendar.DAY_OF_MONTH)
+                                            ).show()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("new_install_date_picker_button")
+                                    ) {
+                                        Text("Installation Date: ${com.example.data.ServiceChargePolicy.formatDisplayDate(manualInstallDateMs)}")
+                                    }
+                                }
+                            }
+                        }
+
+                        val draftChargeEstimate = remember(selectedCategory, lat, lng, activeWarranty) {
+                            com.example.data.ServiceChargePolicy.estimateForTicket(
+                                category = selectedCategory.label,
+                                latitude = lat,
+                                longitude = lng,
+                                warranty = activeWarranty
+                            )
+                        }
+                        ServiceChargePolicyCard(
+                            estimate = draftChargeEstimate,
+                            compact = false,
+                            tagPrefix = "create_ticket_charge"
+                        )
+
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it },
@@ -789,13 +1225,85 @@ fun CustomerServiceDeskScreen(
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth().testTag("service_ticket_description_input")
                         )
-                        OutlinedTextField(
-                            value = preferredTime,
-                            onValueChange = { preferredTime = it },
-                            label = { Text("Preferred Appointment Time") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        PreferredVisitSlotSelector(
+                            selectedDateCal = slotDateCal,
+                            selectedWindowLabel = slotWindowLabel,
+                            onSlotChanged = { updatedCal, winLabel, prefLabel, startUtc, endUtc ->
+                                slotDateCal = updatedCal
+                                slotWindowLabel = winLabel
+                                preferredSlotText = prefLabel
+                                scheduledStartUtc = startUtc
+                                scheduledEndUtc = endUtc
+                                preferredTime = TicketScheduling.formatScheduledWindowIst(startUtc, endUtc)
+                            }
                         )
+
+                        if (role == UserRole.ADMIN && staffMembers.isNotEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { createTechDropdownOpen = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("create_ticket_assign_tech_dropdown")
+                                ) {
+                                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = createAssignedTech?.let { "Assigned Technician: ${it.name} (${it.employeeId})" }
+                                            ?: "Assigned Technician: Unassigned (Open Pool)",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                                }
+                                DropdownMenu(
+                                    expanded = createTechDropdownOpen,
+                                    onDismissRequest = { createTechDropdownOpen = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Unassigned (Open Pool)") },
+                                        onClick = {
+                                            createAssignedTech = null
+                                            createTechDropdownOpen = false
+                                        }
+                                    )
+                                    staffMembers.forEach { tech ->
+                                        DropdownMenuItem(
+                                            text = { Text("${tech.name} (${tech.employeeId})") },
+                                            onClick = {
+                                                createAssignedTech = tech
+                                                createTechDropdownOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            ScheduledVisitWindowPicker(
+                                scheduledStartUtc = scheduledStartUtc,
+                                scheduledEndUtc = scheduledEndUtc,
+                                onWindowChanged = { newStart, newEnd ->
+                                    scheduledStartUtc = newStart
+                                    scheduledEndUtc = newEnd
+                                    preferredTime = TicketScheduling.formatScheduledWindowIst(newStart, newEnd)
+                                }
+                            )
+
+                            val createConflicts = remember(serviceTickets, createAssignedTech?.userId, scheduledStartUtc, scheduledEndUtc) {
+                                val techId = createAssignedTech?.userId.orEmpty()
+                                if (techId.isBlank()) emptyList()
+                                else TicketScheduling.findSchedulingConflicts(
+                                    tickets = serviceTickets,
+                                    technicianId = techId,
+                                    candidateStartUtc = scheduledStartUtc,
+                                    candidateEndUtc = scheduledEndUtc
+                                )
+                            }
+                            SchedulingConflictWarningBanner(
+                                conflicts = createConflicts,
+                                technicianName = createAssignedTech?.name.orEmpty()
+                            )
+                        }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -941,30 +1449,133 @@ fun CustomerServiceDeskScreen(
                                         onFeedback("Capture 2 live CameraX photos before generating the ticket.")
                                     !gpsCaptured || (lat == 0.0 && lng == 0.0) ->
                                         onFeedback("Tap 'Capture GPS *' to lock live location before generating the ticket.")
+                                    !TicketScheduling.isValidWindow(scheduledStartUtc, scheduledEndUtc) ->
+                                        onFeedback("Scheduled visit End Time must be after Start Time.")
                                     else -> {
-                                        onCreateTicket(
-                                            customerName.ifBlank { profile.name }.ifBlank { "Walk-in Customer" },
-                                            customerId.ifBlank {
-                                                if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
-                                            },
-                                            customerMobile,
-                                            address,
-                                            selectedCategory.label,
-                                            description,
-                                            photoUri1,
-                                            photoUri2,
-                                            lat,
-                                            lng,
-                                            preferredTime,
-                                            aiConsent,
-                                            selectedPriority.value
+                                        val finalCustomerName = customerName.ifBlank { profile.name }.ifBlank { "Walk-in Customer" }
+                                        val finalCustomerId = customerId.ifBlank {
+                                            if (role == UserRole.STAFF) "ONSITE-${profile.employeeId}" else profile.employeeId
+                                        }
+                                        val submittedWarranty = if (manualNewInstallChecked) {
+                                            com.example.data.ServiceChargePolicy.evaluateNewInstallationWarranty(
+                                                existingTickets = serviceTickets,
+                                                customerUid = if (role == UserRole.CUSTOMER) profile.userId else "",
+                                                customerId = finalCustomerId,
+                                                customerMobile = customerMobile,
+                                                explicitInstallationDateMs = manualInstallDateMs
+                                            )
+                                        } else {
+                                            com.example.data.ServiceChargePolicy.evaluateNewInstallationWarranty(
+                                                existingTickets = serviceTickets,
+                                                customerUid = if (role == UserRole.CUSTOMER) profile.userId else "",
+                                                customerId = finalCustomerId,
+                                                customerMobile = customerMobile
+                                            )
+                                        }
+                                        val submittedCharge = com.example.data.ServiceChargePolicy.estimateForTicket(
+                                            category = selectedCategory.label,
+                                            latitude = lat,
+                                            longitude = lng,
+                                            warranty = submittedWarranty
                                         )
+                                        val finalEta = TicketScheduling.formatScheduledWindowIst(scheduledStartUtc, scheduledEndUtc, preferredTime)
+                                        if (onCreateTicketWithScheduleAndWarranty != null) {
+                                            onCreateTicketWithScheduleAndWarranty(
+                                                finalCustomerName,
+                                                finalCustomerId,
+                                                customerMobile,
+                                                address,
+                                                selectedCategory.label,
+                                                description,
+                                                photoUri1,
+                                                photoUri2,
+                                                lat,
+                                                lng,
+                                                finalEta,
+                                                aiConsent,
+                                                selectedPriority.value,
+                                                preferredSlotText,
+                                                createAssignedTech,
+                                                scheduledStartUtc,
+                                                scheduledEndUtc,
+                                                submittedCharge.freeServiceApplied,
+                                                submittedCharge.freeServiceNumber,
+                                                submittedCharge.freeServicesRemainingAfter,
+                                                submittedCharge.installationDateIso
+                                            )
+                                        } else if (onCreateTicketWithSchedule != null) {
+                                            onCreateTicketWithSchedule(
+                                                finalCustomerName,
+                                                finalCustomerId,
+                                                customerMobile,
+                                                address,
+                                                selectedCategory.label,
+                                                description,
+                                                photoUri1,
+                                                photoUri2,
+                                                lat,
+                                                lng,
+                                                finalEta,
+                                                aiConsent,
+                                                selectedPriority.value,
+                                                preferredSlotText,
+                                                createAssignedTech,
+                                                scheduledStartUtc,
+                                                scheduledEndUtc
+                                            )
+                                        } else {
+                                            onCreateTicket(
+                                                finalCustomerName,
+                                                finalCustomerId,
+                                                customerMobile,
+                                                address,
+                                                selectedCategory.label,
+                                                description,
+                                                photoUri1,
+                                                photoUri2,
+                                                lat,
+                                                lng,
+                                                finalEta,
+                                                aiConsent,
+                                                selectedPriority.value
+                                            )
+                                        }
+                                        val submittedMapUrl = "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng"
+                                        pendingAdminWhatsAppText =
+                                            "HIGHWAY EYE NETWORK — NEW TICKET\n" +
+                                            "Priority: ${selectedPriority.value}\n" +
+                                            "Customer: $finalCustomerName${if (customerMobile.isNotBlank()) " ($customerMobile)" else ""}\n" +
+                                            "Category: ${selectedCategory.label}\n" +
+                                            "Visiting Charge: ${submittedCharge.chargeLabel}\n" +
+                                            (if (submittedCharge.freeServiceApplied) "Free Services Left: ${submittedCharge.freeServicesRemainingAfter}/5 (1-Yr New Install)\n" else "") +
+                                            "Service Area: ${submittedCharge.serviceAreaLabel}\n" +
+                                            "Address: $address\n" +
+                                            "Details: $description\n" +
+                                            "Preferred Slot: $preferredSlotText IST\n" +
+                                            "Scheduled Visit: $finalEta\n" +
+                                            (createAssignedTech?.let { "Technician: ${it.name}\n" } ?: "") +
+                                            "GPS Map: $submittedMapUrl"
+                                        manualNewInstallChecked = false
+                                        manualInstallDateMs = System.currentTimeMillis()
                                         description = ""
                                         photoUri1 = ""
                                         photoUri2 = ""
                                         lat = 0.0
                                         lng = 0.0
                                         gpsCaptured = false
+                                        createAssignedTech = null
+                                        val resetTriple = TicketScheduling.defaultIstTodayPlusWindow(0)
+                                        slotDateCal = resetTriple.first
+                                        slotWindowLabel = TicketScheduling.VISIT_WINDOWS.first().label
+                                        scheduledStartUtc = resetTriple.second
+                                        scheduledEndUtc = resetTriple.third
+                                        preferredSlotText = TicketScheduling.buildPreferredSlotLabel(
+                                            resetTriple.first.get(java.util.Calendar.YEAR),
+                                            resetTriple.first.get(java.util.Calendar.MONTH),
+                                            resetTriple.first.get(java.util.Calendar.DAY_OF_MONTH),
+                                            TicketScheduling.VISIT_WINDOWS.first().label
+                                        )
+                                        preferredTime = TicketScheduling.formatScheduledWindowIst(resetTriple.second, resetTriple.third)
                                         selectedPriority = TicketPriority.MEDIUM
                                         showCreate = false
                                     }
@@ -980,7 +1591,7 @@ fun CustomerServiceDeskScreen(
             }
         }
 
-        if (serviceTickets.isEmpty()) {
+        if (displayedTickets.isEmpty()) {
             item {
                 EmptyStateView(
                     icon = Icons.Default.SupportAgent,
@@ -989,14 +1600,39 @@ fun CustomerServiceDeskScreen(
                 )
             }
         } else {
-            items(serviceTickets, key = { it.id }) { ticket ->
+            if (role == UserRole.STAFF) {
+                item {
+                    Surface(
+                        color = NavyContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_sorted_by_visit_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, tint = NavyBlue, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Sorted by Scheduled Visit Time (IST)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = NavyBlue
+                            )
+                        }
+                    }
+                }
+            }
+            items(displayedTickets, key = { it.id }) { ticket ->
                 val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE", "OPEN")
                 val isUrgent = ticket.isUrgentTicket()
                 val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
                 val hasPhotosOrSignature = attachedPhotos.isNotEmpty() || ticket.customerSignatureData.isNotBlank()
                 val canDownloadPdf = when {
                     !hasPhotosOrSignature -> false
-                    role == UserRole.ADMIN || role == UserRole.STAFF -> true
+                    role == UserRole.ADMIN || role == UserRole.STAFF || role == UserRole.ACCOUNTS -> true
                     role == UserRole.CUSTOMER -> true
                     else -> false
                 }
@@ -1063,7 +1699,52 @@ fun CustomerServiceDeskScreen(
                             Text("Service ID: ${ticket.serviceId}", style = MaterialTheme.typography.labelSmall, color = NavyBlue, fontWeight = FontWeight.Medium)
                         }
                         Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
-                        Text("Address: ${ticket.address} • Slot: ${ticket.preferredAppointmentTime}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Address: ${ticket.address}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ServiceChargePolicyCard(
+                            estimate = ticket.resolvedChargeEstimate,
+                            compact = true,
+                            tagPrefix = "ticket_charge_${ticket.ticketNumber}"
+                        )
+                        val visitWindowText = ticket.formattedScheduledVisitIst
+                        if (visitWindowText.isNotBlank()) {
+                            Surface(
+                                color = IndianGreen.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ticket_reaching_time_${ticket.ticketNumber}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Schedule,
+                                            contentDescription = null,
+                                            tint = IndianGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Scheduled Visit: $visitWindowText",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IndianGreen
+                                        )
+                                    }
+                                    if (ticket.preferredSlot.isNotBlank()) {
+                                        Text(
+                                            text = "Preferred Slot: ${ticket.preferredSlot} IST",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyBlue
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (ticket.latitude != 0.0 || ticket.longitude != 0.0) {
                             Text(
                                 text = "Customer GPS: ${"%.5f".format(Locale.US, ticket.latitude)}, ${"%.5f".format(Locale.US, ticket.longitude)}",
@@ -1140,31 +1821,71 @@ fun CustomerServiceDeskScreen(
                         }
                         if (ticket.assignedStaffName.isNotBlank()) {
                             val canTrackTech = role == UserRole.ADMIN && ticket.assignedStaffUid.isNotBlank()
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = if (canTrackTech) {
-                                    Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clickable { onTrackEmployeeLocation(ticket.assignedStaffUid) }
-                                        .testTag("service_desk_track_tech_${ticket.ticketNumber}")
-                                } else Modifier
-                            ) {
-                                Text(
-                                    text = "Technician: ${ticket.assignedStaffName}" + if (canTrackTech) " (Tap to Track)" else "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (canTrackTech) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (canTrackTech) NavyBlue else IndianGreen
-                                )
-                                if (canTrackTech) {
-                                    Icon(
-                                        imageVector = Icons.Default.MyLocation,
-                                        contentDescription = "Track ${ticket.assignedStaffName} location",
-                                        tint = IndianGreen,
-                                        modifier = Modifier.size(15.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = if (canTrackTech) {
+                                        Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clickable { onTrackEmployeeLocation(ticket.assignedStaffUid) }
+                                            .testTag("service_desk_track_tech_${ticket.ticketNumber}")
+                                    } else Modifier
+                                ) {
+                                    Text(
+                                        text = "Assigned Technician: ${ticket.assignedStaffName}" + if (canTrackTech) " (Tap to Track)" else "",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (canTrackTech) NavyBlue else IndianGreen
+                                    )
+                                    if (canTrackTech) {
+                                        Icon(
+                                            imageVector = Icons.Default.MyLocation,
+                                            contentDescription = "Track ${ticket.assignedStaffName} location",
+                                            tint = IndianGreen,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                if (ticket.formattedAssignedOnIst.isNotBlank()) {
+                                    Text(
+                                        text = "Assigned On: ${ticket.formattedAssignedOnIst}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = NavyBlue,
+                                        modifier = Modifier.testTag("ticket_assigned_on_${ticket.ticketNumber}")
+                                    )
+                                }
+                                if (ticket.formattedCheckInIst.isNotBlank()) {
+                                    Text(
+                                        text = "Actual Site Check-In: ${ticket.formattedCheckInIst}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IndianGreen,
+                                        modifier = Modifier.testTag("ticket_actual_checkin_${ticket.ticketNumber}")
                                     )
                                 }
                             }
+                        }
+                        if (ticket.latestReplyMessage.isNotBlank()) {
+                            TicketLatestReplyStrip(ticket = ticket)
+                        }
+                        OutlinedButton(
+                            onClick = { detailHistoryTargetTicket = ticket },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("ticket_details_button_${ticket.ticketNumber}")
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (ticket.assignmentHistory.isNotEmpty() || ticket.rescheduleHistory.isNotEmpty()) {
+                                    "View Visit Details & History (${ticket.assignmentHistory.size + ticket.rescheduleHistory.size})"
+                                } else {
+                                    "View Visit Details & History"
+                                }
+                            )
                         }
                         val dailyCount = ticket.dailyWorkPhotoUris.count { it.isNotBlank() }
                         val afterCount = ticket.completionPhotoUris.ifEmpty {
@@ -1234,31 +1955,36 @@ fun CustomerServiceDeskScreen(
                                 }
 
                                 if (role == UserRole.ADMIN && staffMembers.isNotEmpty() && ticket.status != "CLOSED") {
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { assignMenuTicketId = ticket.id },
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                        ) { Text("Assign Tech") }
-                                        DropdownMenu(
-                                            expanded = assignMenuTicketId == ticket.id,
-                                            onDismissRequest = { assignMenuTicketId = null }
-                                        ) {
-                                            staffMembers.forEach { staff ->
-                                                DropdownMenuItem(
-                                                    text = { Text("${staff.name} (${staff.employeeId})") },
-                                                    onClick = {
-                                                        onAssignTicket(ticket, staff, "Within 45 mins")
-                                                        assignMenuTicketId = null
-                                                    }
-                                                )
-                                            }
-                                        }
+                                    OutlinedButton(
+                                        onClick = { assignTargetTicket = ticket },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("assign_tech_button_${ticket.ticketNumber}")
+                                    ) { Text("Assign Tech & Time") }
+                                }
+
+                                if ((role == UserRole.STAFF || role == UserRole.ADMIN) &&
+                                    ticket.assignedStaffUid.isNotBlank() &&
+                                    ticket.actualCheckInAt.isBlank() &&
+                                    ticket.status != "CLOSED"
+                                ) {
+                                    Button(
+                                        onClick = { onTechCheckIn(ticket) },
+                                        enabled = !isBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("tech_check_in_ticket_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Check-In")
                                     }
                                 }
 
                                 if ((role == UserRole.STAFF || role == UserRole.ADMIN) &&
                                     ticket.assignedStaffUid.isNotBlank() &&
-                                    ticket.status in listOf("ASSIGNED", "REOPENED", "URGENT") &&
+                                    ticket.status in listOf("ASSIGNED", "REOPENED", "URGENT", "RESCHEDULED") &&
                                     !ticket.arrivalNotified
                                 ) {
                                     OutlinedButton(
@@ -1338,6 +2064,25 @@ fun CustomerServiceDeskScreen(
                                     )
                                 }
                             }
+
+                            if ((role == UserRole.ADMIN || role == UserRole.ACCOUNTS) && onReplyTicket != null) {
+                                Button(
+                                    onClick = { replyTargetTicket = ticket },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("reply_ticket_button_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (role == UserRole.ACCOUNTS) "Accounts Reply / WhatsApp API"
+                                        else "Admin Reply / WhatsApp API"
+                                    )
+                                }
+                            }
                         }
 
                         if (role == UserRole.ADMIN && ticket.status in listOf("COMPLETED_PENDING_APPROVAL", "COMPLETED")) {
@@ -1370,6 +2115,64 @@ fun CustomerServiceDeskScreen(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = IndianGreen)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Resolve Ticket")
+                            }
+                        }
+
+                        if (role == UserRole.ADMIN) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (ticket.status in listOf("CLOSED", "COMPLETED", "COMPLETED_PENDING_APPROVAL", "PARTIALLY_COMPLETED")) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            reopenReasonText = ""
+                                            reopenTargetTicket = ticket
+                                        },
+                                        enabled = !isBusy,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("admin_reopen_ticket_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = Saffron)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Reopen", color = Saffron, maxLines = 1)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        editWorkDescription = ticket.description
+                                        editWorkDailyNotes = ticket.dailyWorkNotes
+                                        editWorkCompletionNotes = ticket.completionNotes
+                                        editWorkResolutionRemarks = ticket.resolutionRemarks
+                                        editWorkTargetTicket = ticket
+                                    },
+                                    enabled = !isBusy,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("admin_edit_work_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = NavyBlue)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Edit Work", color = NavyBlue, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { deleteTargetTicket = ticket },
+                                    enabled = !isBusy,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("admin_delete_ticket_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                                }
                             }
                         }
 

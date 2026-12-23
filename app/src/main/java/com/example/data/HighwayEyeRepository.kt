@@ -30,6 +30,18 @@ fun isShiftAutoCheckoutDue(
     shiftDurationMs: Long = SHIFT_DURATION_MS
 ): Boolean = checkInTimeMs > 0L && nowMs - checkInTimeMs >= shiftDurationMs
 
+fun isStaleOpenShift(
+    record: AttendanceRecord,
+    todayKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+    nowMs: Long = System.currentTimeMillis()
+): Boolean {
+    if (record.status != "CHECKED_IN") return true
+    if (record.checkOutTimeMs > 0L) return true
+    if (record.checkInTimeMs <= 0L) return true
+    if (record.dateKey.isNotBlank() && record.dateKey != todayKey) return true
+    return isShiftAutoCheckoutDue(record.checkInTimeMs, nowMs)
+}
+
 fun formatShiftDuration(durationMs: Long): String {
     val safeMs = durationMs.coerceAtLeast(0L)
     val totalMins = safeMs / 60_000L
@@ -104,7 +116,7 @@ class HighwayEyeRepository(
                 if (!profile.active) {
                     return Result.success(ProfileActivationResult.Deactivated(profile.role))
                 }
-                if (profile.role == "STAFF") {
+                if (profile.role == "STAFF" || profile.role == "ACCOUNTS") {
                     if (!currentUser.isEmailVerified || !isGmailAddress(emailLower)) {
                         return Result.success(ProfileActivationResult.StaffAuthorizationRequired(emailLower.ifBlank { displayName }))
                     }
@@ -121,7 +133,7 @@ class HighwayEyeRepository(
                         return Result.success(ProfileActivationResult.StaffAuthorizationRequired(emailLower))
                     }
                     if (!reg.active) {
-                        return Result.success(ProfileActivationResult.Deactivated("STAFF"))
+                        return Result.success(ProfileActivationResult.Deactivated(profile.role))
                     }
                 }
                 return Result.success(ProfileActivationResult.Activated(profile))
@@ -184,14 +196,21 @@ class HighwayEyeRepository(
                     return Result.success(ProfileActivationResult.Deactivated("STAFF"))
                 }
 
+                val resolvedRole = if (preferredRole == UserRole.ACCOUNTS || reg.department.contains("account", ignoreCase = true)) {
+                    "ACCOUNTS"
+                } else {
+                    "STAFF"
+                }
                 val staffPayload = mapOf(
                     "userId" to uid,
                     "name" to reg.name.ifBlank { displayName }.take(100),
                     "email" to emailLower.take(150),
                     "phone" to reg.phone.take(30),
-                    "role" to "STAFF",
+                    "role" to resolvedRole,
                     "active" to true,
-                    "employeeId" to reg.employeeId.ifBlank { "EMP-${uid.take(5).uppercase()}" }.take(40),
+                    "employeeId" to reg.employeeId.ifBlank {
+                        if (resolvedRole == "ACCOUNTS") "ACC-${uid.take(5).uppercase()}" else "EMP-${uid.take(5).uppercase()}"
+                    }.take(40),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -211,7 +230,7 @@ class HighwayEyeRepository(
                     name = reg.name.ifBlank { displayName },
                     email = emailLower,
                     phone = reg.phone,
-                    role = "STAFF",
+                    role = resolvedRole,
                     active = true,
                     employeeId = reg.employeeId
                 )
@@ -463,7 +482,7 @@ class HighwayEyeRepository(
     fun observeTickets(role: UserRole): Flow<List<ServiceTicket>> = flow {
         val uid = requireUserId()
         when (role) {
-            UserRole.ADMIN -> {
+            UserRole.ADMIN, UserRole.ACCOUNTS -> {
                 emitAll(
                     db.collection("tickets").snapshots()
                         .map { snap ->
@@ -588,7 +607,7 @@ class HighwayEyeRepository(
     fun observePayments(role: UserRole): Flow<List<PaymentRecord>> = flow {
         val uid = requireUserId()
         val query = when (role) {
-            UserRole.ADMIN -> db.collection("payment_records")
+            UserRole.ADMIN, UserRole.ACCOUNTS -> db.collection("payment_records")
             UserRole.STAFF -> db.collection("payment_records").whereEqualTo("collectedByUid", uid)
             UserRole.CUSTOMER -> db.collection("payment_records").whereEqualTo("customerId", uid)
         }
@@ -786,36 +805,51 @@ class HighwayEyeRepository(
                 "Mock/fake GPS location detected. Disable mock location apps before checking in."
             }
             val nowMs = System.currentTimeMillis()
-            val existingDocs = db.collection("attendance")
-                .whereEqualTo("userId", uid)
-                .get()
-                .await()
-                .toObjects(AttendanceRecord::class.java)
+            val todayKey = todayDateKey()
+            val safeLat = if (lat.isFinite()) lat else 0.0
+            val safeLng = if (lng.isFinite()) lng else 0.0
+            val existingDocs = runCatching {
+                db.collection("attendance")
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+                    .toObjects(AttendanceRecord::class.java)
+            }.getOrDefault(emptyList())
             val activeShifts = existingDocs.filter { it.status == "CHECKED_IN" }
             val stillRunningShifts = mutableListOf<AttendanceRecord>()
             for (activeShift in activeShifts) {
-                if (isShiftAutoCheckoutDue(activeShift.checkInTimeMs, nowMs)) {
-                    val outLat = activeShift.liveLatitude.takeIf { it != 0.0 } ?: activeShift.checkInLat
-                    val outLng = activeShift.liveLongitude.takeIf { it != 0.0 } ?: activeShift.checkInLng
-                    checkOutAttendance(
-                        attendanceId = activeShift.id,
-                        lat = outLat,
-                        lng = outLng,
-                        address = "Auto Check-Out (10h Shift Complete)",
-                        gpsDistanceKm = activeShift.gpsDistanceKm,
-                        maxSpeedKmh = activeShift.maxSpeedKmh
-                    )
+                if (isStaleOpenShift(activeShift, todayKey = todayKey, nowMs = nowMs)) {
+                    if (activeShift.id.isNotBlank() && activeShift.checkOutTimeMs == 0L) {
+                        val outLat = activeShift.liveLatitude.takeIf { it.isFinite() && it != 0.0 }
+                            ?: activeShift.checkInLat.takeIf { it.isFinite() } ?: 0.0
+                        val outLng = activeShift.liveLongitude.takeIf { it.isFinite() && it != 0.0 }
+                            ?: activeShift.checkInLng.takeIf { it.isFinite() } ?: 0.0
+                        runCatching {
+                            checkOutAttendance(
+                                attendanceId = activeShift.id,
+                                lat = outLat,
+                                lng = outLng,
+                                address = if (activeShift.dateKey != todayKey && activeShift.dateKey.isNotBlank()) {
+                                    "Auto Check-Out (Previous Day)"
+                                } else {
+                                    "Auto Check-Out (10h Shift Complete)"
+                                },
+                                gpsDistanceKm = activeShift.gpsDistanceKm,
+                                maxSpeedKmh = activeShift.maxSpeedKmh
+                            )
+                        }
+                    }
                 } else {
                     stillRunningShifts += activeShift
                 }
             }
             if (stillRunningShifts.isNotEmpty()) {
-                throw IllegalStateException("You already have an active shift checked in. Complete check-out or wait for 10h auto check-out.")
+                throw IllegalStateException("You already have an active shift checked in today. Check out first to start a new shift.")
             }
 
             val isOfficeType = locationType == "OFFICE_1" || locationType == "OFFICE_2"
-            val hasCoords = lat != 0.0 || lng != 0.0
-            var actualDistanceMeters = distanceMeters.coerceAtLeast(0.0)
+            val hasCoords = safeLat != 0.0 || safeLng != 0.0
+            var actualDistanceMeters = if (distanceMeters.isFinite()) distanceMeters.coerceAtLeast(0.0) else 0.0
             var verifiedAtOffice = false
             if (isOfficeType && gpsVerified && hasCoords) {
                 val officeKey = if (locationType == "OFFICE_2") "office_2" else "office_1"
@@ -824,18 +858,21 @@ class HighwayEyeRepository(
                 val officeSnap = runCatching {
                     db.collection("offices").document(officeKey).get().await()
                 }.getOrNull()
-                val officeActive = officeSnap?.takeIf { it.exists() }?.getBoolean("active") ?: true
-                val officeLat = officeSnap?.takeIf { it.exists() }?.getDouble("latitude") ?: defaultLat
-                val officeLng = officeSnap?.takeIf { it.exists() }?.getDouble("longitude") ?: defaultLng
-                val officeRadius = officeSnap?.takeIf { it.exists() }?.getDouble("radiusMeters") ?: 100.0
-                actualDistanceMeters = calculateDistanceMeters(lat, lng, officeLat, officeLng).coerceAtLeast(0.0)
-                verifiedAtOffice = officeActive && actualDistanceMeters <= officeRadius
+                if (officeSnap != null) {
+                    val officeActive = officeSnap.takeIf { it.exists() }?.getBoolean("active") ?: true
+                    val officeLat = officeSnap.takeIf { it.exists() }?.getDouble("latitude") ?: defaultLat
+                    val officeLng = officeSnap.takeIf { it.exists() }?.getDouble("longitude") ?: defaultLng
+                    val officeRadius = officeSnap.takeIf { it.exists() }?.getDouble("radiusMeters") ?: 100.0
+                    val computed = calculateDistanceMeters(safeLat, safeLng, officeLat, officeLng)
+                    actualDistanceMeters = if (computed.isFinite()) computed.coerceAtLeast(0.0) else 0.0
+                    verifiedAtOffice = officeActive && actualDistanceMeters <= officeRadius
+                }
             }
 
-            val finalApprovalStatus: String
-            val finalApprovedBy: String
-            val finalApprovedAtMs: Long
-            val finalGeofenceStatus: String
+            var finalApprovalStatus: String
+            var finalApprovedBy: String
+            var finalApprovedAtMs: Long
+            var finalGeofenceStatus: String
             if (profile.userRole == UserRole.ADMIN) {
                 finalApprovalStatus = "APPROVED"
                 finalApprovedBy = uid
@@ -863,15 +900,15 @@ class HighwayEyeRepository(
 
             val docRef = db.collection("attendance").document()
             docPath = docRef.path
-            val payload = mapOf(
+            val basePayload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "employeeId" to empId,
                 "employeeName" to empName,
-                "dateKey" to todayDateKey(),
+                "dateKey" to todayKey,
                 "checkInTimeMs" to nowMs,
                 "checkOutTimeMs" to 0L,
-                "checkInLat" to lat,
-                "checkInLng" to lng,
+                "checkInLat" to safeLat,
+                "checkInLng" to safeLng,
                 "checkInAddress" to cleanAddress,
                 "checkOutLat" to 0.0,
                 "checkOutLng" to 0.0,
@@ -886,8 +923,8 @@ class HighwayEyeRepository(
                 "adminCorrectionNote" to "",
                 "startOdometerKm" to startOdometerKm.coerceIn(0L, 9_999_999L),
                 "gpsDistanceKm" to 0.0,
-                "liveLatitude" to lat,
-                "liveLongitude" to lng,
+                "liveLatitude" to safeLat,
+                "liveLongitude" to safeLng,
                 "lastSpeedKmh" to 0.0,
                 "maxSpeedKmh" to 0.0,
                 "overspeedCount" to 0,
@@ -899,7 +936,27 @@ class HighwayEyeRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            try {
+                docRef.set(basePayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                    finalApprovalStatus == "APPROVED" &&
+                    profile.userRole != UserRole.ADMIN
+                ) {
+                    // Fallback: if server office bounds reject auto-approval, save immediately as PENDING for Admin approval.
+                    finalApprovalStatus = "PENDING"
+                    finalApprovedBy = ""
+                    finalApprovedAtMs = 0L
+                    finalGeofenceStatus = "OUTSIDE_EXCEPTION"
+                    basePayload["approvalStatus"] = finalApprovalStatus
+                    basePayload["approvedBy"] = finalApprovedBy
+                    basePayload["approvedAtMs"] = finalApprovedAtMs
+                    basePayload["geofenceStatus"] = finalGeofenceStatus
+                    docRef.set(basePayload).await()
+                } else {
+                    throw e
+                }
+            }
 
             runCatching {
                 syncStaffLocationDoc(
@@ -1066,7 +1123,10 @@ class HighwayEyeRepository(
                 .get()
                 .await()
                 .toObjects(AttendanceRecord::class.java)
-            val openShift = existingDocs.firstOrNull { it.status == "CHECKED_IN" }
+            val todayKey = todayDateKey()
+            val openShift = existingDocs
+                .filter { it.status == "CHECKED_IN" }
+                .maxByOrNull { it.checkInTimeMs }
 
             if (actionStatus == "CHECKED_OUT" && openShift != null) {
                 docPath = "attendance/${openShift.id}"
@@ -1106,7 +1166,22 @@ class HighwayEyeRepository(
             }
 
             if (actionStatus == "CHECKED_IN" && openShift != null) {
-                throw IllegalStateException("${targetUser.name} already has an active checked-in shift. Check out first or select Check Out.")
+                if (isStaleOpenShift(openShift, todayKey = todayKey, nowMs = nowMs)) {
+                    runCatching {
+                        db.collection("attendance").document(openShift.id).update(
+                            mapOf(
+                                "checkOutTimeMs" to nowMs,
+                                "checkOutAddress" to "Auto Check-Out (Previous Day)",
+                                "status" to "CHECKED_OUT",
+                                "lastSpeedKmh" to 0.0,
+                                "lastTelemetryAtMs" to nowMs,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                } else {
+                    throw IllegalStateException("${targetUser.name} already has an active checked-in shift today. Check out first or select Check Out.")
+                }
             }
 
             val docRef = db.collection("attendance").document()
@@ -1352,6 +1427,36 @@ class HighwayEyeRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminClearOverspeedShiftLogs(records: List<AttendanceRecord>): Result<Int> {
+        val targets = records.filter { it.id.isNotBlank() && (it.overspeedCount > 0 || it.maxSpeedKmh > 0.0 || it.lastSpeedKmh > 0.0) }
+            .distinctBy { it.id }
+        if (targets.isEmpty()) return Result.success(0)
+        return try {
+            requireUserId()
+            targets.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { rec ->
+                    batch.update(
+                        db.collection("attendance").document(rec.id),
+                        mapOf(
+                            "overspeedCount" to 0,
+                            "maxSpeedKmh" to 0.0,
+                            "lastSpeedKmh" to 0.0,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(targets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "attendance")
             Result.failure(e)
         }
     }

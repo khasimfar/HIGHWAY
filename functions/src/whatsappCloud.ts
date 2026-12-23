@@ -63,79 +63,125 @@ async function isAdminCaller(
   return userDoc.exists && userDoc.data()?.role === "ADMIN" && userDoc.data()?.active === true;
 }
 
+export const ADMIN_WHATSAPP_BUSINESS_PHONE = "917300100108";
+
 export async function notifyAllStaffTicketOutbox(
   db: admin.firestore.Firestore,
   ticketId: string,
   ticketData: Record<string, unknown>
 ): Promise<void> {
   const cfgSnap = await db.collection("whatsapp_config").doc("primary").get();
-  if (cfgSnap.exists && cfgSnap.data()?.autoNotifyAllStaffOnTicket === false) {
-    return;
-  }
-
-  const staffMap = new Map<string, { name: string; uid: string }>();
-  const usersSnap = await db
-    .collection("users")
-    .where("role", "==", "STAFF")
-    .where("active", "==", true)
-    .get();
-  for (const doc of usersSnap.docs) {
-    const d = doc.data();
-    const phone = normalizePhone(String(d.phone || ""));
-    if (phone.length >= 4) {
-      staffMap.set(phone, { name: String(d.name || "Technician"), uid: doc.id });
-    }
-  }
-
-  const registrySnap = await db
-    .collection("staff_registry")
-    .where("active", "==", true)
-    .get();
-  for (const doc of registrySnap.docs) {
-    const d = doc.data();
-    const phone = normalizePhone(String(d.phone || ""));
-    if (phone.length >= 4 && !staffMap.has(phone)) {
-      staffMap.set(phone, { name: String(d.name || "Technician"), uid: doc.id });
-    }
-  }
+  const autoNotifyStaff = !cfgSnap.exists || cfgSnap.data()?.autoNotifyAllStaffOnTicket !== false;
 
   const ticketNumber = String(ticketData.ticketNumber || ticketId);
   const category = String(ticketData.category || "Service Complaint");
   const customerName = String(ticketData.customerName || "Customer");
+  const customerMobile = String(ticketData.customerMobile || "");
   const address = String(ticketData.address || "Customer Site");
   const source = String(ticketData.sourceChannel || "APK");
+  const priority = String(ticketData.priority || "MEDIUM").toUpperCase();
+  const reachTime = String(ticketData.preferredAppointmentTime || "To be assigned");
+  const lat = Number(ticketData.latitude || 0);
+  const lng = Number(ticketData.longitude || 0);
+  const gpsLine = lat !== 0 || lng !== 0
+    ? `\nMap: https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+    : "";
 
-  const body =
-    `HIGHWAY EYE NETWORK [${source} Complaint]\n` +
-    `Ticket: ${ticketNumber} | Issue: ${category}\n` +
-    `Customer: ${customerName} (${address})\n` +
-    `Open Highway Eye APK now to Pick Up this job. First technician to claim gets assigned.`;
+  const adminBody =
+    `HIGHWAY EYE NETWORK — NEW TICKET [${source}]\n` +
+    `Ticket: ${ticketNumber} | Priority: ${priority}\n` +
+    `Category: ${category}\n` +
+    `Customer: ${customerName}${customerMobile ? ` (${customerMobile})` : ""}\n` +
+    `Address: ${address}\n` +
+    `Tech Reaching: ${reachTime}${gpsLine}`;
 
   const batch = db.batch();
   let count = 0;
-  for (const [phone, info] of staffMap.entries()) {
-    const jobId = `staff_alert_${ticketId}_${phone}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
-    const ref = db.collection("whatsapp_outbox").doc(jobId);
-    batch.set(ref, {
-      recipientPhone: phone.slice(0, 30),
-      recipientName: info.name.slice(0, 100),
-      recipientRole: "STAFF",
-      jobType: "STAFF_TICKET_ALERT",
-      referenceId: ticketId.slice(0, 128),
-      ticketNumber: ticketNumber.slice(0, 40),
-      messageBody: body.slice(0, 2000),
-      status: "PENDING",
-      retryCount: 0,
-      maxRetries: 5,
-      nextRetryAtMs: 0,
-      metaMessageId: "",
-      lastError: "",
-      createdBy: "CLOUD_FUNCTION",
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    count++;
+
+  // Always queue WhatsApp Business alert to Admin (7300100108)
+  const adminPhone = normalizePhone(
+    String(cfgSnap.exists ? cfgSnap.data()?.adminBusinessPhone || ADMIN_WHATSAPP_BUSINESS_PHONE : ADMIN_WHATSAPP_BUSINESS_PHONE)
+  ) || ADMIN_WHATSAPP_BUSINESS_PHONE;
+  const adminJobId = `admin_alert_${ticketId}_${adminPhone}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+  batch.set(db.collection("whatsapp_outbox").doc(adminJobId), {
+    recipientPhone: adminPhone.slice(0, 30),
+    recipientName: "Highway Eye Admin",
+    recipientRole: "ADMIN",
+    jobType: "ADMIN_TICKET_ALERT",
+    referenceId: ticketId.slice(0, 128),
+    ticketNumber: ticketNumber.slice(0, 40),
+    messageBody: adminBody.slice(0, 2000),
+    status: "PENDING",
+    retryCount: 0,
+    maxRetries: 5,
+    nextRetryAtMs: 0,
+    metaMessageId: "",
+    lastError: "",
+    createdBy: "CLOUD_FUNCTION",
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  count++;
+
+  if (autoNotifyStaff) {
+    const staffMap = new Map<string, { name: string; uid: string }>();
+    const usersSnap = await db
+      .collection("users")
+      .where("role", "==", "STAFF")
+      .where("active", "==", true)
+      .get();
+    for (const doc of usersSnap.docs) {
+      const d = doc.data();
+      const phone = normalizePhone(String(d.phone || ""));
+      if (phone.length >= 4) {
+        staffMap.set(phone, { name: String(d.name || "Technician"), uid: doc.id });
+      }
+    }
+
+    const registrySnap = await db
+      .collection("staff_registry")
+      .where("active", "==", true)
+      .get();
+    for (const doc of registrySnap.docs) {
+      const d = doc.data();
+      const phone = normalizePhone(String(d.phone || ""));
+      if (phone.length >= 4 && !staffMap.has(phone)) {
+        staffMap.set(phone, { name: String(d.name || "Technician"), uid: doc.id });
+      }
+    }
+
+    const body =
+      `HIGHWAY EYE NETWORK [${source} Complaint]\n` +
+      `Ticket: ${ticketNumber} | Issue: ${category} (${priority})\n` +
+      `Customer: ${customerName} (${address})\n` +
+      `Tech Reaching: ${reachTime}${gpsLine}\n` +
+      `Open Highway Eye APK now to Pick Up this job. First technician to claim gets assigned.`;
+
+    for (const [phone, info] of staffMap.entries()) {
+      const jobId = `staff_alert_${ticketId}_${phone}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+      const ref = db.collection("whatsapp_outbox").doc(jobId);
+      batch.set(ref, {
+        recipientPhone: phone.slice(0, 30),
+        recipientName: info.name.slice(0, 100),
+        recipientRole: "STAFF",
+        jobType: "STAFF_TICKET_ALERT",
+        referenceId: ticketId.slice(0, 128),
+        ticketNumber: ticketNumber.slice(0, 40),
+        messageBody: body.slice(0, 2000),
+        status: "PENDING",
+        retryCount: 0,
+        maxRetries: 5,
+        nextRetryAtMs: 0,
+        metaMessageId: "",
+        lastError: "",
+        createdBy: "CLOUD_FUNCTION",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      count++;
+    }
   }
+
   if (count > 0) {
     await batch.commit();
   }

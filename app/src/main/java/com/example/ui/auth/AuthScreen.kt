@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Language
@@ -154,35 +155,46 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            UserRole.entries.forEach { role ->
-                                val icon = when (role) {
-                                    UserRole.ADMIN -> Icons.Default.AdminPanelSettings
-                                    UserRole.STAFF -> Icons.Default.Badge
-                                    UserRole.CUSTOMER -> Icons.Default.QrCode2
-                                }
-                                FilterChip(
-                                    selected = selectedRole == role,
-                                    onClick = {
-                                        onRoleSelected(role)
-                                        errorMessage = null
-                                    },
-                                    label = { Text(role.label) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                            UserRole.entries.chunked(2).forEach { rowRoles ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowRoles.forEach { role ->
+                                        val icon = when (role) {
+                                            UserRole.ADMIN -> Icons.Default.AdminPanelSettings
+                                            UserRole.STAFF -> Icons.Default.Badge
+                                            UserRole.ACCOUNTS -> Icons.Default.AccountBalance
+                                            UserRole.CUSTOMER -> Icons.Default.QrCode2
+                                        }
+                                        FilterChip(
+                                            selected = selectedRole == role,
+                                            onClick = {
+                                                onRoleSelected(role)
+                                                errorMessage = null
+                                            },
+                                            label = { Text(role.label) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("role_chip_${role.name.lowercase()}")
                                         )
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("role_chip_${role.name.lowercase()}")
-                                )
+                                    }
+                                    if (rowRoles.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
 
@@ -191,6 +203,8 @@ fun AuthScreen(
                                 "Primary administrator (${HighwayEyeRepository.PRIMARY_ADMIN_EMAIL}) signs in with Google to manage field staff, maps & service tickets."
                             UserRole.STAFF ->
                                 "Staff login uses Admin-authorized @gmail.com IDs and unlocks attendance, field maps & service ticket alerts."
+                            UserRole.ACCOUNTS ->
+                                "Accounts login uses Admin-authorized @gmail.com IDs and unlocks Billing & GST, Payments, Expenses, Salary & Payroll, Stock & Invoices."
                             UserRole.CUSTOMER ->
                                 "Customers sign in with Google (or scan their Customer QR for Mobile OTP) to raise tickets and track technicians live."
                         }

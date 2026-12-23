@@ -15,6 +15,7 @@ sealed interface UiState<out T> {
 enum class UserRole(val label: String) {
     ADMIN("Admin"),
     STAFF("Staff"),
+    ACCOUNTS("Accounts"),
     CUSTOMER("Customer");
 
     companion object {

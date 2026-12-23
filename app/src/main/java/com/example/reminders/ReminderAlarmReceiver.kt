@@ -47,16 +47,32 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             }
             else -> {
                 if (type == ReminderType.WAKE_UP_8AM) {
-                    ReminderSoundPlayer.playAlarmSound(
-                        context = context,
-                        loop = true,
-                        maxDurationMs = ReminderSoundPlayer.ALARM_MAX_DURATION_MS
-                    )
+                    if (!hasWakeAlarmFiredToday(context)) {
+                        markWakeAlarmFiredToday(context)
+                        ReminderSoundPlayer.playAlarmSound(
+                            context = context,
+                            loop = true,
+                            maxDurationMs = ReminderSoundPlayer.ALARM_MAX_DURATION_MS
+                        )
+                        showReminderNotification(
+                            context = context,
+                            type = type,
+                            notifId = notifId,
+                            playPreviewSound = false,
+                            silentNotification = true
+                        )
+                    }
                 } else {
                     ReminderSoundPlayer.playNotificationSound(context)
+                    showReminderNotification(
+                        context = context,
+                        type = type,
+                        notifId = notifId,
+                        playPreviewSound = false,
+                        silentNotification = true
+                    )
                 }
-                showReminderNotification(context, type, notifId, playPreviewSound = false)
-                // Re-schedule next day recurring trigger if enabled
+                // Re-schedule next day recurring trigger if enabled (never repeats today)
                 if (ReminderScheduler.isReminderEnabled(context, type)) {
                     ReminderScheduler.scheduleDailyReminder(context, type)
                 }
@@ -109,6 +125,39 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 ticketNumber.isNotBlank()
         }
 
+        private const val PREF_TICKET_PUSH_ENABLED = "customer_ticket_push_enabled"
+
+        fun isTicketPushEnabled(context: Context): Boolean {
+            val prefs = context.getSharedPreferences("highway_eye_reminders", Context.MODE_PRIVATE)
+            return prefs.getBoolean(PREF_TICKET_PUSH_ENABLED, true)
+        }
+
+        fun setTicketPushEnabled(context: Context, enabled: Boolean) {
+            val prefs = context.getSharedPreferences("highway_eye_reminders", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(PREF_TICKET_PUSH_ENABLED, enabled).apply()
+        }
+
+        internal fun todayKey(): String {
+            val cal = java.util.Calendar.getInstance()
+            return String.format(
+                java.util.Locale.US,
+                "%04d-%02d-%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH)
+            )
+        }
+
+        internal fun hasWakeAlarmFiredToday(context: Context): Boolean {
+            val prefs = context.getSharedPreferences("highway_eye_reminders", Context.MODE_PRIVATE)
+            return prefs.getString("last_wake_alarm_date", "") == todayKey()
+        }
+
+        internal fun markWakeAlarmFiredToday(context: Context) {
+            val prefs = context.getSharedPreferences("highway_eye_reminders", Context.MODE_PRIVATE)
+            prefs.edit().putString("last_wake_alarm_date", todayKey()).apply()
+        }
+
         internal fun hasPushedAlertKey(context: Context, key: String): Boolean {
             if (key.isBlank()) return false
             val prefs = context.getSharedPreferences("highway_eye_pushed_alerts", Context.MODE_PRIVATE)
@@ -124,7 +173,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val existing = prefs.getString("keys_csv", "").orEmpty()
                 .split('|')
                 .filter { it.isNotBlank() }
-            val merged = (existing + clean).distinct().takeLast(200)
+            val merged = (existing + clean).distinct().takeLast(1000)
             prefs.edit().putString("keys_csv", merged.joinToString("|")).apply()
         }
 
@@ -132,7 +181,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             context: Context,
             type: ReminderType,
             notifId: Int = 4100 + type.ordinal,
-            playPreviewSound: Boolean = false
+            playPreviewSound: Boolean = false,
+            silentNotification: Boolean = false
         ) {
             ReminderScheduler.ensureNotificationChannels(context)
             if (playPreviewSound) {
@@ -188,6 +238,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 .setPriority(if (isWakeAlarm) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
                 .setCategory(if (isWakeAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(openPending)
+                .setOnlyAlertOnce(true)
+                .setSilent(silentNotification || playPreviewSound)
                 .setOngoing(isWakeAlarm)
                 .setAutoCancel(!isWakeAlarm)
                 .apply {
@@ -198,11 +250,6 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
 
             when (type) {
                 ReminderType.WAKE_UP_8AM -> {
-                    builder.addAction(
-                        0,
-                        "Snooze 10m",
-                        actionBroadcast(context, type, ACTION_SNOOZE_10M, notifId + 100)
-                    )
                     builder.addAction(
                         0,
                         "Dismiss",
@@ -251,14 +298,22 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             navLat: Double? = null,
             navLng: Double? = null
         ) {
+            if (isTicketAlert && !isTicketPushEnabled(context)) return
+
             ReminderScheduler.ensureNotificationChannels(context)
+            val hasPerm = hasNotificationPermission(context)
+            val useOsTicketChannel = isTicketAlert && hasPerm
             when {
-                isSpeedAlert || isAlarm -> ReminderSoundPlayer.playAlarmSound(context, loop = false)
-                isTicketAlert -> ReminderSoundPlayer.playTicketAlertSound(context)
-                else -> ReminderSoundPlayer.playNotificationSound(context)
+                isSpeedAlert || isAlarm -> ReminderSoundPlayer.playAlarmSound(
+                    context = context,
+                    loop = false,
+                    maxDurationMs = ReminderSoundPlayer.ALARM_MAX_DURATION_MS
+                )
+                isTicketAlert && !useOsTicketChannel -> ReminderSoundPlayer.playTicketAlertSound(context)
+                !isTicketAlert -> ReminderSoundPlayer.playNotificationSound(context)
             }
 
-            if (!hasNotificationPermission(context)) return
+            if (!hasPerm) return
 
             val channelId = when {
                 isSpeedAlert -> ReminderScheduler.CHANNEL_SPEED_ALERTS
@@ -288,6 +343,12 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 else -> longArrayOf(0, 250, 150, 250)
             }
 
+            val defaults = if (isTicketAlert) {
+                NotificationCompat.DEFAULT_LIGHTS or NotificationCompat.DEFAULT_VIBRATE
+            } else {
+                NotificationCompat.DEFAULT_LIGHTS
+            }
+
             val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
@@ -295,10 +356,18 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 .setSound(soundUri)
                 .setVibrate(vibratePattern)
-                .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+                .setDefaults(defaults)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(if (isSpeedAlert || isAlarm || isTicketAlert) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
-                .setCategory(if (isSpeedAlert || isAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+                .setCategory(
+                    when {
+                        isSpeedAlert || isAlarm -> NotificationCompat.CATEGORY_ALARM
+                        isTicketAlert -> NotificationCompat.CATEGORY_MESSAGE
+                        else -> NotificationCompat.CATEGORY_REMINDER
+                    }
+                )
+                .setOnlyAlertOnce(true)
+                .setSilent(!isTicketAlert)
                 .setContentIntent(openPending)
                 .setAutoCancel(true)
 

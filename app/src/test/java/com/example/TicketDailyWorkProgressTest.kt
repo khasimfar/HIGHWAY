@@ -86,7 +86,7 @@ class TicketDailyWorkProgressTest {
         }
 
         composeRule.onNodeWithText("PARTIALLY COMPLETED").assertIsDisplayed()
-        composeRule.onNodeWithText("Daily: 2", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Daily: 2", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("daily_work_logs_card_HEN-2026-00421").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("after_photos_sign_button_HEN-2026-00421").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("daily_work_upload_button_HEN-2026-00421").performScrollTo().performClick()

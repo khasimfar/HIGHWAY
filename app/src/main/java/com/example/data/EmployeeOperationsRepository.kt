@@ -335,4 +335,24 @@ class EmployeeOperationsRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun deleteNotificationsByIds(notificationIds: List<String>): Result<Int> {
+        val cleanIds = notificationIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(0)
+        return try {
+            requireUid()
+            cleanIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.delete(db.collection("customer_notifications").document(id))
+                }
+                batch.commit().await()
+            }
+            Result.success(cleanIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

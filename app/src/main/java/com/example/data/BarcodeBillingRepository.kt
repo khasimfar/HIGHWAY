@@ -92,7 +92,7 @@ class BarcodeBillingRepository(
     fun observeGstDocuments(role: UserRole): Flow<List<GstDocument>> = flow {
         val uid = requireUid()
         val query = when (role) {
-            UserRole.ADMIN -> db.collection("gst_documents")
+            UserRole.ADMIN, UserRole.ACCOUNTS -> db.collection("gst_documents")
             UserRole.STAFF -> db.collection("gst_documents").whereEqualTo("createdBy", uid)
             UserRole.CUSTOMER -> db.collection("gst_documents")
                 .whereEqualTo("partyUid", uid)
