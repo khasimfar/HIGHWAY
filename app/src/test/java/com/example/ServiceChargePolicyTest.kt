@@ -78,10 +78,10 @@ class ServiceChargePolicyTest {
     }
 
     @Test
-    fun `beyond 35km from medak enables petrol charges for both cctv and internet`() {
+    fun `beyond 35km from medak enables petrol charges for both cctv repair and internet`() {
         // Hyderabad center (~75 km south of Medak)
         val cctvFar = ServiceChargePolicy.estimateForTicket(
-            category = CustomerServiceCategory.NEW_CCTV_INSTALLATION.label,
+            category = CustomerServiceCategory.CAMERAS_PROBLEM.label,
             latitude = 17.3850,
             longitude = 78.4867
         )
@@ -102,6 +102,34 @@ class ServiceChargePolicyTest {
         assertTrue(internetFar.petrolChargeApplicable)
         assertTrue(internetFar.chargeLabel.contains("₹0"))
         assertTrue(internetFar.chargeLabel.contains("Petrol"))
+    }
+
+    @Test
+    fun `new cctv installation has 0 charges and no petrol charge even beyond 35km`() {
+        val localInstall = ServiceChargePolicy.estimateForTicket(
+            category = CustomerServiceCategory.NEW_CCTV_INSTALLATION.label,
+            latitude = 18.0453,
+            longitude = 78.2608
+        )
+        assertTrue(localInstall.isNewCctvInstallation)
+        assertFalse(localInstall.isCctvService)
+        assertFalse(localInstall.isChargeableVisit)
+        assertEquals(0, localInstall.baseVisitingChargeInr)
+        assertFalse(localInstall.petrolChargeApplicable)
+        assertTrue(localInstall.conditions.isEmpty())
+        assertTrue(localInstall.chargeLabel.contains("₹0"))
+        assertTrue(localInstall.chargeLabel.contains("New CCTV Installation"))
+
+        val farInstall = ServiceChargePolicy.estimateForTicket(
+            category = CustomerServiceCategory.CCTV_INSTALLATION.label,
+            latitude = 17.3850,
+            longitude = 78.4867
+        )
+        assertTrue(farInstall.isNewCctvInstallation)
+        assertEquals(0, farInstall.baseVisitingChargeInr)
+        assertFalse(farInstall.petrolChargeApplicable)
+        assertTrue(farInstall.withinFreeRadius)
+        assertTrue(farInstall.conditions.isEmpty())
     }
 
     @Test
@@ -189,13 +217,18 @@ class ServiceChargePolicyTest {
         composeRule.onNodeWithTag("ticket_charge_HEN-2026-0991_card").assertIsDisplayed()
         composeRule.onNodeWithText("₹300 Min. Visit (CCTV) + Petrol").assertIsDisplayed()
 
-        // Open create ticket form and verify switching between CCTV and Internet updates live
+        // Open create ticket form and verify New CCTV Installation has ₹0 charges, Cameras Problem shows ₹300, Internet shows ₹0
         composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("toggle_new_service_ticket_button"))
         composeRule.onNodeWithTag("toggle_new_service_ticket_button").performClick()
         composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("highlighted_category_NEW_CCTV_INSTALLATION"))
         composeRule.onNodeWithTag("highlighted_category_NEW_CCTV_INSTALLATION").performClick()
         composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("create_ticket_charge_label"))
         composeRule.onNodeWithTag("create_ticket_charge_label").assertIsDisplayed()
+        composeRule.onNodeWithText("₹0 Visit Charge (New CCTV Installation — No Charges)").assertIsDisplayed()
+
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("highlighted_category_CAMERAS_PROBLEM"))
+        composeRule.onNodeWithTag("highlighted_category_CAMERAS_PROBLEM").performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("create_ticket_charge_label"))
         composeRule.onNodeWithText("₹300 Min. Visit Charge (CCTV)").assertIsDisplayed()
 
         composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("highlighted_category_INTERNET_PROBLEM"))

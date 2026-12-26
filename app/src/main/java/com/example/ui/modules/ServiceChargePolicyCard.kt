@@ -71,6 +71,7 @@ internal fun ServiceChargePolicyCard(
             else -> "₹0 VISIT CHARGE"
         }
         val bigSubHeadline = when {
+            estimate.isNewCctvInstallation -> "NEW CCTV INSTALLATION • NO CHARGES"
             estimate.freeServiceApplied -> "1-YR NEW INSTALL • FUEL CHARGES APPLY"
             estimate.petrolChargeApplicable -> "+ PETROL / FUEL CHARGES APPLICABLE"
             estimate.isCctvService -> "CAMERAS / CCTV SERVICE • MEDAK 35 KM RADIUS"
@@ -202,6 +203,13 @@ internal fun ServiceChargePolicyCard(
                             }
                         }
                     }
+                } else if (estimate.isNewCctvInstallation) {
+                    Text(
+                        text = "No visiting or petrol charges apply for New CCTV Installation tickets.",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NavyBlue
+                    )
                 } else {
                     Text(
                         text = "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable.",
@@ -306,6 +314,12 @@ internal fun ServiceChargePolicyCard(
                             )
                         }
                     }
+                } else if (estimate.isNewCctvInstallation) {
+                    Text(
+                        text = "No visiting or petrol charges apply for New CCTV Installation tickets.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NavyBlue
+                    )
                 } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

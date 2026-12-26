@@ -9,7 +9,17 @@ export const NEW_INSTALL_FREE_SERVICES_LIMIT = 5;
 
 const EARTH_RADIUS_KM = 6371.0;
 
+export function isNewCctvInstallationCategory(category) {
+  const clean = String(category || "").trim().toLowerCase();
+  const isNewInstall =
+    clean.includes("new cctv installation") ||
+    clean.includes("cctv installation") ||
+    clean.includes("new installation");
+  return isNewInstall && (clean.includes("cctv") || clean.includes("camera"));
+}
+
 export function isCctvCategory(category) {
+  if (isNewCctvInstallationCategory(category)) return false;
   const clean = String(category || "").trim().toLowerCase();
   return clean.includes("cctv") ||
     clean.includes("camera") ||
@@ -18,6 +28,7 @@ export function isCctvCategory(category) {
 }
 
 export function isSiteVisitOrMaintenanceCategory(category) {
+  if (isNewCctvInstallationCategory(category)) return false;
   const clean = String(category || "").trim().toLowerCase();
   return clean.includes("site visit") ||
     clean.includes("maintenance") ||
@@ -56,22 +67,26 @@ export function calculateHaversineKm(lat1, lng1, lat2, lng2) {
 
 export function computeChargeEstimate(category, latitude = 0, longitude = 0, freeServiceApplied = false) {
   const cleanCat = String(category || "").trim();
-  const isCctv = isCctvCategory(cleanCat);
-  const isSiteVisitOrMaint = !isCctv && isSiteVisitOrMaintenanceCategory(cleanCat);
+  const isNewCctvInstall = isNewCctvInstallationCategory(cleanCat);
+  const isCctv = !isNewCctvInstall && isCctvCategory(cleanCat);
+  const isSiteVisitOrMaint = !isNewCctvInstall && !isCctv && isSiteVisitOrMaintenanceCategory(cleanCat);
   const isChargeable = isCctv || isSiteVisitOrMaint;
-  const isInternet = isInternetCategory(cleanCat);
+  const isInternet = !isNewCctvInstall && isInternetCategory(cleanCat);
+  const applyFreeService = !isNewCctvInstall && Boolean(freeServiceApplied);
 
   const lat = Number(latitude || 0);
   const lng = Number(longitude || 0);
   const hasGps = lat !== 0 || lng !== 0;
   const distanceKm = hasGps ? calculateHaversineKm(MEDAK_HUB_LAT, MEDAK_HUB_LNG, lat, lng) : 0;
-  const beyondRadius = hasGps && distanceKm > MEDAK_FREE_RADIUS_KM;
+  const beyondRadius = !isNewCctvInstall && hasGps && distanceKm > MEDAK_FREE_RADIUS_KM;
   const extraKm = beyondRadius ? Math.round((distanceKm - MEDAK_FREE_RADIUS_KM) * 10) / 10 : 0;
-  const fuelApplicable = Boolean(freeServiceApplied) || beyondRadius;
-  const baseCharge = freeServiceApplied ? 0 : isChargeable ? MIN_VISITING_CHARGE_INR : 0;
+  const fuelApplicable = !isNewCctvInstall && (applyFreeService || beyondRadius);
+  const baseCharge = isNewCctvInstall || applyFreeService ? 0 : isChargeable ? MIN_VISITING_CHARGE_INR : 0;
 
   let chargeLabel = "";
-  if (freeServiceApplied) {
+  if (isNewCctvInstall) {
+    chargeLabel = "₹0 Visit Charge (New CCTV Installation — No Charges)";
+  } else if (applyFreeService) {
     chargeLabel = `₹0 Free Service (1-Yr New Install: ${NEW_INSTALL_FREE_SERVICES_LIMIT} Free) + Fuel Charges`;
   } else if (isCctv && beyondRadius) {
     chargeLabel = `₹${MIN_VISITING_CHARGE_INR} Min. Visit (CCTV) + Petrol`;
@@ -92,14 +107,16 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
   }
 
   let bigHeadline = "₹0 VISIT CHARGE";
-  if (freeServiceApplied) {
+  if (applyFreeService) {
     bigHeadline = "₹0 FREE SERVICE (1-YR PLAN)";
   } else if (isChargeable) {
     bigHeadline = `₹${MIN_VISITING_CHARGE_INR} MIN. VISIT CHARGE`;
   }
 
   let bigSubHeadline = "INTERNET SERVICE • FREE VISIT";
-  if (freeServiceApplied) {
+  if (isNewCctvInstall) {
+    bigSubHeadline = "NEW CCTV INSTALLATION • NO CHARGES";
+  } else if (applyFreeService) {
     bigSubHeadline = "1-YR NEW INSTALL (5 FREE SERVICES) • FUEL CHARGES APPLY";
   } else if (beyondRadius) {
     bigSubHeadline = "+ PETROL / FUEL CHARGES APPLICABLE";
@@ -110,49 +127,58 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
   }
 
   let serviceAreaLabel = "";
-  if (!hasGps && freeServiceApplied) {
+  if (isNewCctvInstall && hasGps) {
+    serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak • No visiting or petrol charge for New CCTV Installation`;
+  } else if (isNewCctvInstall) {
+    serviceAreaLabel = "New CCTV Installation • No visiting or petrol charge applicable";
+  } else if (!hasGps && applyFreeService) {
     serviceAreaLabel = "Fuel charges applicable • Medak 35 km radius (capture GPS for distance)";
   } else if (!hasGps) {
     serviceAreaLabel = "Medak 35 km radius • Capture GPS to verify petrol charge";
   } else if (beyondRadius) {
     serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak (${extraKm.toFixed(1)} km beyond 35 km) — Fuel/petrol charges applicable`;
-  } else if (freeServiceApplied) {
+  } else if (applyFreeService) {
     serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak • Fuel charges applicable (New Install free service)`;
   } else {
     serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak (Within 35 km — No extra petrol charge)`;
   }
 
-  const conditionsTitle = isCctv
-    ? "Cameras / CCTV Charges & Conditions"
-    : isSiteVisitOrMaint
-      ? "Site Visit & Maintenance Charges & Conditions"
-      : "Service Charges & Conditions";
+  const conditionsTitle = isNewCctvInstall
+    ? "New CCTV Installation"
+    : isCctv
+      ? "Cameras / CCTV Charges & Conditions"
+      : isSiteVisitOrMaint
+        ? "Site Visit & Maintenance Charges & Conditions"
+        : "Service Charges & Conditions";
 
   const conditions = [];
-  if (freeServiceApplied) {
+  if (!isNewCctvInstall) {
+    if (applyFreeService) {
+      conditions.push(
+        `New Installation 1-year plan applied (up to ${NEW_INSTALL_FREE_SERVICES_LIMIT} free services) — ₹0 visit fee, fuel charges applicable.`
+      );
+    }
+    if (isChargeable) {
+      conditions.push(
+        `Minimum ₹${MIN_VISITING_CHARGE_INR} visiting charge applies for Site Visit, Maintenance & Cameras/CCTV services.`
+      );
+    }
+    conditions.push("Internet complaints & broadband issues: ₹0 visiting charge.");
     conditions.push(
-      `New Installation 1-year plan applied (up to ${NEW_INSTALL_FREE_SERVICES_LIMIT} free services) — ₹0 visit fee, fuel charges applicable.`
+      `New Installation customers: ${NEW_INSTALL_FREE_SERVICES_LIMIT} free services in 1 year (fuel charges applicable).`
     );
-  }
-  if (isChargeable) {
     conditions.push(
-      `Minimum ₹${MIN_VISITING_CHARGE_INR} visiting charge applies for Site Visit, Maintenance & Cameras/CCTV services.`
+      `Service area: Surrounding Medak ${MEDAK_FREE_RADIUS_KM} km radius. Beyond ${MEDAK_FREE_RADIUS_KM} km, petrol/fuel charges apply.`
     );
-  }
-  conditions.push("Internet complaints & broadband issues: ₹0 visiting charge.");
-  conditions.push(
-    `New Installation customers: ${NEW_INSTALL_FREE_SERVICES_LIMIT} free services in 1 year (fuel charges applicable).`
-  );
-  conditions.push(
-    `Service area: Surrounding Medak ${MEDAK_FREE_RADIUS_KM} km radius. Beyond ${MEDAK_FREE_RADIUS_KM} km, petrol/fuel charges apply.`
-  );
-  if (isChargeable) {
-    conditions.push("Spare parts, hardware, cabling & extra repair work are billed separately after inspection.");
+    if (isChargeable) {
+      conditions.push("Spare parts, hardware, cabling & extra repair work are billed separately after inspection.");
+    }
   }
 
   return {
     category: cleanCat,
     isCctv,
+    isNewCctvInstall,
     isSiteVisitOrMaint,
     isChargeable,
     isInternet,
@@ -162,7 +188,7 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
     extraKm,
     fuelApplicable,
     baseCharge,
-    freeServiceApplied: Boolean(freeServiceApplied),
+    freeServiceApplied: applyFreeService,
     chargeLabel,
     bigHeadline,
     bigSubHeadline,
@@ -203,7 +229,7 @@ export function renderChargeBanner(container, estimate, opts = {}) {
     makeNode("div", "charge-policy-distance", estimate.serviceAreaLabel)
   );
 
-  if (checkboxId && typeof onWarrantyToggle === "function") {
+  if (!estimate.isNewCctvInstall && checkboxId && typeof onWarrantyToggle === "function") {
     const label = makeNode("label", "charge-warranty-row");
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
@@ -230,6 +256,14 @@ export function renderChargeBanner(container, estimate, opts = {}) {
     }
     condWrap.append(ul);
     container.append(condWrap);
+  } else if (estimate.isNewCctvInstall) {
+    container.append(
+      makeNode(
+        "div",
+        "muted",
+        "No visiting or petrol charges apply for New CCTV Installation tickets."
+      )
+    );
   } else {
     container.append(
       makeNode(
