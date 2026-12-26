@@ -300,6 +300,21 @@ fun MainAppScaffold(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(profile?.isTemporary, profile?.active, profile?.tempAccessEnabled, profile?.tempExpiresAtMs) {
+        val active = profile ?: return@LaunchedEffect
+        if (!active.isTemporary) return@LaunchedEffect
+        if (!active.isTempAccessCurrentlyValid()) {
+            snackbarHostState.showSnackbar("Temporary staff session ended by Admin or expired. Signing out...")
+            signOutUser(credentialManager = credentialManager, scope = scope)
+            return@LaunchedEffect
+        }
+        val remainingMs = active.tempExpiresAtMs - System.currentTimeMillis()
+        if (active.tempExpiresAtMs > 0L && remainingMs > 0L) {
+            kotlinx.coroutines.delay(remainingMs)
+            snackbarHostState.showSnackbar("Temporary staff session expired. Signing out...")
+            signOutUser(credentialManager = credentialManager, scope = scope)
+        }
+    }
     LaunchedEffect(feedback) {
         val msg = feedback
         if (msg != null) {
@@ -725,7 +740,12 @@ private fun AuthenticatedWorkspace(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${profile.userRole.label} • ${profile.employeeId}",
+                                text = buildString {
+                                    append(profile.userRole.label)
+                                    if (profile.isTemporary) append(" (TEMP)")
+                                    append(" • ")
+                                    append(profile.employeeId)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Saffron
                             )
@@ -810,6 +830,7 @@ private fun AuthenticatedWorkspace(
                                 AppModule.BARCODE_MATERIALS,
                                 AppModule.BARCODE_BILLING,
                                 AppModule.WHATSAPP_BUSINESS_TICKET,
+                                AppModule.SUPER_PHONE_API,
                                 AppModule.LOCAL_NETWORK,
                                 AppModule.REMINDERS,
                                 AppModule.SERVICE_DESK,
@@ -843,7 +864,23 @@ private fun AuthenticatedWorkspace(
                                     onToggleUserActive = viewModel::toggleUserActive,
                                     onRemoveStaffInvite = viewModel::removeStaffInvite,
                                     onRemoveUser = viewModel::removeEmployee,
-                                    onTrackEmployeeLocation = onTrackEmployeeLocation
+                                    onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                    onRegisterStaffWithTemp = { email, name, phone, empId, dept, isTemp, hrs, label ->
+                                        viewModel.registerStaff(
+                                            email = email,
+                                            name = name,
+                                            phone = phone,
+                                            employeeId = empId,
+                                            department = dept,
+                                            isTemporary = isTemp,
+                                            tempDurationHours = hrs,
+                                            tempSessionLabel = label
+                                        )
+                                    },
+                                    onSetTempLoginState = viewModel::setTemporaryStaffLoginState,
+                                    onLogoutAllTempStaff = {
+                                        viewModel.logoutAllTemporaryStaff(staffRegistry, users)
+                                    }
                                 )
                                 AppModule.ATTENDANCE -> AttendanceScreen(
                                     profile = profile,

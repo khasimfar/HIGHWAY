@@ -198,11 +198,43 @@ fun AuthScreen(
                             }
                         }
 
+                        var temporaryStaffMode by remember(selectedRole) { mutableStateOf(false) }
+
+                        if (selectedRole == UserRole.STAFF) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !temporaryStaffMode,
+                                    onClick = { temporaryStaffMode = false },
+                                    label = { Text("Regular Staff") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("staff_mode_regular_chip")
+                                )
+                                FilterChip(
+                                    selected = temporaryStaffMode,
+                                    onClick = { temporaryStaffMode = true },
+                                    label = { Text("Temporary Staff") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("staff_mode_temporary_chip")
+                                )
+                            }
+                        }
+
                         val helperText = when (selectedRole) {
                             UserRole.ADMIN ->
                                 "Primary administrator (${HighwayEyeRepository.PRIMARY_ADMIN_EMAIL}) signs in with Google to manage field staff, maps & service tickets."
                             UserRole.STAFF ->
-                                "Staff login uses Admin-authorized @gmail.com IDs and unlocks attendance, field maps & service ticket alerts."
+                                if (temporaryStaffMode) {
+                                    "Temporary Staff Login: sign in with an Admin-enabled temporary @gmail.com ID. Admin can log you in, set expiry hours, and log you out immediately at any time."
+                                } else {
+                                    "Staff login uses Admin-authorized @gmail.com IDs and unlocks attendance, field maps & service ticket alerts."
+                                }
                             UserRole.ACCOUNTS ->
                                 "Accounts login uses Admin-authorized @gmail.com IDs and unlocks Billing & GST, Payments, Expenses, Salary & Payroll, Stock & Invoices."
                             UserRole.CUSTOMER ->

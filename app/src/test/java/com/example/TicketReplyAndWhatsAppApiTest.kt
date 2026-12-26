@@ -2,11 +2,14 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.data.CustomerServiceTicket
 import com.example.data.TicketReplyEntry
@@ -137,7 +140,8 @@ class TicketReplyAndWhatsAppApiTest {
         composeRule.onNodeWithTag("ticket_latest_reply_HEN-2026-0701").performScrollTo().assertIsDisplayed()
 
         // Tap scrolling banner opens TicketDetailHistoryDialog with reply history timeline
-        composeRule.onNodeWithTag("customer_reply_scrolling_banner").performScrollTo().performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("customer_reply_scrolling_banner"))
+        composeRule.onNodeWithTag("customer_reply_scrolling_banner").performClick()
         composeRule.onNodeWithTag("detail_reply_history_header").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Admin / Accounts Replies (2)").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_reply_history_item_0").performScrollTo().assertIsDisplayed()

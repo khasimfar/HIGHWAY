@@ -55,6 +55,7 @@ enum class AppModule(
     val tag: String
 ) {
     WHATSAPP_BUSINESS_TICKET("WhatsApp Business Ticket", "Raise & track service tickets via WhatsApp Business", Icons.Default.Forum, "module_whatsapp_business_ticket"),
+    SUPER_PHONE_API("Super Phone API", "Click-to-call API, auto ticket alerts & call logs", Icons.Default.PhoneInTalk, "module_super_phone_api"),
     LOCAL_NETWORK("Local ISP Topology & NOC", "OLTs, ONUs, fiber map & outages", Icons.Default.Hub, "module_local_network"),
     REMINDERS("Daily Duty Reminders", "All 365 days: 8 AM alarm, 9 AM check-in, lunch & 9 PM home", Icons.Default.Alarm, "module_reminders"),
     SERVICE_DESK("Customer Service Desk", "HEN tickets, CameraX proof & AI calls", Icons.Default.SupportAgent, "module_service_desk"),
@@ -122,6 +123,7 @@ fun OverviewScreen(
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,
             AppModule.WHATSAPP_BUSINESS_TICKET,
+            AppModule.SUPER_PHONE_API,
             AppModule.SERVICE_DESK,
             AppModule.LOCAL_NETWORK,
             AppModule.AI_DASHBOARD,
@@ -149,6 +151,7 @@ fun OverviewScreen(
             AppModule.BARCODE_MATERIALS,
             AppModule.BARCODE_BILLING,
             AppModule.WHATSAPP_BUSINESS_TICKET,
+            AppModule.SUPER_PHONE_API,
             AppModule.SERVICE_DESK,
             AppModule.LOCAL_NETWORK,
             AppModule.OFFLINE_MAPS,
@@ -168,6 +171,7 @@ fun OverviewScreen(
         UserRole.ACCOUNTS -> listOf(
             AppModule.BARCODE_BILLING,
             AppModule.WHATSAPP_BUSINESS_TICKET,
+            AppModule.SUPER_PHONE_API,
             AppModule.PAYMENTS,
             AppModule.EXPENSES,
             AppModule.GOOGLE_PAY,

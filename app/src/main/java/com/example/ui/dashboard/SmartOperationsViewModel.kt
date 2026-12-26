@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
 
 data class CreatedTicketConfirmation(
     val ticketNumber: String,
-    val category: String
+    val category: String,
+    val chargeEstimate: ServiceChargeEstimate? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -397,9 +398,29 @@ class SmartOperationsViewModel(
                 freeServicesRemainingAfter = freeServicesRemainingAfter,
                 installationDateIso = installationDateIso
             ).onSuccess { ticketNo ->
+                val warranty = if (freeServiceApplied) {
+                    NewInstallationWarrantyStatus(
+                        isNewInstallationCustomer = true,
+                        installationDateIso = installationDateIso,
+                        freeServicesRemaining = freeServicesRemainingAfter + 1,
+                        isWithinOneYear = true,
+                        isEligibleForFreeService = true,
+                        serviceNumberIfApplied = freeServiceNumber,
+                        statusNote = "New Installation Free Service #$freeServiceNumber/5 • Fuel charges applicable"
+                    )
+                } else {
+                    NewInstallationWarrantyStatus()
+                }
+                val est = ServiceChargePolicy.estimateForTicket(
+                    category = category,
+                    latitude = latitude,
+                    longitude = longitude,
+                    warranty = warranty
+                )
                 _lastCreatedTicketConfirmation.value = CreatedTicketConfirmation(
                     ticketNumber = ticketNo,
-                    category = category
+                    category = category,
+                    chargeEstimate = est
                 )
                 _feedback.value = if (assignedTechnician != null) {
                     "Ticket $ticketNo registered & assigned to ${assignedTechnician.name}!"

@@ -314,10 +314,70 @@ class HighwayEyeViewModel(
         }
     }
 
-    fun registerStaff(email: String, name: String, phone: String, employeeId: String, department: String) =
-        runMutation("Staff member authorized for Google Sign-In.") {
-            repository.registerStaffInvite(email, name, phone, employeeId, department)
+    fun registerStaff(
+        email: String,
+        name: String,
+        phone: String,
+        employeeId: String,
+        department: String,
+        isTemporary: Boolean = false,
+        tempDurationHours: Int = 8,
+        tempSessionLabel: String = ""
+    ) = runMutation(
+        if (isTemporary) "Temporary staff login authorized (${tempDurationHours}h)."
+        else "Staff member authorized for Google Sign-In."
+    ) {
+        repository.registerStaffInvite(
+            email = email,
+            name = name,
+            phone = phone,
+            employeeId = employeeId,
+            department = department,
+            isTemporary = isTemporary,
+            tempDurationHours = tempDurationHours,
+            tempSessionLabel = tempSessionLabel
+        )
+    }
+
+    fun setTemporaryStaffLoginState(
+        email: String,
+        claimedUid: String,
+        enableLogin: Boolean,
+        durationHours: Int = 8,
+        sessionLabel: String = ""
+    ) = runMutation(
+        if (enableLogin) "Temporary staff login enabled (${durationHours}h)."
+        else "Temporary staff logged out and access revoked."
+    ) {
+        repository.setTemporaryStaffLoginState(
+            email = email,
+            claimedUid = claimedUid,
+            enableLogin = enableLogin,
+            durationHours = durationHours,
+            sessionLabel = sessionLabel
+        )
+    }
+
+    fun logoutAllTemporaryStaff(
+        registry: List<StaffRegistryEntry>,
+        users: List<UserProfile>
+    ) {
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            repository.logoutAllTemporaryStaff(registry, users)
+                .onSuccess { count ->
+                    _actionFeedback.value = if (count > 0) {
+                        "Logged out $count temporary staff account(s)."
+                    } else {
+                        "No temporary staff accounts to log out."
+                    }
+                }
+                .onFailure { err ->
+                    _actionFeedback.value = unwrapFirestoreMessage(err, "Failed to log out temporary staff.")
+                }
+            _isSubmitting.value = false
         }
+    }
 
     fun toggleStaffRegistryActive(email: String, active: Boolean) =
         runMutation(if (active) "Staff authorization enabled." else "Staff authorization paused.") {

@@ -125,6 +125,7 @@ fun HighwayEyeRoot(
                             waRepo = WhatsAppRepository(db, Firebase.auth),
                             waAiEngine = WhatsAppAiAssistantEngine(),
                             barcodeRepo = BarcodeBillingRepository(db, Firebase.auth),
+                            superPhoneRepo = SuperPhoneRepository(db, Firebase.auth),
                             currentUserId = uid
                         )
                     }

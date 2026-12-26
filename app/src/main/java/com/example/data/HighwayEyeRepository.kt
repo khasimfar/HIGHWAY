@@ -135,6 +135,39 @@ class HighwayEyeRepository(
                     if (!reg.active) {
                         return Result.success(ProfileActivationResult.Deactivated(profile.role))
                     }
+                    val nowMs = System.currentTimeMillis()
+                    if ((profile.isTemporary || reg.isTemporary) &&
+                        (!profile.isTempAccessCurrentlyValid(nowMs) || !reg.isTempAccessCurrentlyValid(nowMs))
+                    ) {
+                        return Result.success(
+                            ProfileActivationResult.Deactivated("Temporary Staff (Logged out by Admin or expired)")
+                        )
+                    }
+                    if (profile.isTemporary || reg.isTemporary) {
+                        runCatching {
+                            userDocRef.update(
+                                mapOf(
+                                    "isTemporary" to true,
+                                    "tempAccessEnabled" to reg.tempAccessEnabled,
+                                    "tempSessionActive" to true,
+                                    "tempExpiresAtMs" to reg.tempExpiresAtMs,
+                                    "tempSessionLabel" to reg.tempSessionLabel,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                        return Result.success(
+                            ProfileActivationResult.Activated(
+                                profile.copy(
+                                    isTemporary = true,
+                                    tempAccessEnabled = reg.tempAccessEnabled,
+                                    tempSessionActive = true,
+                                    tempExpiresAtMs = reg.tempExpiresAtMs,
+                                    tempSessionLabel = reg.tempSessionLabel
+                                )
+                            )
+                        )
+                    }
                 }
                 return Result.success(ProfileActivationResult.Activated(profile))
             }
@@ -195,6 +228,11 @@ class HighwayEyeRepository(
                 if (!reg.active) {
                     return Result.success(ProfileActivationResult.Deactivated("STAFF"))
                 }
+                if (reg.isTemporary && !reg.isTempAccessCurrentlyValid(System.currentTimeMillis())) {
+                    return Result.success(
+                        ProfileActivationResult.Deactivated("Temporary Staff (Logged out by Admin or expired)")
+                    )
+                }
 
                 val resolvedRole = if (preferredRole == UserRole.ACCOUNTS || reg.department.contains("account", ignoreCase = true)) {
                     "ACCOUNTS"
@@ -211,6 +249,11 @@ class HighwayEyeRepository(
                     "employeeId" to reg.employeeId.ifBlank {
                         if (resolvedRole == "ACCOUNTS") "ACC-${uid.take(5).uppercase()}" else "EMP-${uid.take(5).uppercase()}"
                     }.take(40),
+                    "isTemporary" to reg.isTemporary,
+                    "tempAccessEnabled" to reg.tempAccessEnabled,
+                    "tempSessionActive" to reg.isTemporary,
+                    "tempExpiresAtMs" to reg.tempExpiresAtMs,
+                    "tempSessionLabel" to reg.tempSessionLabel.take(60),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -643,7 +686,10 @@ class HighwayEyeRepository(
         name: String,
         phone: String,
         employeeId: String,
-        department: String
+        department: String,
+        isTemporary: Boolean = false,
+        tempDurationHours: Int = 8,
+        tempSessionLabel: String = ""
     ): Result<Unit> {
         val cleanEmail = email.trim().lowercase(Locale.US)
         val docPath = "staff_registry/$cleanEmail"
@@ -654,6 +700,12 @@ class HighwayEyeRepository(
             }
             require(name.trim().length in 1..100) { "Staff name is required." }
             require(employeeId.trim().length in 2..40) { "Employee ID must be at least 2 characters." }
+            val expiresAtMs = if (isTemporary) {
+                System.currentTimeMillis() + tempDurationHours.coerceIn(1, 72) * 3_600_000L
+            } else 0L
+            val label = if (isTemporary) {
+                tempSessionLabel.trim().ifBlank { "${tempDurationHours.coerceIn(1, 72)}h Temp Shift" }.take(60)
+            } else ""
             val payload = mapOf(
                 "email" to cleanEmail,
                 "name" to name.trim().take(100),
@@ -663,6 +715,11 @@ class HighwayEyeRepository(
                 "active" to true,
                 "claimedUid" to "",
                 "createdBy" to uid,
+                "isTemporary" to isTemporary,
+                "tempAccessEnabled" to isTemporary,
+                "tempSessionActive" to false,
+                "tempExpiresAtMs" to expiresAtMs,
+                "tempSessionLabel" to label,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -712,6 +769,122 @@ class HighwayEyeRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setTemporaryStaffLoginState(
+        email: String,
+        claimedUid: String,
+        enableLogin: Boolean,
+        durationHours: Int = 8,
+        sessionLabel: String = ""
+    ): Result<Unit> {
+        val cleanEmail = email.trim().lowercase(Locale.US)
+        val docPath = "staff_registry/$cleanEmail"
+        return try {
+            requireUserId()
+            require(cleanEmail.isNotBlank() || claimedUid.isNotBlank()) { "Temporary staff ID is required." }
+            val safeHours = durationHours.coerceIn(1, 72)
+            val expiresAtMs = if (enableLogin) System.currentTimeMillis() + safeHours * 3_600_000L else 0L
+            val label = if (enableLogin) {
+                sessionLabel.trim().ifBlank { "${safeHours}h Temp Login" }.take(60)
+            } else {
+                "Logged out by Admin"
+            }
+            if (cleanEmail.isNotBlank()) {
+                val regRef = db.collection("staff_registry").document(cleanEmail)
+                val regSnap = regRef.get().await()
+                if (regSnap.exists()) {
+                    regRef.update(
+                        mapOf(
+                            "active" to enableLogin,
+                            "isTemporary" to true,
+                            "tempAccessEnabled" to enableLogin,
+                            "tempSessionActive" to enableLogin,
+                            "tempExpiresAtMs" to expiresAtMs,
+                            "tempSessionLabel" to label,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            if (claimedUid.isNotBlank()) {
+                val userRef = db.collection("users").document(claimedUid)
+                val userSnap = userRef.get().await()
+                if (userSnap.exists() && userSnap.getString("role") != "ADMIN") {
+                    userRef.update(
+                        mapOf(
+                            "active" to enableLogin,
+                            "isTemporary" to true,
+                            "tempAccessEnabled" to enableLogin,
+                            "tempSessionActive" to enableLogin,
+                            "tempExpiresAtMs" to expiresAtMs,
+                            "tempSessionLabel" to label,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logoutAllTemporaryStaff(
+        registry: List<StaffRegistryEntry>,
+        users: List<UserProfile>
+    ): Result<Int> {
+        return try {
+            requireUserId()
+            val tempEmails = (
+                registry.filter { it.isTemporary }.map { it.email.trim().lowercase(Locale.US) } +
+                    users.filter { it.isTemporary && it.role != "ADMIN" }.map { it.email.trim().lowercase(Locale.US) }
+                ).filter { it.isNotBlank() }.toSet()
+            val tempUids = (
+                registry.filter { it.isTemporary && it.claimedUid.isNotBlank() }.map { it.claimedUid } +
+                    users.filter { it.isTemporary && it.role != "ADMIN" }.map { it.userId }
+                ).filter { it.isNotBlank() }.toSet()
+
+            var affected = 0
+            for (email in tempEmails) {
+                runCatching {
+                    db.collection("staff_registry").document(email).update(
+                        mapOf(
+                            "active" to false,
+                            "tempAccessEnabled" to false,
+                            "tempSessionActive" to false,
+                            "tempExpiresAtMs" to 0L,
+                            "tempSessionLabel" to "Logged out by Admin",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    affected++
+                }
+            }
+            for (uid in tempUids) {
+                runCatching {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "active" to false,
+                            "tempAccessEnabled" to false,
+                            "tempSessionActive" to false,
+                            "tempExpiresAtMs" to 0L,
+                            "tempSessionLabel" to "Logged out by Admin",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(affected)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "staff_registry")
             Result.failure(e)
         }
     }

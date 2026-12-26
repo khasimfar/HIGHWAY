@@ -75,6 +75,9 @@ fun SmartModuleRouter(
     val waOutboxState by billingIspViewModel.waOutboxState.collectAsStateWithLifecycle()
     val waApiHealth by billingIspViewModel.waApiHealthState.collectAsStateWithLifecycle()
     val lastRaisedWaTicket by billingIspViewModel.lastRaisedWhatsAppTicket.collectAsStateWithLifecycle()
+    val superPhoneConfig by billingIspViewModel.superPhoneConfigState.collectAsStateWithLifecycle()
+    val superPhoneCallsState by billingIspViewModel.superPhoneCallsState.collectAsStateWithLifecycle()
+    val superPhoneCalls = (superPhoneCallsState as? UiState.Success)?.data.orEmpty()
 
     val productsState by billingIspViewModel.businessProductsState.collectAsStateWithLifecycle()
     val stockMovementsState by billingIspViewModel.stockMovementsState.collectAsStateWithLifecycle()
@@ -211,6 +214,15 @@ fun SmartModuleRouter(
             onCheckApiHealth = billingIspViewModel::checkWhatsAppApiHealth,
             onSendBusinessApiMessage = billingIspViewModel::sendWhatsAppBusinessApiMessage,
             onOpenServiceDesk = { onOpenModule(AppModule.SERVICE_DESK) },
+            onFeedback = onFeedback
+        )
+        AppModule.SUPER_PHONE_API -> SuperPhoneApiScreen(
+            profile = profile,
+            config = superPhoneConfig,
+            callLogs = superPhoneCalls,
+            isBusy = isBillingBusy || isBusy,
+            onSaveConfig = billingIspViewModel::saveSuperPhoneConfig,
+            onDispatchCall = billingIspViewModel::dispatchSuperPhoneCall,
             onFeedback = onFeedback
         )
         AppModule.LOCAL_NETWORK -> LocalNetworkIspScreen(
@@ -384,6 +396,18 @@ fun SmartModuleRouter(
                             )
                         }
                     }
+                )
+            },
+            superPhoneConfig = superPhoneConfig,
+            onSuperPhoneCall = { ticket, message ->
+                val targetPhone = ticket.whatsappSenderPhone.ifBlank { ticket.customerMobile }
+                billingIspViewModel.dispatchSuperPhoneCall(
+                    customerName = ticket.customerName,
+                    customerPhone = targetPhone,
+                    ticketId = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    callType = "CLICK_TO_CALL",
+                    messageSummary = message
                 )
             }
         )

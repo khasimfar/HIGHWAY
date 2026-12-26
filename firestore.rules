@@ -89,7 +89,7 @@ service cloud.firestore {
     // 3. Entity Validation Helpers
     function isValidUser(data) {
       return data.keys().hasAll(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'role', 'active', 'employeeId', 'isTemporary', 'tempAccessEnabled', 'tempSessionActive', 'tempExpiresAtMs', 'tempSessionLabel', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.email is string && data.email.size() <= 150 && (data.email.size() >= 3 || (data.role == 'CUSTOMER' && data.phone.size() >= 6)) &&
@@ -97,13 +97,18 @@ service cloud.firestore {
              data.role in ['ADMIN', 'STAFF', 'ACCOUNTS', 'CUSTOMER'] &&
              data.active is bool &&
              data.employeeId is string && data.employeeId.size() <= 40 &&
+             (!('isTemporary' in data) || data.isTemporary is bool) &&
+             (!('tempAccessEnabled' in data) || data.tempAccessEnabled is bool) &&
+             (!('tempSessionActive' in data) || data.tempSessionActive is bool) &&
+             (!('tempExpiresAtMs' in data) || data.tempExpiresAtMs is int) &&
+             (!('tempSessionLabel' in data) || (data.tempSessionLabel is string && data.tempSessionLabel.size() <= 60)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidStaffRegistry(data) {
       return data.keys().hasAll(['email', 'name', 'phone', 'employeeId', 'department', 'active', 'claimedUid', 'createdBy', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['email', 'name', 'phone', 'employeeId', 'department', 'active', 'claimedUid', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['email', 'name', 'phone', 'employeeId', 'department', 'active', 'claimedUid', 'createdBy', 'isTemporary', 'tempAccessEnabled', 'tempSessionActive', 'tempExpiresAtMs', 'tempSessionLabel', 'createdAt', 'updatedAt']) &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.phone is string && data.phone.size() <= 30 &&
@@ -112,6 +117,11 @@ service cloud.firestore {
              data.active is bool &&
              data.claimedUid is string && data.claimedUid.size() <= 128 &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             (!('isTemporary' in data) || data.isTemporary is bool) &&
+             (!('tempAccessEnabled' in data) || data.tempAccessEnabled is bool) &&
+             (!('tempSessionActive' in data) || data.tempSessionActive is bool) &&
+             (!('tempExpiresAtMs' in data) || data.tempExpiresAtMs is int) &&
+             (!('tempSessionLabel' in data) || (data.tempSessionLabel is string && data.tempSessionLabel.size() <= 60)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -2734,6 +2744,67 @@ service cloud.firestore {
                        isValidStockAlert(incoming()) &&
                        hasValidTimestampsOnUpdate(incoming(), existing());
       allow delete: if false;
+    }
+
+    function isValidSuperPhoneConfig(data) {
+      return data.keys().hasAll(['enabled', 'providerName', 'apiBaseUrl', 'callerIdNumber', 'accountSid', 'autoNotifyOnTicketCreate', 'autoCallOnUrgentTicket', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['enabled', 'providerName', 'apiBaseUrl', 'callerIdNumber', 'accountSid', 'autoNotifyOnTicketCreate', 'autoCallOnUrgentTicket', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.enabled is bool &&
+             data.providerName is string && data.providerName.size() <= 80 &&
+             data.apiBaseUrl is string && data.apiBaseUrl.size() <= 300 &&
+             data.callerIdNumber is string && data.callerIdNumber.size() <= 30 &&
+             data.accountSid is string && data.accountSid.size() <= 120 &&
+             data.autoNotifyOnTicketCreate is bool &&
+             data.autoCallOnUrgentTicket is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSuperPhoneCall(data) {
+      return data.keys().hasAll(['customerName', 'customerPhone', 'ticketId', 'ticketNumber', 'callType', 'providerName', 'status', 'messageSummary', 'responseCode', 'initiatedByUid', 'initiatedByName', 'createdAtIso', 'createdAt']) &&
+             data.keys().hasOnly(['customerName', 'customerPhone', 'ticketId', 'ticketNumber', 'callType', 'providerName', 'status', 'messageSummary', 'responseCode', 'initiatedByUid', 'initiatedByName', 'createdAtIso', 'createdAt']) &&
+             data.customerName is string && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 30 &&
+             data.ticketId is string && data.ticketId.size() <= 128 &&
+             data.ticketNumber is string && data.ticketNumber.size() <= 50 &&
+             data.callType in ['CLICK_TO_CALL', 'TICKET_ALERT', 'FOLLOW_UP', 'TEST_CALL'] &&
+             data.providerName is string && data.providerName.size() <= 80 &&
+             data.status in ['QUEUED', 'DISPATCHED', 'FAILED', 'DIALED_LOCAL'] &&
+             data.messageSummary is string && data.messageSummary.size() <= 300 &&
+             data.responseCode is int &&
+             data.initiatedByUid is string && data.initiatedByUid.size() >= 1 && data.initiatedByUid.size() <= 128 &&
+             data.initiatedByName is string && data.initiatedByName.size() <= 100 &&
+             data.createdAtIso is string && data.createdAtIso.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /super_phone_config/{configId} {
+      allow get: if isActiveStaffOrAdmin() || isActiveAccounts();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidSuperPhoneConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidSuperPhoneConfig(incoming()) &&
+                       incoming().updatedBy == request.auth.uid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /super_phone_calls/{callId} {
+      allow get, list: if isActiveStaffOrAdmin() || isActiveAccounts();
+      allow create: if (isActiveStaffOrAdmin() || isActiveAccounts()) &&
+                       isValidId(callId) &&
+                       isValidSuperPhoneCall(incoming()) &&
+                       incoming().initiatedByUid == request.auth.uid;
+      allow update: if isAdmin() &&
+                       isValidId(callId) &&
+                       isValidSuperPhoneCall(incoming());
+      allow delete: if isAdmin() && isValidId(callId);
     }
   }
 }

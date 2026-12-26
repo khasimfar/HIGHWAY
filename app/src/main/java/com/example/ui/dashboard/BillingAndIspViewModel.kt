@@ -17,6 +17,7 @@ class BillingAndIspViewModel(
     private val waRepo: WhatsAppRepository,
     private val waAiEngine: WhatsAppAiAssistantEngine = WhatsAppAiAssistantEngine(),
     private val barcodeRepo: BarcodeBillingRepository? = null,
+    private val superPhoneRepo: SuperPhoneRepository? = null,
     private val currentUserId: String
 ) : ViewModel() {
 
@@ -52,6 +53,101 @@ class BillingAndIspViewModel(
 
     fun clearFeedback() {
         _feedback.value = null
+    }
+
+    val superPhoneConfigState: StateFlow<SuperPhoneConfig> = _activeProfile
+        .flatMapLatest { p ->
+            val repo = superPhoneRepo
+            if (repo == null || p == null || !p.active || p.userRole == UserRole.CUSTOMER) {
+                flowOf(SuperPhoneConfig())
+            } else {
+                repo.observeConfig()
+            }
+        }
+        .catch { emit(SuperPhoneConfig()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), SuperPhoneConfig())
+
+    val superPhoneCallsState: StateFlow<UiState<List<SuperPhoneCallJob>>> = _activeProfile
+        .flatMapLatest { p ->
+            val repo = superPhoneRepo
+            if (repo == null || p == null || !p.active || p.userRole == UserRole.CUSTOMER) {
+                flowOf(emptyList())
+            } else {
+                repo.observeCallLogs()
+            }
+        }
+        .toSafeState("SuperPhoneVM", "Unable to load Super Phone API call logs")
+
+    fun saveSuperPhoneConfig(
+        enabled: Boolean,
+        providerName: String,
+        apiBaseUrl: String,
+        callerIdNumber: String,
+        accountSid: String,
+        autoNotifyOnTicketCreate: Boolean,
+        autoCallOnUrgentTicket: Boolean
+    ) {
+        val repo = superPhoneRepo ?: return
+        if (_activeProfile.value?.userRole != UserRole.ADMIN) {
+            _feedback.value = "Only Admin can change Super Phone API settings."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.saveConfig(
+                    enabled = enabled,
+                    providerName = providerName,
+                    apiBaseUrl = apiBaseUrl,
+                    callerIdNumber = callerIdNumber,
+                    accountSid = accountSid,
+                    autoNotifyOnTicketCreate = autoNotifyOnTicketCreate,
+                    autoCallOnUrgentTicket = autoCallOnUrgentTicket
+                ).onSuccess {
+                    _feedback.value = if (enabled) "Super Phone API ENABLED and saved." else "Super Phone API disabled."
+                }.onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Failed to save Super Phone API config.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun dispatchSuperPhoneCall(
+        customerName: String,
+        customerPhone: String,
+        ticketId: String = "",
+        ticketNumber: String = "",
+        callType: String = "CLICK_TO_CALL",
+        messageSummary: String = "",
+        sessionApiToken: String = ""
+    ) {
+        val repo = superPhoneRepo ?: return
+        val profile = _activeProfile.value ?: return
+        if (profile.userRole == UserRole.CUSTOMER) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.dispatchSuperPhoneCall(
+                    config = superPhoneConfigState.value,
+                    actor = profile,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    ticketId = ticketId,
+                    ticketNumber = ticketNumber,
+                    callType = callType,
+                    messageSummary = messageSummary,
+                    sessionApiToken = sessionApiToken
+                ).onSuccess { msg ->
+                    _feedback.value = msg
+                }.onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Super Phone API call failed.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     private fun <T> Flow<T>.toSafeState(tag: String, fallback: String): StateFlow<UiState<T>> =

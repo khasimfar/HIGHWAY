@@ -41,13 +41,33 @@ fun StaffManagementScreen(
     onRemoveStaffInvite: (email: String, claimedUid: String) -> Unit,
     onRemoveUser: (uid: String, email: String) -> Unit,
     onTrackEmployeeLocation: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRegisterStaffWithTemp: ((
+        email: String,
+        name: String,
+        phone: String,
+        empId: String,
+        dept: String,
+        isTemporary: Boolean,
+        tempDurationHours: Int,
+        tempSessionLabel: String
+    ) -> Unit)? = null,
+    onSetTempLoginState: ((
+        email: String,
+        claimedUid: String,
+        enableLogin: Boolean,
+        durationHours: Int,
+        sessionLabel: String
+    ) -> Unit)? = null,
+    onLogoutAllTempStaff: (() -> Unit)? = null
 ) {
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var employeeId by remember { mutableStateOf("") }
     var department by remember { mutableStateOf("Fiber Splicing") }
+    var isTemporaryStaff by remember { mutableStateOf(false) }
+    var tempDurationHours by remember { mutableIntStateOf(8) }
     var localError by remember { mutableStateOf<String?>(null) }
     var pendingRemoval by remember { mutableStateOf<PendingEmployeeRemoval?>(null) }
 
@@ -134,6 +154,48 @@ fun StaffManagementScreen(
                             )
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Temporary Staff Login",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NavyBlue
+                            )
+                            Text(
+                                text = "Auto-expires & Admin can log in / log out anytime.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isTemporaryStaff,
+                            onCheckedChange = { isTemporaryStaff = it },
+                            modifier = Modifier.testTag("temp_staff_create_switch")
+                        )
+                    }
+                    if (isTemporaryStaff) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(2, 4, 8, 12, 24).forEach { hrs ->
+                                FilterChip(
+                                    selected = tempDurationHours == hrs,
+                                    onClick = { tempDurationHours = hrs },
+                                    label = { Text("${hrs}h") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("temp_duration_${hrs}h")
+                                )
+                            }
+                        }
+                    }
                     if (localError != null) {
                         Text(
                             text = localError ?: "",
@@ -148,11 +210,20 @@ fun StaffManagementScreen(
                             if (!isValidGmail || name.isBlank() || employeeId.trim().length < 2) {
                                 localError = "Enter a valid @gmail.com ID, full name, and Employee ID (2+ chars)."
                             } else {
-                                onRegisterStaff(email, name, phone, employeeId, department)
+                                if (onRegisterStaffWithTemp != null) {
+                                    onRegisterStaffWithTemp(
+                                        email, name, phone, employeeId, department,
+                                        isTemporaryStaff, tempDurationHours,
+                                        if (isTemporaryStaff) "${tempDurationHours}h Temp Login" else ""
+                                    )
+                                } else {
+                                    onRegisterStaff(email, name, phone, employeeId, department)
+                                }
                                 email = ""
                                 name = ""
                                 phone = ""
                                 employeeId = ""
+                                isTemporaryStaff = false
                             }
                         },
                         enabled = !isSubmitting,
@@ -161,7 +232,118 @@ fun StaffManagementScreen(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("authorize_staff_button")
                     ) {
-                        Text("Add Employee")
+                        Text(if (isTemporaryStaff) "Add Temporary Staff (${tempDurationHours}h)" else "Add Employee")
+                    }
+                }
+            }
+        }
+
+        val tempEntries = staffRegistry.filter { it.isTemporary }
+        val tempActiveUsers = users.filter { it.isTemporary && it.role != "ADMIN" }
+        if (tempEntries.isNotEmpty() || tempActiveUsers.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth().testTag("temp_staff_control_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Temporary Staff Login / Logout",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                                val loggedInCount = tempEntries.count { it.isTempAccessCurrentlyValid() }
+                                Text(
+                                    text = "$loggedInCount active temporary session(s)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IndianGreen
+                                )
+                            }
+                            if (onLogoutAllTempStaff != null) {
+                                OutlinedButton(
+                                    onClick = onLogoutAllTempStaff,
+                                    enabled = !isSubmitting,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("logout_all_temp_staff_button")
+                                ) {
+                                    Text("Logout All")
+                                }
+                            }
+                        }
+                        tempEntries.forEach { entry ->
+                            val isLoggedIn = entry.isTempAccessCurrentlyValid()
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${entry.name} (${entry.employeeId})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                entry.email,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        StatusBadge(text = if (isLoggedIn) "TEMP ON" else "LOGGED OUT")
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                onSetTempLoginState?.invoke(
+                                                    entry.email, entry.claimedUid, true, tempDurationHours, "${tempDurationHours}h Temp Login"
+                                                )
+                                            },
+                                            enabled = !isSubmitting && onSetTempLoginState != null,
+                                            colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("temp_login_enable_${entry.employeeId}")
+                                        ) { Text("Login (${tempDurationHours}h)") }
+                                        OutlinedButton(
+                                            onClick = {
+                                                onSetTempLoginState?.invoke(
+                                                    entry.email, entry.claimedUid, false, 0, "Logged out by Admin"
+                                                )
+                                            },
+                                            enabled = !isSubmitting && onSetTempLoginState != null,
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("temp_logout_disable_${entry.employeeId}")
+                                        ) { Text("Logout Temp") }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -227,6 +409,9 @@ fun StaffManagementScreen(
                                     )
                                 }
                                 StatusBadge(text = if (canTrack) "CLAIMED" else "INVITED")
+                                if (entry.isTemporary) {
+                                    StatusBadge(text = if (entry.isTempAccessCurrentlyValid()) "TEMP" else "TEMP OFF")
+                                }
                             }
                             Text(entry.email, style = MaterialTheme.typography.bodyMedium)
                             Text(
@@ -310,6 +495,9 @@ fun StaffManagementScreen(
                                 )
                             }
                             StatusBadge(text = user.role)
+                            if (user.isTemporary) {
+                                StatusBadge(text = if (user.isTempAccessCurrentlyValid()) "TEMP ON" else "TEMP OFF")
+                            }
                         }
                         Text(user.email, style = MaterialTheme.typography.bodyMedium)
                         Text(

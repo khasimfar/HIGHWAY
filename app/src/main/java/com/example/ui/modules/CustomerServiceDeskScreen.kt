@@ -206,7 +206,9 @@ fun CustomerServiceDeskScreen(
         message: String,
         sendViaWhatsAppApi: Boolean,
         sessionBearerToken: String
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    superPhoneConfig: com.example.data.SuperPhoneConfig = com.example.data.SuperPhoneConfig(),
+    onSuperPhoneCall: ((ticket: CustomerServiceTicket, message: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -955,6 +957,14 @@ fun CustomerServiceDeskScreen(
                             "Category: ${lastCreatedTicketConfirmation.category}",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        lastCreatedTicketConfirmation.chargeEstimate?.let { est ->
+                            ServiceChargePolicyCard(
+                                estimate = est,
+                                compact = false,
+                                prominentBigDisplay = true,
+                                tagPrefix = "created_ticket_charge"
+                            )
+                        }
                         Text(
                             "Admin and field engineers have been notified for dispatch.",
                             style = MaterialTheme.typography.labelSmall,
@@ -1215,6 +1225,7 @@ fun CustomerServiceDeskScreen(
                         ServiceChargePolicyCard(
                             estimate = draftChargeEstimate,
                             compact = false,
+                            prominentBigDisplay = true,
                             tagPrefix = "create_ticket_charge"
                         )
 
@@ -1702,7 +1713,8 @@ fun CustomerServiceDeskScreen(
                         Text("Address: ${ticket.address}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         ServiceChargePolicyCard(
                             estimate = ticket.resolvedChargeEstimate,
-                            compact = true,
+                            compact = role != UserRole.CUSTOMER,
+                            prominentBigDisplay = role == UserRole.CUSTOMER,
                             tagPrefix = "ticket_charge_${ticket.ticketNumber}"
                         )
                         val visitWindowText = ticket.formattedScheduledVisitIst
@@ -2081,6 +2093,50 @@ fun CustomerServiceDeskScreen(
                                         if (role == UserRole.ACCOUNTS) "Accounts Reply / WhatsApp API"
                                         else "Admin Reply / WhatsApp API"
                                     )
+                                }
+                            }
+
+                            val ticketCallPhone = ticket.whatsappSenderPhone.ifBlank { ticket.customerMobile }
+                            if ((role == UserRole.ADMIN || role == UserRole.STAFF || role == UserRole.ACCOUNTS) &&
+                                ticketCallPhone.isNotBlank() &&
+                                (superPhoneConfig.enabled || onSuperPhoneCall != null)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (onSuperPhoneCall != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onSuperPhoneCall(
+                                                    ticket,
+                                                    "Highway Eye support call for ${ticket.ticketNumber} (${ticket.category})."
+                                                )
+                                            },
+                                            enabled = !isBusy,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("super_phone_call_ticket_${ticket.ticketNumber}")
+                                        ) {
+                                            Icon(Icons.Default.PhoneInTalk, contentDescription = null, modifier = Modifier.size(18.dp), tint = NavyBlue)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (superPhoneConfig.enabled) "Super Phone API" else "Log Phone Call",
+                                                color = NavyBlue
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            com.example.data.launchPhoneDialer(context, ticketCallPhone, onFeedback)
+                                        },
+                                        modifier = Modifier
+                                            .weight(0.7f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("dial_ticket_customer_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp), tint = IndianGreen)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Dial", color = IndianGreen)
+                                    }
                                 }
                             }
                         }

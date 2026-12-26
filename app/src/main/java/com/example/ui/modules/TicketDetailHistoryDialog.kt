@@ -89,6 +89,7 @@ internal fun TicketDetailHistoryDialog(
                 ServiceChargePolicyCard(
                     estimate = ticket.resolvedChargeEstimate,
                     compact = false,
+                    prominentBigDisplay = true,
                     tagPrefix = "detail_service_charge"
                 )
 

@@ -25,13 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ServiceChargeEstimate
 import com.example.ui.theme.IndianGreen
 import com.example.ui.theme.IndianGreenContainer
 import com.example.ui.theme.NavyBlue
 import com.example.ui.theme.OnIndianGreenContainer
 import com.example.ui.theme.OnSaffronContainer
-import com.example.ui.theme.Saffron
 import com.example.ui.theme.SaffronContainer
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusRed
@@ -41,6 +41,7 @@ internal fun ServiceChargePolicyCard(
     estimate: ServiceChargeEstimate,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    prominentBigDisplay: Boolean = false,
     tagPrefix: String = "service_charge"
 ) {
     val accentColor = when {
@@ -50,7 +51,7 @@ internal fun ServiceChargePolicyCard(
         else -> IndianGreen
     }
     val containerColor = when {
-        estimate.petrolChargeApplicable && !estimate.freeServiceApplied -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+        estimate.petrolChargeApplicable && !estimate.freeServiceApplied -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
         estimate.freeServiceApplied -> IndianGreenContainer
         estimate.isCctvService -> SaffronContainer
         else -> IndianGreenContainer
@@ -60,6 +61,119 @@ internal fun ServiceChargePolicyCard(
         estimate.freeServiceApplied -> OnIndianGreenContainer
         estimate.isCctvService -> OnSaffronContainer
         else -> OnIndianGreenContainer
+    }
+
+    if (prominentBigDisplay) {
+        val bigAmountHeadline = when {
+            estimate.freeServiceApplied -> "₹0 FREE SERVICE #${estimate.freeServiceNumber}/5"
+            estimate.isCctvService -> "₹${estimate.baseVisitingChargeInr} MIN. VISIT CHARGE"
+            else -> "₹0 VISIT CHARGE"
+        }
+        val bigSubHeadline = when {
+            estimate.freeServiceApplied -> "1-YR NEW INSTALL • FUEL CHARGES APPLY"
+            estimate.petrolChargeApplicable -> "+ PETROL / FUEL CHARGES APPLICABLE"
+            estimate.isCctvService -> "CCTV SERVICE • MEDAK 35 KM RADIUS"
+            else -> "INTERNET SERVICE • FREE VISIT"
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = containerColor,
+            border = BorderStroke(2.5.dp, accentColor),
+            tonalElevation = 2.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("${tagPrefix}_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "APPLICABLE SERVICE CHARGES",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp,
+                    color = NavyBlue
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (estimate.isCctvService && !estimate.freeServiceApplied) Icons.Default.CurrencyRupee else Icons.Default.Verified,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = bigAmountHeadline,
+                        fontSize = 26.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Black,
+                        color = accentColor,
+                        modifier = Modifier.testTag("${tagPrefix}_big_headline")
+                    )
+                }
+                Text(
+                    text = bigSubHeadline,
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = onContainerColor
+                )
+                Text(
+                    text = estimate.chargeLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = onContainerColor,
+                    modifier = Modifier.testTag("${tagPrefix}_label")
+                )
+                if (estimate.freeServiceApplied) {
+                    Text(
+                        text = "REMAINING: ${estimate.freeServicesRemainingAfter}/5 FREE SERVICES" +
+                            if (estimate.installationDateIso.isNotBlank()) " • INSTALLED: ${estimate.installationDateIso}" else "",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NavyBlue,
+                        modifier = Modifier.testTag("${tagPrefix}_warranty_label")
+                    )
+                } else if (estimate.warrantyStatusNote.isNotBlank()) {
+                    Text(
+                        text = estimate.warrantyStatusNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = StatusRed,
+                        modifier = Modifier.testTag("${tagPrefix}_warranty_label")
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (estimate.petrolChargeApplicable) Icons.Default.LocalGasStation else Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = if (estimate.petrolChargeApplicable) StatusRed else accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = estimate.serviceAreaLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (estimate.petrolChargeApplicable) StatusRed else onContainerColor,
+                        modifier = Modifier.testTag("${tagPrefix}_distance_label")
+                    )
+                }
+                Text(
+                    text = "CCTV: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable.",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NavyBlue
+                )
+            }
+        }
+        return
     }
 
     Surface(

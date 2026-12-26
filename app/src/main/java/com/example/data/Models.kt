@@ -35,10 +35,17 @@ data class UserProfile(
     val role: String = "CUSTOMER",
     val active: Boolean = true,
     val employeeId: String = "",
+    val isTemporary: Boolean = false,
+    val tempAccessEnabled: Boolean = false,
+    val tempSessionActive: Boolean = false,
+    val tempExpiresAtMs: Long = 0L,
+    val tempSessionLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val userRole: UserRole get() = UserRole.fromRaw(role)
+    fun isTempAccessCurrentlyValid(nowMs: Long = System.currentTimeMillis()): Boolean =
+        !isTemporary || (active && tempAccessEnabled && (tempExpiresAtMs == 0L || nowMs <= tempExpiresAtMs))
 }
 
 @Keep
@@ -53,9 +60,17 @@ data class StaffRegistryEntry(
     val active: Boolean = true,
     val claimedUid: String = "",
     val createdBy: String = "",
+    val isTemporary: Boolean = false,
+    val tempAccessEnabled: Boolean = false,
+    val tempSessionActive: Boolean = false,
+    val tempExpiresAtMs: Long = 0L,
+    val tempSessionLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isTempAccessCurrentlyValid(nowMs: Long = System.currentTimeMillis()): Boolean =
+        !isTemporary || (active && tempAccessEnabled && (tempExpiresAtMs == 0L || nowMs <= tempExpiresAtMs))
+}
 
 @Keep
 @IgnoreExtraProperties
