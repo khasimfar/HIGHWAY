@@ -179,7 +179,22 @@
           </svg>
         </div>
         <h2 class="text-xl font-bold text-white">AMC Support Portal Login</h2>
-        <p id="amc-auth-status" class="text-sm text-slate-400">Enter the Login ID &amp; Password given by Admin to raise AMC tickets and track your 4 free visits per month.</p>
+        <p id="amc-auth-status" class="text-sm text-slate-400">Sign in with your Gmail (Google) account to raise AMC tickets and track your 4 free visits per month.</p>
+      </div>
+
+      <button id="amc-google-signin-btn" type="button" class="w-full min-h-[48px] py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm shadow-lg flex items-center justify-center gap-3 transition cursor-pointer">
+        <svg class="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Login with Gmail (Google)</span>
+      </button>
+
+      <div class="relative py-1">
+        <div class="border-t border-slate-800"></div>
+        <span class="bg-slate-900 px-3 text-[11px] uppercase tracking-wider text-slate-500 absolute left-1/2 -translate-x-1/2 -top-1.5 whitespace-nowrap">Or Login with ID &amp; Password</span>
       </div>
 
       <form id="amc-id-login-form" class="space-y-3.5 text-left">
@@ -196,19 +211,11 @@
         </button>
       </form>
 
-      <div class="relative py-1">
-        <div class="border-t border-slate-800"></div>
-        <span class="bg-slate-900 px-3 text-[11px] uppercase tracking-wider text-slate-500 absolute left-1/2 -translate-x-1/2 -top-1.5">Or</span>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-center gap-2.5">
-        <button id="amc-google-signin-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-semibold transition cursor-pointer">
-          Admin Login (Google)
-        </button>
+      <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
         <a href="./customer.html?view=raise" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
-          Customer Mobile OTP
+          Customer Portal (Gmail / OTP)
         </a>
-        <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20Request%20AMC%20Login%20ID%20%26%20Password%0Ahttps%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-green-600/25 hover:bg-green-600/40 text-green-200 border border-green-500/40 text-xs font-medium transition">
+        <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0Ahttps%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-green-600/25 hover:bg-green-600/40 text-green-200 border border-green-500/40 text-xs font-medium transition">
           WhatsApp Support
         </a>
       </div>
@@ -521,6 +528,7 @@
     const auth = getAuth(firebaseApp);
     const db = getFirestore(firebaseApp, DATABASE_ID);
     const googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: "select_account" });
     // Secondary Firebase app so Admin stays logged in while creating AMC customer accounts
     const creatorApp = initializeApp(firebaseConfig, "amcCreator");
     const creatorAuth = getAuth(creatorApp);
@@ -1239,7 +1247,11 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
           amcAdminPanel.classList.remove('hidden');
           loadAmcCustomersList();
         } else {
-          amcUserPill.textContent = currentUser.email || currentUser.displayName || 'Signed in';
+          const email = currentUser.email || "";
+          amcUserPill.textContent = email ? `GMAIL: ${email}` : (currentUser.displayName || 'Signed in');
+          if (!customerNameInput.value.trim() && currentUser.displayName) {
+            customerNameInput.value = currentUser.displayName;
+          }
           amcAdminPanel.classList.add('hidden');
         }
         amcAuthGate.classList.add('hidden');
@@ -1288,13 +1300,21 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
 
     amcGoogleSignInBtn.addEventListener('click', async () => {
       amcGoogleSignInBtn.disabled = true;
-      amcAuthStatus.textContent = 'Opening Admin Google Sign-In...';
+      amcAuthStatus.textContent = 'Opening Gmail (Google) Sign-In...';
       try {
         await signInWithPopup(auth, googleProvider);
-        showToast('Signed in successfully!', 'success');
+        showToast('Signed in with Gmail successfully!', 'success');
       } catch (err) {
-        amcAuthStatus.textContent = err?.message || 'Sign-in was cancelled or failed. Please try again.';
-        showToast('Sign-in failed. Please try again.', 'error');
+        let msg = err?.message || 'Sign-in was cancelled or failed. Please try again.';
+        if (err?.code === 'auth/popup-blocked') {
+          msg = 'Popup was blocked by your browser. Please allow popups and tap Login with Gmail again.';
+        } else if (err?.code === 'auth/unauthorized-domain') {
+          msg = 'This domain is not yet authorized in Firebase Authentication settings.';
+        } else if (err?.code === 'auth/operation-not-allowed') {
+          msg = 'Google sign-in is not enabled in Firebase Authentication Console yet.';
+        }
+        amcAuthStatus.textContent = msg;
+        showToast(msg, 'error');
       } finally {
         amcGoogleSignInBtn.disabled = false;
       }

@@ -5,11 +5,22 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app-check.js";
 import {
   getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
   RecaptchaVerifier,
   signInWithPhoneNumber,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  where,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import {
   computeChargeEstimate,
@@ -44,8 +55,17 @@ if (appCheckSiteKey) {
   }
 }
 
+const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const auth = getAuth(app);
+const db = getFirestore(app, DATABASE_ID);
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
 const functions = getFunctions(app, "us-central1");
+
+function isGmailSession() {
+  const user = auth.currentUser;
+  return Boolean(user && user.email && !user.phoneNumber);
+}
 
 const verifyQrFn = httpsCallable(functions, "verifyCustomerQrToken");
 const phoneChallengeFn = httpsCallable(functions, "verifyCustomerQrPhoneChallenge");
@@ -192,13 +212,28 @@ function switchPortalView(view) {
 function renderCustomerProfile() {
   const c = state.customer;
   if (!c) return;
+  const isGmail = c.authMode === "gmail";
   $("custDashName").textContent = c.name || "Customer";
-  $("custDashMeta").textContent = `Customer ID: ${c.customerId} • ${c.maskedMobile || c.mobile}`;
-  $("customerHeaderPill").textContent = c.maskedMobile || "Verified";
+  $("custDashMeta").textContent = isGmail
+    ? `Customer ID: ${c.customerId} • ${c.email || c.maskedMobile}`
+    : `Customer ID: ${c.customerId} • ${c.maskedMobile || c.mobile}`;
+  $("customerHeaderPill").textContent = isGmail
+    ? (c.email || "Gmail Verified")
+    : (c.maskedMobile || "Verified");
 
-  $("portalCustName").value = c.name || "";
+  const nameEl = $("portalCustName");
+  const mobileEl = $("portalCustMobile");
+  if (nameEl) {
+    nameEl.readOnly = !isGmail;
+    if (!isGmail || !nameEl.value.trim()) nameEl.value = c.name || "";
+    nameEl.placeholder = isGmail ? "Enter your full name" : "";
+  }
   $("portalCustId").value = c.customerId || "";
-  $("portalCustMobile").value = c.mobile || c.maskedMobile || "";
+  if (mobileEl) {
+    mobileEl.readOnly = !isGmail;
+    if (!isGmail || !mobileEl.value.trim()) mobileEl.value = c.mobile || (isGmail ? "" : c.maskedMobile) || "";
+    mobileEl.placeholder = isGmail ? "Enter 10-digit mobile number for callback" : "";
+  }
   if (!$("portalServiceId").value.trim()) {
     $("portalServiceId").value = c.serviceId || "";
   }
@@ -225,7 +260,7 @@ function showQrLoginScreen() {
   $("customerPortalDashboard")?.classList.add("hidden");
   $("customerLogoutBtn")?.classList.add("hidden");
   $("qrAuthCard")?.classList.remove("hidden");
-  $("customerHeaderPill").textContent = "Customer OTP Portal";
+  $("customerHeaderPill").textContent = "Gmail / OTP Portal";
 }
 
 async function verifyTokenStep(token) {
@@ -440,6 +475,63 @@ function capturePortalGpsLocation() {
   );
 }
 
+async function handleGmailSignIn() {
+  const btn = $("customerGoogleSignInBtn");
+  const label = btn?.querySelector("span");
+  if (btn) btn.disabled = true;
+  if (label) label.textContent = "Opening Gmail Sign-In...";
+  try {
+    await signInWithPopup(auth, googleProvider);
+    showBanner("Signed in with Gmail successfully.");
+  } catch (err) {
+    let msg = err?.message || "Gmail sign-in was cancelled or failed. Please try again.";
+    if (err?.code === "auth/popup-blocked") {
+      msg = "Popup was blocked by your browser. Please allow popups for this site and tap Login with Gmail again.";
+    } else if (err?.code === "auth/unauthorized-domain") {
+      msg = "This domain is not yet authorized in Firebase Authentication settings.";
+    } else if (err?.code === "auth/operation-not-allowed") {
+      msg = "Google sign-in is not enabled in Firebase Authentication Console yet.";
+    }
+    showBanner(msg, true);
+  } finally {
+    if (btn) btn.disabled = false;
+    if (label) label.textContent = "Login with Gmail (Google)";
+  }
+}
+
+function normalizeTicketDoc(docSnap) {
+  const t = docSnap.data() || {};
+  const createdAtMs = typeof t.createdAt?.toMillis === "function"
+    ? t.createdAt.toMillis()
+    : Number(t.createdAtMs || 0);
+  const updatedAtMs = typeof t.updatedAt?.toMillis === "function"
+    ? t.updatedAt.toMillis()
+    : Number(t.updatedAtMs || createdAtMs);
+  return {
+    docId: docSnap.id,
+    ticketId: String(t.ticketNumber || docSnap.id),
+    ticketNumber: String(t.ticketNumber || docSnap.id),
+    serviceId: String(t.serviceId || ""),
+    category: String(t.category || "Other"),
+    description: String(t.description || ""),
+    address: String(t.address || ""),
+    latitude: Number(t.latitude || 0),
+    longitude: Number(t.longitude || 0),
+    preferredAppointmentTime: String(t.preferredAppointmentTime || ""),
+    priority: String(t.priority || "MEDIUM"),
+    status: String(t.status || "OPEN"),
+    rawStatus: String(t.status || "OPEN"),
+    assignedEmployee: String(t.assignedStaffName || ""),
+    resolutionRemarks: String(t.resolutionRemarks || ""),
+    customerName: String(t.customerName || ""),
+    customerMobile: String(t.customerMobile || ""),
+    photoUrls: Array.isArray(t.photoUrls) ? t.photoUrls : [],
+    freeServiceApplied: Boolean(t.freeServiceApplied),
+    createdAtMs,
+    updatedAtMs
+  };
+}
+
 async function loadCustomerTickets() {
   if (!auth.currentUser) return;
   const list = $("myTicketsList");
@@ -448,8 +540,49 @@ async function loadCustomerTickets() {
     list.replaceChildren(el("p", "muted", "Loading your tickets..."));
   }
   try {
-    const res = await getTicketsFn({ qt: state.qrToken || "" });
-    state.tickets = Array.isArray(res.data?.tickets) ? res.data.tickets : [];
+    if (isGmailSession()) {
+      const user = auth.currentUser;
+      const emailLower = String(user.email || "").trim().toLowerCase();
+      const queries = [
+        getDocs(query(collection(db, "service_tickets"), where("customerUid", "==", user.uid)))
+      ];
+      if (user.emailVerified && emailLower) {
+        queries.push(
+          getDocs(query(collection(db, "service_tickets"), where("customerEmail", "==", emailLower)))
+        );
+      }
+      const results = await Promise.allSettled(queries);
+      const merged = new Map();
+      let anySuccess = false;
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          anySuccess = true;
+          r.value.forEach((docSnap) => merged.set(docSnap.id, normalizeTicketDoc(docSnap)));
+        }
+      }
+      if (!anySuccess) {
+        throw new Error("Unable to load tickets right now. Please try again.");
+      }
+      state.tickets = [...merged.values()].sort(
+        (a, b) => (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs)
+      );
+      if (state.tickets.length > 0) {
+        const latest = state.tickets[0];
+        if ($("portalCustMobile") && !$("portalCustMobile").value.trim() && latest.customerMobile) {
+          $("portalCustMobile").value = latest.customerMobile;
+        }
+        if ($("portalAddress") && !$("portalAddress").value.trim() && latest.address) {
+          $("portalAddress").value = latest.address;
+        }
+        if ($("portalServiceId") && !$("portalServiceId").value.trim() && latest.serviceId) {
+          $("portalServiceId").value = latest.serviceId;
+        }
+      }
+    } else {
+      const res = await getTicketsFn({ qt: state.qrToken || "" });
+      state.tickets = Array.isArray(res.data?.tickets) ? res.data.tickets : [];
+    }
+
     if (pill) pill.textContent = `${state.tickets.length} tickets`;
     renderMyTickets();
 
@@ -584,7 +717,7 @@ async function openTicketDetailModal(ticket) {
     if (directStorageUrls.length > 0) {
       body.append(photoWrap);
     }
-    if (hasPortalPhotos) {
+    if (hasPortalPhotos && !isGmailSession()) {
       const photoStatus = el("p", "muted", "Loading uploaded photos...");
       body.append(photoStatus);
       try {
@@ -677,25 +810,139 @@ async function handleSubmitTicket(ev) {
     return;
   }
 
+  const gmailMode = isGmailSession();
+  const custNameInput = $("portalCustName")?.value.trim() || state.customer?.name || "";
+  const custMobileInput = $("portalCustMobile")?.value.trim() || state.customer?.mobile || "";
+
+  if (gmailMode) {
+    if (custNameInput.length < 2) {
+      showBanner("Please enter your full name.", true);
+      $("portalCustName")?.focus();
+      return;
+    }
+    if (custMobileInput.replace(/\D/g, "").length < 10) {
+      showBanner("Please enter a valid 10-digit mobile number so our technician can reach you.", true);
+      $("portalCustMobile")?.focus();
+      return;
+    }
+  }
+
   const btn = $("submitPortalTicketBtn");
   if (btn) {
     btn.disabled = true;
     btn.textContent = "Submitting...";
   }
   try {
-    const res = await submitTicketFn({
-      qt: state.qrToken || "",
-      serviceId,
-      category,
-      priority,
-      preferredAppointmentTime,
-      address,
-      description,
-      latitude: state.latitude,
-      longitude: state.longitude,
-      photoUrls: []
-    });
-    const ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
+    let ticketId = "";
+    if (gmailMode) {
+      const user = auth.currentUser;
+      const emailLower = user.emailVerified ? String(user.email || "").trim().toLowerCase() : "";
+      const year = new Date().getFullYear();
+      const randNum = String(Math.floor(10000 + Math.random() * 90000));
+      ticketId = `HEN-${year}-${randNum}`;
+      const customerId = String(state.customer?.customerId || `HEN-GM-${user.uid.slice(0, 6).toUpperCase()}`).slice(0, 60);
+      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${state.latitude},${state.longitude}`;
+      const gpsSummary = `GPS: ${state.latitude}, ${state.longitude}`;
+      const urgentPrefix = priority === "URGENT" ? "[URGENT] " : "";
+
+      const ticketDocRef = await addDoc(collection(db, "service_tickets"), {
+        ticketNumber: ticketId,
+        customerUid: user.uid,
+        customerId,
+        customerName: custNameInput.slice(0, 100),
+        customerMobile: custMobileInput.slice(0, 24),
+        customerEmail: emailLower,
+        serviceId: serviceId.slice(0, 80),
+        address: address.slice(0, 250),
+        category,
+        description: description.slice(0, 1200),
+        photoUri1: "",
+        photoUri2: "",
+        photoUrls: [],
+        beforePhotoUri1: "",
+        beforePhotoUri2: "",
+        latitude: state.latitude,
+        longitude: state.longitude,
+        preferredAppointmentTime,
+        assignedStaffUid: "",
+        assignedStaffName: "",
+        priority,
+        status: "OPEN",
+        resolutionRemarks: "",
+        aiCallConsent: true,
+        aiOptOut: false,
+        aiConfirmationStatus: "PENDING",
+        arrivalNotified: false,
+        dailyWorkPhotoUris: [],
+        dailyWorkLogs: [],
+        dailyWorkNotes: "",
+        completionNotes: "",
+        completionPhotoUri1: "",
+        completionPhotoUri2: "",
+        completionPhotoUris: [],
+        customerSignatureData: "",
+        completedAtMs: 0,
+        reopenCount: 0,
+        adminApprovalStatus: "PENDING",
+        adminApprovedBy: "",
+        pdfSharedWithCustomer: false,
+        railwireTicketId: "",
+        railwireSyncStatus: "NOT_CONNECTED",
+        railwireLastSyncMs: 0,
+        railwireError: "",
+        sourceChannel: "WEB_PORTAL",
+        whatsappSenderPhone: "",
+        whatsappMessageId: "",
+        senderEmail: emailLower,
+        emailSubject: "",
+        emailMessageId: "",
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      const notifBase = {
+        ticketId: ticketDocRef.id,
+        ticketNumber: ticketId,
+        read: false,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      await Promise.allSettled([
+        addDoc(collection(db, "customer_notifications"), {
+          ...notifBase,
+          targetUid: "ADMIN_BROADCAST",
+          targetRole: "ADMIN",
+          title: `${urgentPrefix}New Customer Ticket (${ticketId})`.slice(0, 120),
+          message: `${custNameInput} raised ${category} (${priority}) (${address}) • Tech Reaching: ${preferredAppointmentTime} • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
+          type: "TICKET_NEW"
+        }),
+        addDoc(collection(db, "customer_notifications"), {
+          ...notifBase,
+          targetUid: "STAFF_BROADCAST",
+          targetRole: "STAFF",
+          title: `${urgentPrefix}Navigate Customer ${ticketId} (${category})`.slice(0, 120),
+          message: `${custNameInput} • ${address} • Tech Reaching: ${preferredAppointmentTime} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
+          type: "TICKET_AVAILABLE"
+        })
+      ]);
+    } else {
+      const res = await submitTicketFn({
+        qt: state.qrToken || "",
+        serviceId,
+        category,
+        priority,
+        preferredAppointmentTime,
+        address,
+        description,
+        latitude: state.latitude,
+        longitude: state.longitude,
+        photoUrls: []
+      });
+      ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
+    }
+
     $("portalDescription").value = "";
     if ($("portalPriority")) $("portalPriority").value = "MEDIUM";
     setDefaultPortalReachInputs(true);
@@ -716,12 +963,10 @@ async function handleSubmitTicket(ev) {
       `Your ticket (${category}) has been registered. Charges: ${submittedCharge.chargeLabel} (${submittedCharge.serviceAreaLabel}). Technician Reaching: ${preferredAppointmentTime}.`;
     const adminWaEl = $("portalAdminWhatsAppLink");
     if (adminWaEl) {
-      const custName = state.customer?.name || $("portalCustName")?.value || "Customer";
-      const custPhone = state.customer?.mobile || $("portalCustMobile")?.value || "";
       const waText =
         `HIGHWAY EYE NETWORK — NEW TICKET\n` +
         `Ticket: ${ticketId} | Priority: ${priority}\n` +
-        `Customer: ${custName}${custPhone ? ` (${custPhone})` : ""}\n` +
+        `Customer: ${custNameInput}${custMobileInput ? ` (${custMobileInput})` : ""}\n` +
         `Category: ${category}\n` +
         `Charges: ${submittedCharge.chargeLabel}\n` +
         `Distance: ${submittedCharge.serviceAreaLabel}\n` +
@@ -764,6 +1009,7 @@ function bindEvents() {
   $("modeRaiseBtn")?.addEventListener("click", () => setAuthModeUi("raise"));
   $("modeStatusBtn")?.addEventListener("click", () => setAuthModeUi("status"));
 
+  $("customerGoogleSignInBtn")?.addEventListener("click", handleGmailSignIn);
   $("sendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("universalSendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("resendOtpBtn")?.addEventListener("click", handleSendOtp);
@@ -823,6 +1069,20 @@ async function boot() {
         showQrLoginScreen();
         showBanner(err?.message || "Please verify OTP for this QR's registered customer.", true);
       }
+    } else if (user.email) {
+      const emailLower = String(user.email || "").trim().toLowerCase();
+      showLoggedInDashboard({
+        customerDocId: user.uid,
+        customerId: `HEN-GM-${user.uid.slice(0, 6).toUpperCase()}`,
+        name: String(user.displayName || emailLower.split("@")[0] || "Customer").slice(0, 100),
+        email: emailLower,
+        mobile: "",
+        maskedMobile: emailLower,
+        serviceId: "",
+        address: "",
+        planName: "Gmail Portal Customer",
+        authMode: "gmail"
+      });
     }
   });
 }

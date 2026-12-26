@@ -21,7 +21,7 @@
       <div class="topbar-actions">
         <a class="btn btn-outline" href="./index.html">Home</a>
         <a class="btn btn-saffron" href="./amc-portal.html">AMC Portal</a>
-        <span id="customerHeaderPill" class="pill pill-muted">Customer OTP Portal</span>
+        <span id="customerHeaderPill" class="pill pill-muted">Gmail / OTP Portal</span>
         <button id="customerLogoutBtn" class="btn btn-outline hidden" type="button">Logout</button>
       </div>
     </div>
@@ -31,21 +31,36 @@
   <main class="container customer-container">
     <div id="portalBanner" class="banner hidden" role="status"></div>
 
-    <!-- Step 1: QR Token or Mobile OTP Verification -->
+    <!-- Step 1: Gmail (Google) or Mobile OTP Verification -->
     <section id="qrAuthCard" class="card customer-auth-card">
       <div class="customer-auth-header">
         <span id="qrAuthEyebrow" class="eyebrow">Customer Web Ticket &amp; Status Check</span>
         <h1 id="qrAuthTitle">Customer Service Ticket Portal</h1>
-        <p id="qrVerifyStatusText" class="muted">Verify your registered mobile number with OTP to continue.</p>
+        <p id="qrVerifyStatusText" class="muted">Sign in with your Gmail (Google) account or verify your mobile number with OTP to continue.</p>
       </div>
 
-      <!-- Universal Web Ticket / Ticket Status Check Mobile OTP Login (when scanned without personal ?qt= token) -->
-      <div id="universalPhoneBox" class="hidden portal-subcard">
+      <!-- Primary: Gmail / Google Sign-In -->
+      <div id="gmailAuthBox" class="portal-subcard" style="margin-bottom:12px;">
         <div class="form-actions" style="margin-bottom:10px;">
           <button id="modeRaiseBtn" class="tab active" type="button">Raise Web Ticket</button>
           <button id="modeStatusBtn" class="tab" type="button">Check Ticket Status</button>
         </div>
+        <p class="muted" style="margin:0 0 10px;font-size:13px;">Fastest option: Sign in securely using your Gmail / Google account to raise tickets and check live status.</p>
+        <button id="customerGoogleSignInBtn" class="btn btn-primary" type="button" style="width:100%;min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:10px;background:#ffffff;color:#1f2937;border:1px solid #cbd5e1;font-weight:700;">
+          <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>Login with Gmail (Google)</span>
+        </button>
+      </div>
 
+      <div style="text-align:center;margin:8px 0;font-size:12px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Or use Mobile OTP</div>
+
+      <!-- Universal Web Ticket / Ticket Status Check Mobile OTP Login (when opened without personal ?qt= token) -->
+      <div id="universalPhoneBox" class="hidden portal-subcard">
         <div id="lookupTicketIdGroup" class="hidden" style="margin-bottom:10px;">
           <label for="lookupTicketIdInput">Ticket ID (optional — e.g. HEN-2026-00012)</label>
           <input id="lookupTicketIdInput" type="text" placeholder="Enter Ticket ID or leave blank to see all your tickets" autocomplete="off" />
@@ -60,14 +75,14 @@
 
       <div id="missingQrTokenBox" class="hidden portal-subcard">
         <p class="muted">
-          Continue with your Registered Mobile Number + OTP.
+          Continue with your Gmail account or Registered Mobile Number + OTP.
         </p>
         <div class="form-actions" style="margin-top:8px;">
           <button id="switchToMobileOtpBtn" class="btn btn-green" type="button">Use Mobile OTP</button>
         </div>
       </div>
 
-      <!-- Personal QR Token Phone Challenge -->
+      <!-- Personal Token Phone Challenge -->
       <div id="phoneChallengeBox" class="hidden portal-subcard">
         <div class="customer-identity-chip">
           <div>
@@ -268,7 +283,7 @@
 
   <footer class="footer">
     <span>© 2026 Highway Eye Network • Customer Web Ticket &amp; Status Portal • tickets.anamnetworks.com</span>
-    <span>Mobile OTP Verified Portal</span>
+    <span>Gmail (Google) &amp; Mobile OTP Verified Portal</span>
   </footer>
 
   <script type="module" src="./customer.js"></script>
