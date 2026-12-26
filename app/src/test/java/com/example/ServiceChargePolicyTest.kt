@@ -1,11 +1,14 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.data.CustomerServiceCategory
 import com.example.data.CustomerServiceTicket
 import com.example.data.ServiceChargePolicy
@@ -102,13 +105,44 @@ class ServiceChargePolicyTest {
     }
 
     @Test
-    fun `non cctv other category has 0 visiting charge`() {
-        val est = ServiceChargePolicy.estimateForTicket(
+    fun `site visit and maintenance charges 300 minimum with conditions and petrol beyond 35km`() {
+        val localVisit = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.SITE_VISIT_MAINTENANCE.label,
             latitude = 18.0453,
             longitude = 78.2608
         )
+        assertFalse(localVisit.isCctvService)
+        assertTrue(localVisit.isSiteVisitOrMaintenance)
+        assertTrue(localVisit.isChargeableVisit)
+        assertEquals(300, localVisit.baseVisitingChargeInr)
+        assertFalse(localVisit.petrolChargeApplicable)
+        assertTrue(localVisit.chargeLabel.contains("₹300"))
+        assertTrue(localVisit.chargeLabel.contains("Site Visit & Maintenance"))
+        assertTrue(localVisit.conditions.any { it.contains("Site Visit, Maintenance & Cameras/CCTV") })
+        assertTrue(localVisit.conditions.any { it.contains("35 km") })
+
+        val farFiberMaint = ServiceChargePolicy.estimateForTicket(
+            category = CustomerServiceCategory.FIBER_MAINTENANCE.label,
+            latitude = 17.3850,
+            longitude = 78.4867
+        )
+        assertTrue(farFiberMaint.isSiteVisitOrMaintenance)
+        assertTrue(farFiberMaint.isChargeableVisit)
+        assertEquals(300, farFiberMaint.baseVisitingChargeInr)
+        assertTrue(farFiberMaint.petrolChargeApplicable)
+        assertTrue(farFiberMaint.chargeLabel.contains("Petrol"))
+    }
+
+    @Test
+    fun `other non chargeable category has 0 visiting charge`() {
+        val est = ServiceChargePolicy.estimateForTicket(
+            category = CustomerServiceCategory.OTHER_COMPLAINTS.label,
+            latitude = 18.0453,
+            longitude = 78.2608
+        )
         assertFalse(est.isCctvService)
+        assertFalse(est.isSiteVisitOrMaintenance)
+        assertFalse(est.isChargeableVisit)
         assertEquals(0, est.baseVisitingChargeInr)
         assertFalse(est.petrolChargeApplicable)
     }
@@ -151,16 +185,22 @@ class ServiceChargePolicyTest {
         }
 
         // Existing ticket beyond 35 km shows ₹300 CCTV + Petrol alert
-        composeRule.onNodeWithTag("ticket_charge_HEN-2026-0991_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("ticket_charge_HEN-2026-0991_card"))
+        composeRule.onNodeWithTag("ticket_charge_HEN-2026-0991_card").assertIsDisplayed()
         composeRule.onNodeWithText("₹300 Min. Visit (CCTV) + Petrol").assertIsDisplayed()
 
         // Open create ticket form and verify switching between CCTV and Internet updates live
-        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("highlighted_category_NEW_CCTV_INSTALLATION").performScrollTo().performClick()
-        composeRule.onNodeWithTag("create_ticket_charge_label").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("toggle_new_service_ticket_button"))
+        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("highlighted_category_NEW_CCTV_INSTALLATION"))
+        composeRule.onNodeWithTag("highlighted_category_NEW_CCTV_INSTALLATION").performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("create_ticket_charge_label"))
+        composeRule.onNodeWithTag("create_ticket_charge_label").assertIsDisplayed()
         composeRule.onNodeWithText("₹300 Min. Visit Charge (CCTV)").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("highlighted_category_INTERNET_PROBLEM").performScrollTo().performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("highlighted_category_INTERNET_PROBLEM"))
+        composeRule.onNodeWithTag("highlighted_category_INTERNET_PROBLEM").performClick()
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("create_ticket_charge_label"))
         composeRule.onNodeWithText("₹0 Visit Charge (Internet — Free)").assertIsDisplayed()
     }
 
@@ -286,5 +326,41 @@ class ServiceChargePolicyTest {
         composeRule.onNodeWithTag("new_install_warranty_checkbox").performScrollTo().performClick()
         composeRule.onNodeWithText("₹0 Free Service #1/5 (1-Yr New Install) + Fuel Charges").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("create_ticket_charge_warranty_label").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `selecting site visit maintenance and cameras shows charges and conditions block`() {
+        composeRule.setContent {
+            HighwayEyeTheme {
+                CustomerServiceDeskScreen(
+                    profile = customerProfile,
+                    serviceTickets = emptyList(),
+                    staffMembers = emptyList(),
+                    aiState = UiState.Loading,
+                    isBusy = false,
+                    onCreateTicket = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onAssignTicket = { _, _, _ -> },
+                    onNotifyArrival = {},
+                    onCompleteTicket = { _, _, _, _, _ -> },
+                    onStartOpeningVoicePrompt = { _, _ -> "" },
+                    onEvaluateVoice = { _, _, _, _ -> },
+                    onDirectDtmf = { _, _, _, _, _, _, _ -> },
+                    onSubmitSatisfaction = { _, _, _ -> },
+                    onStopVoice = {},
+                    onFeedback = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("toggle_new_service_ticket_button").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("highlighted_category_SITE_VISIT_MAINTENANCE").performScrollTo().performClick()
+        composeRule.onNodeWithText("₹300 Min. Visit Charge (Site Visit & Maintenance)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("create_ticket_charge_conditions").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("SITE VISIT & MAINTENANCE CHARGES & CONDITIONS").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("highlighted_category_CAMERAS_PROBLEM").performScrollTo().performClick()
+        composeRule.onNodeWithText("₹300 Min. Visit Charge (CCTV)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("CAMERAS / CCTV CHARGES & CONDITIONS").performScrollTo().assertIsDisplayed()
     }
 }

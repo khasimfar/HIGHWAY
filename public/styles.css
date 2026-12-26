@@ -606,4 +606,131 @@ textarea { resize: vertical; }
   margin-bottom: 6px;
 }
 
-
+.charge-policy-card {
+  border-radius: 16px;
+  padding: 14px 16px;
+  border: 2.5px solid #d97706;
+  background: #fff4e0;
+  color: #5c3200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 4px 14px rgba(217, 119, 6, 0.14);
+}
+.charge-policy-card.charge-free {
+  border-color: #138808;
+  background: #eaf7ec;
+  color: #0d4b22;
+  box-shadow: 0 4px 14px rgba(19, 136, 8, 0.12);
+}
+.charge-policy-card.charge-fuel {
+  border-color: #c62828;
+  background: #fdecec;
+  color: #7b1818;
+  box-shadow: 0 4px 14px rgba(198, 40, 40, 0.14);
+}
+.charge-policy-eyebrow {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--navy);
+}
+.charge-policy-headline {
+  font-size: 26px;
+  line-height: 1.15;
+  font-weight: 900;
+  color: #b45309;
+}
+.charge-policy-card.charge-free .charge-policy-headline {
+  color: #138808;
+}
+.charge-policy-card.charge-fuel .charge-policy-headline {
+  color: #c62828;
+}
+.charge-policy-subheadline {
+  font-size: 17px;
+  line-height: 1.25;
+  font-weight: 800;
+}
+.charge-policy-detail {
+  font-size: 14px;
+  font-weight: 700;
+}
+.charge-policy-distance {
+  font-size: 13px;
+  font-weight: 700;
+}
+.charge-policy-card.charge-fuel .charge-policy-distance {
+  color: #c62828;
+}
+.charge-warranty-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+  margin: 2px 0 0;
+  cursor: pointer;
+}
+.charge-warranty-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: #138808;
+}
+.charge-policy-conditions {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-top: 4px;
+}
+.charge-policy-card.charge-fuel .charge-policy-conditions {
+  border-color: rgba(198, 40, 40, 0.45);
+}
+.charge-policy-card.charge-free .charge-policy-conditions {
+  border-color: rgba(19, 136, 8, 0.45);
+}
+.charge-policy-conditions-title {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--navy);
+  margin-bottom: 4px;
+}
+.charge-policy-conditions ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+}
+.charge-ticket-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  background: #fff4e0;
+  border: 1.5px solid #d97706;
+  color: #92400e;
+}
+.charge-ticket-badge.charge-free {
+  background: #eaf7ec;
+  border-color: #138808;
+  color: #0d5b28;
+}
+.charge-ticket-badge.charge-fuel {
+  background: #fdecec;
+  border-color: #c62828;
+  color: #b71c1c;
+}

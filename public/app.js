@@ -29,6 +29,11 @@ import {
   buildStockIdempotencyKey,
   evaluateStockAlert
 } from "./stock.js";
+import {
+  computeChargeEstimate,
+  renderChargeBanner,
+  createChargeTicketBadge
+} from "./chargePolicy.js";
 
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const PRIMARY_ADMIN_EMAIL = "admin@anamnetworks.com";
@@ -101,6 +106,7 @@ const state = {
   activeCustomerQr: null,
   activeCustomerQrMode: "raise",
   ticketGps: { captured: false, lat: 0, lng: 0 },
+  freeServiceChecked: false,
   unsubs: [],
   map: null,
   mapLayerGroup: null
@@ -750,9 +756,16 @@ function renderTickets() {
     if (isUrgent) {
       left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY • IMMEDIATE ATTENTION"));
     }
+    const chargeEst = computeChargeEstimate(
+      t.category,
+      t.latitude,
+      t.longitude,
+      Boolean(t.freeServiceApplied)
+    );
     left.append(
       el("strong", "", `${t.ticketNumber || t.id} • ${t.customerName || "Customer"}${mobilePart}${servicePart}`),
-      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${reachPart}${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`)
+      el("div", "muted", `${t.category || ""} — ${t.address || ""} (${t.description || ""})${reachPart}${gpsPart}${channelPart}${dailySummary}${remarksPart}${doneWorkPart}${invSummary}`),
+      createChargeTicketBadge(chargeEst)
     );
     const right = el("div", "form-actions");
     const prioClass =
@@ -1487,6 +1500,21 @@ function bindEvents() {
     });
   }
 
+  function updateWebChargeBanner() {
+    const cat = $("ticketCategoryInput")?.value || "New CCTV Installation";
+    const lat = state.ticketGps.captured ? state.ticketGps.lat : 0;
+    const lng = state.ticketGps.captured ? state.ticketGps.lng : 0;
+    const est = computeChargeEstimate(cat, lat, lng, state.freeServiceChecked);
+    renderChargeBanner($("webChargeBanner"), est, {
+      checkboxId: "webNewInstallWarrantyCheckbox",
+      onWarrantyToggle: (checked) => {
+        state.freeServiceChecked = checked;
+        updateWebChargeBanner();
+      }
+    });
+    return est;
+  }
+
   function updateWebTicketGpsUi() {
     const ready = state.ticketGps.captured && (state.ticketGps.lat !== 0 || state.ticketGps.lng !== 0);
     const box = $("webGpsBox");
@@ -1509,10 +1537,12 @@ function bindEvents() {
         mapLink.classList.add("hidden");
       }
     }
+    updateWebChargeBanner();
   }
 
   $("ticketCategoryInput")?.addEventListener("change", (ev) => {
     syncWebHighlightChips(ev.target.value);
+    updateWebChargeBanner();
   });
   $("webHighlightedOptions")?.addEventListener("click", (ev) => {
     const chip = ev.target.closest(".highlight-option-chip");
@@ -1521,7 +1551,9 @@ function bindEvents() {
     if (!cat) return;
     if ($("ticketCategoryInput")) $("ticketCategoryInput").value = cat;
     syncWebHighlightChips(cat);
+    updateWebChargeBanner();
   });
+  updateWebChargeBanner();
 
   $("webCaptureGpsBtn")?.addEventListener("click", () => {
     if (!navigator.geolocation) {
@@ -1754,6 +1786,7 @@ function bindEvents() {
         console.warn("customer_notifications write skipped:", notifErr);
       }
 
+      const submittedCharge = computeChargeEstimate(category, lat, lng, state.freeServiceChecked);
       if ($("ticketAddressInput")) $("ticketAddressInput").value = "";
       if ($("ticketDescInput")) $("ticketDescInput").value = "";
       if ($("ticketPriorityInput")) $("ticketPriorityInput").value = "MEDIUM";
@@ -1761,19 +1794,22 @@ function bindEvents() {
       if ($("ticketReachDateInput")) $("ticketReachDateInput").value = nextDef.date;
       if ($("ticketReachTimeInput")) $("ticketReachTimeInput").value = nextDef.time;
       state.ticketGps = { captured: false, lat: 0, lng: 0 };
+      state.freeServiceChecked = false;
       updateWebTicketGpsUi();
 
       if (statusDiv) {
         statusDiv.classList.remove("error");
         statusDiv.replaceChildren();
         statusDiv.append(
-          document.createTextNode(`Ticket Raised! ID: ${ticketNo} • Technician Reaching: ${preferredTime} • Live GPS saved. `)
+          document.createTextNode(`Ticket Raised! ID: ${ticketNo} • Charges: ${submittedCharge.chargeLabel} • Technician Reaching: ${preferredTime} • Live GPS saved. `)
         );
         const waText =
           `HIGHWAY EYE NETWORK — NEW TICKET\n` +
           `Ticket: ${ticketNo} | Priority: ${priority}\n` +
           `Customer: ${customerLabel}${customerPhoneInput ? ` (${customerPhoneInput})` : ""}\n` +
           `Category: ${category}\n` +
+          `Charges: ${submittedCharge.chargeLabel}\n` +
+          `Distance: ${submittedCharge.serviceAreaLabel}\n` +
           `Address: ${address}\n` +
           `Details: ${description}\n` +
           `Tech Reaching: ${preferredTime}\n` +

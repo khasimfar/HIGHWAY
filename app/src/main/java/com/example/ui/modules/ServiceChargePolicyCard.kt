@@ -44,36 +44,43 @@ internal fun ServiceChargePolicyCard(
     prominentBigDisplay: Boolean = false,
     tagPrefix: String = "service_charge"
 ) {
+    val isChargeable = estimate.isChargeableVisit || estimate.isCctvService || estimate.isSiteVisitOrMaintenance
     val accentColor = when {
         estimate.petrolChargeApplicable && !estimate.freeServiceApplied -> StatusRed
         estimate.freeServiceApplied -> IndianGreen
-        estimate.isCctvService -> StatusAmber
+        isChargeable -> StatusAmber
         else -> IndianGreen
     }
     val containerColor = when {
         estimate.petrolChargeApplicable && !estimate.freeServiceApplied -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
         estimate.freeServiceApplied -> IndianGreenContainer
-        estimate.isCctvService -> SaffronContainer
+        isChargeable -> SaffronContainer
         else -> IndianGreenContainer
     }
     val onContainerColor = when {
         estimate.petrolChargeApplicable && !estimate.freeServiceApplied -> MaterialTheme.colorScheme.onErrorContainer
         estimate.freeServiceApplied -> OnIndianGreenContainer
-        estimate.isCctvService -> OnSaffronContainer
+        isChargeable -> OnSaffronContainer
         else -> OnIndianGreenContainer
     }
 
     if (prominentBigDisplay) {
         val bigAmountHeadline = when {
             estimate.freeServiceApplied -> "₹0 FREE SERVICE #${estimate.freeServiceNumber}/5"
-            estimate.isCctvService -> "₹${estimate.baseVisitingChargeInr} MIN. VISIT CHARGE"
+            isChargeable -> "₹${estimate.baseVisitingChargeInr} MIN. VISIT CHARGE"
             else -> "₹0 VISIT CHARGE"
         }
         val bigSubHeadline = when {
             estimate.freeServiceApplied -> "1-YR NEW INSTALL • FUEL CHARGES APPLY"
             estimate.petrolChargeApplicable -> "+ PETROL / FUEL CHARGES APPLICABLE"
-            estimate.isCctvService -> "CCTV SERVICE • MEDAK 35 KM RADIUS"
+            estimate.isCctvService -> "CAMERAS / CCTV SERVICE • MEDAK 35 KM RADIUS"
+            estimate.isSiteVisitOrMaintenance -> "SITE VISIT & MAINTENANCE • MEDAK 35 KM RADIUS"
             else -> "INTERNET SERVICE • FREE VISIT"
+        }
+        val conditionsHeading = if (estimate.conditionsTitle.isNotBlank()) {
+            estimate.conditionsTitle.uppercase()
+        } else {
+            "CHARGES & CONDITIONS"
         }
 
         Surface(
@@ -90,7 +97,7 @@ internal fun ServiceChargePolicyCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "APPLICABLE SERVICE CHARGES",
+                    text = if (isChargeable) "APPLICABLE CHARGES & CONDITIONS" else "APPLICABLE SERVICE CHARGES",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.sp,
@@ -101,7 +108,7 @@ internal fun ServiceChargePolicyCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = if (estimate.isCctvService && !estimate.freeServiceApplied) Icons.Default.CurrencyRupee else Icons.Default.Verified,
+                        imageVector = if (isChargeable && !estimate.freeServiceApplied) Icons.Default.CurrencyRupee else Icons.Default.Verified,
                         contentDescription = null,
                         tint = accentColor,
                         modifier = Modifier.size(32.dp)
@@ -165,12 +172,44 @@ internal fun ServiceChargePolicyCard(
                         modifier = Modifier.testTag("${tagPrefix}_distance_label")
                     )
                 }
-                Text(
-                    text = "CCTV: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable.",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NavyBlue
-                )
+                if (estimate.conditions.isNotEmpty() && isChargeable) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("${tagPrefix}_conditions")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = conditionsHeading,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = NavyBlue
+                            )
+                            estimate.conditions.forEach { rule ->
+                                Text(
+                                    text = "• $rule",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = NavyBlue
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable.",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NavyBlue
+                    )
+                }
             }
         }
         return
@@ -193,7 +232,7 @@ internal fun ServiceChargePolicyCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = if (estimate.isCctvService && !estimate.freeServiceApplied) Icons.Default.CurrencyRupee else Icons.Default.Verified,
+                    imageVector = if (isChargeable && !estimate.freeServiceApplied) Icons.Default.CurrencyRupee else Icons.Default.Verified,
                     contentDescription = null,
                     tint = accentColor,
                     modifier = Modifier.size(if (compact) 15.dp else 18.dp)
@@ -246,16 +285,39 @@ internal fun ServiceChargePolicyCard(
             }
 
             if (!compact) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        text = "Policy: New Installation customers get 5 free services in 1 year (fuel charges applicable). Outside plan: CCTV ₹300 min. • Internet ₹0 • Medak 35 km radius.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NavyBlue
-                    )
+                if (isChargeable && estimate.conditions.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .testTag("${tagPrefix}_conditions"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = estimate.conditionsTitle.ifBlank { "Charges & Conditions" } + ":",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NavyBlue
+                        )
+                        estimate.conditions.forEach { rule ->
+                            Text(
+                                text = "• $rule",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavyBlue
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "Policy: New Installation customers get 5 free services in 1 year (fuel charges applicable). Outside plan: Site Visit / Maintenance / Cameras ₹300 min. • Internet ₹0 • Medak 35 km radius.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyBlue
+                        )
+                    }
                 }
             }
         }

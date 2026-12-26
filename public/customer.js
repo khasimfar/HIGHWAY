@@ -12,6 +12,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
+import {
+  computeChargeEstimate,
+  renderChargeBanner,
+  createChargeTicketBadge
+} from "./chargePolicy.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
@@ -73,6 +78,7 @@ const state = {
   latitude: 0,
   longitude: 0,
   gpsCaptured: false,
+  freeServiceChecked: false,
   lastStatusQrUrl: "",
   lastTicketId: ""
 };
@@ -367,6 +373,21 @@ function syncPortalHighlightChips(categoryValue) {
   });
 }
 
+function updatePortalChargeBanner() {
+  const cat = $("portalCategory")?.value || "New CCTV Installation";
+  const lat = state.gpsCaptured ? state.latitude : 0;
+  const lng = state.gpsCaptured ? state.longitude : 0;
+  const est = computeChargeEstimate(cat, lat, lng, state.freeServiceChecked);
+  renderChargeBanner($("portalChargeBanner"), est, {
+    checkboxId: "portalNewInstallWarrantyCheckbox",
+    onWarrantyToggle: (checked) => {
+      state.freeServiceChecked = checked;
+      updatePortalChargeBanner();
+    }
+  });
+  return est;
+}
+
 function updatePortalGpsUi() {
   const box = $("portalGpsBox");
   const statusEl = $("portalGpsStatus");
@@ -389,6 +410,7 @@ function updatePortalGpsUi() {
       mapLink.classList.add("hidden");
     }
   }
+  updatePortalChargeBanner();
 }
 
 function capturePortalGpsLocation() {
@@ -472,10 +494,17 @@ function renderMyTickets() {
       left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY"));
     }
     const reachLabel = t.preferredAppointmentTime ? ` • Tech Reaching: ${t.preferredAppointmentTime}` : "";
+    const chargeEst = computeChargeEstimate(
+      t.category,
+      t.latitude,
+      t.longitude,
+      Boolean(t.freeServiceApplied)
+    );
     left.append(
       el("strong", "", `${t.ticketId} • ${t.category}`),
       el("div", "muted", `${t.description}`),
-      el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)}${reachLabel} • ${empLabel}${remarksLabel}`)
+      el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)}${reachLabel} • ${empLabel}${remarksLabel}`),
+      createChargeTicketBadge(chargeEst)
     );
 
     const right = el("div", "form-actions");
@@ -520,6 +549,16 @@ async function openTicketDetailModal(ticket) {
     row.append(el("span", "muted", k), el("strong", "", v));
     body.append(row);
   }
+
+  const detailChargeEst = computeChargeEstimate(
+    ticket.category,
+    ticket.latitude,
+    ticket.longitude,
+    Boolean(ticket.freeServiceApplied)
+  );
+  const detailChargeCard = el("div", "charge-policy-card");
+  renderChargeBanner(detailChargeCard, detailChargeEst);
+  body.append(detailChargeCard);
 
   // Ticket Status Check QR Code block inside Details modal
   const statusQrUrl = buildStatusCheckQrUrl(ticket.ticketId);
@@ -676,16 +715,19 @@ async function handleSubmitTicket(ev) {
     setDefaultPortalReachInputs(true);
     const submittedLat = state.latitude;
     const submittedLng = state.longitude;
+    const submittedWarranty = state.freeServiceChecked;
+    const submittedCharge = computeChargeEstimate(category, submittedLat, submittedLng, submittedWarranty);
     state.latitude = 0;
     state.longitude = 0;
     state.gpsCaptured = false;
+    state.freeServiceChecked = false;
     updatePortalGpsUi();
 
     state.lastTicketId = ticketId;
     state.lastStatusQrUrl = buildStatusCheckQrUrl(ticketId);
     $("ticketSuccessTitle").textContent = `Ticket Registered: ${ticketId}`;
     $("ticketSuccessBody").textContent =
-      `Your ticket (${category}) has been registered. Technician Reaching: ${preferredAppointmentTime}. Staff members can navigate directly to your GPS location.`;
+      `Your ticket (${category}) has been registered. Charges: ${submittedCharge.chargeLabel} (${submittedCharge.serviceAreaLabel}). Technician Reaching: ${preferredAppointmentTime}.`;
     const adminWaEl = $("portalAdminWhatsAppLink");
     if (adminWaEl) {
       const custName = state.customer?.name || $("portalCustName")?.value || "Customer";
@@ -695,6 +737,8 @@ async function handleSubmitTicket(ev) {
         `Ticket: ${ticketId} | Priority: ${priority}\n` +
         `Customer: ${custName}${custPhone ? ` (${custPhone})` : ""}\n` +
         `Category: ${category}\n` +
+        `Charges: ${submittedCharge.chargeLabel}\n` +
+        `Distance: ${submittedCharge.serviceAreaLabel}\n` +
         `Address: ${address}\n` +
         `Details: ${description}\n` +
         `Tech Reaching: ${preferredAppointmentTime}\n` +
@@ -755,6 +799,7 @@ function bindEvents() {
   $("portalTicketForm")?.addEventListener("submit", handleSubmitTicket);
   $("portalCategory")?.addEventListener("change", (ev) => {
     syncPortalHighlightChips(ev.target.value);
+    updatePortalChargeBanner();
   });
   $("portalHighlightedOptions")?.addEventListener("click", (ev) => {
     const chip = ev.target.closest(".highlight-option-chip");
@@ -763,6 +808,7 @@ function bindEvents() {
     if (!cat) return;
     if ($("portalCategory")) $("portalCategory").value = cat;
     syncPortalHighlightChips(cat);
+    updatePortalChargeBanner();
   });
   $("closeDetailModalBtn")?.addEventListener("click", () => {
     $("ticketDetailModal")?.classList.add("hidden");
@@ -780,6 +826,7 @@ function bindEvents() {
 async function boot() {
   bindEvents();
   setDefaultPortalReachInputs(false);
+  updatePortalChargeBanner();
   const initial = getInitialPortalParams();
   setAuthModeUi(initial.view);
   state.highlightTicketId = initial.tid;

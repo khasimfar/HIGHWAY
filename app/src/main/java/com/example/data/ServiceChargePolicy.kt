@@ -28,6 +28,8 @@ data class NewInstallationWarrantyStatus(
 data class ServiceChargeEstimate(
     val category: String,
     val isCctvService: Boolean,
+    val isSiteVisitOrMaintenance: Boolean = false,
+    val isChargeableVisit: Boolean = isCctvService || isSiteVisitOrMaintenance,
     val isInternetService: Boolean,
     val baseVisitingChargeInr: Int,
     val hasGps: Boolean,
@@ -42,7 +44,9 @@ data class ServiceChargeEstimate(
     val warrantyStatusNote: String = "",
     val serviceAreaLabel: String,
     val chargeLabel: String,
-    val summaryText: String
+    val summaryText: String,
+    val conditionsTitle: String = "",
+    val conditions: List<String> = emptyList()
 )
 
 object ServiceChargePolicy {
@@ -83,8 +87,21 @@ object ServiceChargePolicy {
             clean.contains("nvr")
     }
 
+    fun isSiteVisitOrMaintenanceCategory(category: String?): Boolean {
+        val clean = category?.trim()?.lowercase(Locale.US).orEmpty()
+        return clean.contains("site visit") ||
+            clean.contains("maintenance") ||
+            clean.contains("inspection") ||
+            clean.contains("survey") ||
+            clean.contains("servicing") ||
+            clean.contains("service visit")
+    }
+
+    fun isChargeableVisitCategory(category: String?): Boolean =
+        isCctvCategory(category) || isSiteVisitOrMaintenanceCategory(category)
+
     fun isInternetCategory(category: String?): Boolean {
-        if (isCctvCategory(category)) return false
+        if (isCctvCategory(category) || isSiteVisitOrMaintenanceCategory(category)) return false
         val clean = category?.trim()?.lowercase(Locale.US).orEmpty()
         return clean.contains("internet") ||
             clean.contains("fiber") ||
@@ -93,6 +110,32 @@ object ServiceChargePolicy {
             clean.contains("router") ||
             clean.contains("broadband") ||
             clean.contains("network")
+    }
+
+    fun buildConditionsForEstimate(
+        isCctv: Boolean,
+        isSiteVisitOrMaintenance: Boolean,
+        freeServiceApplied: Boolean,
+        freeServiceNumber: Int
+    ): List<String> {
+        val list = mutableListOf<String>()
+        if (freeServiceApplied) {
+            list.add(
+                "Free Service #$freeServiceNumber/$NEW_INSTALL_FREE_SERVICES_LIMIT applied under 1-year New Installation plan — ₹0 visit fee, fuel charges applicable."
+            )
+        }
+        if (isCctv || isSiteVisitOrMaintenance) {
+            list.add(
+                "Minimum ₹$CCTV_MIN_VISITING_CHARGE_INR visiting charge applies for Site Visit, Maintenance & Cameras/CCTV services."
+            )
+        }
+        list.add("Internet complaints & broadband issues: ₹0 visiting charge.")
+        list.add("New Installation customers: $NEW_INSTALL_FREE_SERVICES_LIMIT free services in 1 year (fuel charges applicable).")
+        list.add("Service area: Surrounding Medak ${MEDAK_FREE_RADIUS_KM.toInt()} km radius. Beyond ${MEDAK_FREE_RADIUS_KM.toInt()} km, petrol/fuel charges apply.")
+        if (isCctv || isSiteVisitOrMaintenance) {
+            list.add("Spare parts, hardware, cabling & extra repair work are billed separately after inspection.")
+        }
+        return list
     }
 
     fun parseIsoDateToMillis(isoDate: String?): Long? {
@@ -214,14 +257,16 @@ object ServiceChargePolicy {
     ): ServiceChargeEstimate {
         val cleanCat = category?.trim().orEmpty()
         val isCctv = isCctvCategory(cleanCat)
+        val isSiteVisitOrMaint = !isCctv && isSiteVisitOrMaintenanceCategory(cleanCat)
+        val isChargeableVisit = isCctv || isSiteVisitOrMaint
         val isInternet = isInternetCategory(cleanCat)
         val applyFreeService = warranty.isEligibleForFreeService
 
-        // Visiting charge: ₹0 during New Installation 5-free-services/1-year plan OR for Internet/non-CCTV.
-        // ₹300 minimum visiting charge applies ONLY to CCTV services outside the free-service plan.
+        // Visiting charge: ₹0 during New Installation 5-free-services/1-year plan OR for Internet/other.
+        // ₹300 minimum visiting charge applies to Site Visit, Maintenance & Cameras/CCTV outside the free plan.
         val baseCharge = when {
             applyFreeService -> 0
-            isCctv -> CCTV_MIN_VISITING_CHARGE_INR
+            isChargeableVisit -> CCTV_MIN_VISITING_CHARGE_INR
             else -> INTERNET_VISITING_CHARGE_INR
         }
         val hasGps = latitude != 0.0 || longitude != 0.0
@@ -240,10 +285,12 @@ object ServiceChargePolicy {
                 "₹0 Free Service #$freeServiceNumber/$NEW_INSTALL_FREE_SERVICES_LIMIT (1-Yr New Install) + Fuel Charges"
             isCctv && beyondRadius -> "₹$CCTV_MIN_VISITING_CHARGE_INR Min. Visit (CCTV) + Petrol"
             isCctv -> "₹$CCTV_MIN_VISITING_CHARGE_INR Min. Visit Charge (CCTV)"
+            isSiteVisitOrMaint && beyondRadius -> "₹$CCTV_MIN_VISITING_CHARGE_INR Min. Visit (Site Visit & Maintenance) + Petrol"
+            isSiteVisitOrMaint -> "₹$CCTV_MIN_VISITING_CHARGE_INR Min. Visit Charge (Site Visit & Maintenance)"
             isInternet && beyondRadius -> "₹0 Visit (Internet) + Petrol Charges"
             isInternet -> "₹0 Visit Charge (Internet — Free)"
             beyondRadius -> "₹0 Visit Charge + Petrol Charges"
-            else -> "₹0 Visit Charge (CCTV Only: ₹300)"
+            else -> "₹0 Visit Charge (Site Visit / Maintenance / CCTV: ₹300)"
         }
 
         val serviceAreaLabel = when {
@@ -269,6 +316,18 @@ object ServiceChargePolicy {
             )
         }
 
+        val conditionsTitle = when {
+            isCctv -> "Cameras / CCTV Charges & Conditions"
+            isSiteVisitOrMaint -> "Site Visit & Maintenance Charges & Conditions"
+            else -> "Service Charges & Conditions"
+        }
+        val conditions = buildConditionsForEstimate(
+            isCctv = isCctv,
+            isSiteVisitOrMaintenance = isSiteVisitOrMaint,
+            freeServiceApplied = applyFreeService,
+            freeServiceNumber = freeServiceNumber
+        )
+
         val summary = buildString {
             append(chargeLabel)
             append(" | ")
@@ -278,6 +337,8 @@ object ServiceChargePolicy {
         return ServiceChargeEstimate(
             category = cleanCat,
             isCctvService = isCctv,
+            isSiteVisitOrMaintenance = isSiteVisitOrMaint,
+            isChargeableVisit = isChargeableVisit,
             isInternetService = isInternet,
             baseVisitingChargeInr = baseCharge,
             hasGps = hasGps,
@@ -292,7 +353,9 @@ object ServiceChargePolicy {
             warrantyStatusNote = warranty.statusNote,
             serviceAreaLabel = serviceAreaLabel,
             chargeLabel = chargeLabel,
-            summaryText = summary
+            summaryText = summary,
+            conditionsTitle = conditionsTitle,
+            conditions = conditions
         )
     }
 
