@@ -11,7 +11,6 @@ import {
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
-import QRCode from "https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm";
 import {
   computeChargeEstimate,
   renderChargeBanner,
@@ -132,7 +131,7 @@ function setAuthModeUi(view) {
   $("lookupTicketIdGroup")?.classList.toggle("hidden", !isStatus);
   if ($("qrAuthEyebrow")) {
     $("qrAuthEyebrow").textContent = isStatus
-      ? "Ticket Status Check QR Code"
+      ? "Ticket Status Check"
       : "Customer Web Ticket Portal";
   }
   if ($("qrAuthTitle")) {
@@ -226,7 +225,7 @@ function showQrLoginScreen() {
   $("customerPortalDashboard")?.classList.add("hidden");
   $("customerLogoutBtn")?.classList.add("hidden");
   $("qrAuthCard")?.classList.remove("hidden");
-  $("customerHeaderPill").textContent = "QR & OTP Portal";
+  $("customerHeaderPill").textContent = "Customer OTP Portal";
 }
 
 async function verifyTokenStep(token) {
@@ -524,7 +523,7 @@ function renderMyTickets() {
     waBtn.rel = "noopener noreferrer";
     right.append(waBtn);
 
-    const viewBtn = el("button", "btn btn-outline", "Status & QR");
+    const viewBtn = el("button", "btn btn-outline", "View Status");
     viewBtn.type = "button";
     viewBtn.addEventListener("click", () => openTicketDetailModal(t));
     right.append(viewBtn);
@@ -571,31 +570,6 @@ async function openTicketDetailModal(ticket) {
   const detailChargeCard = el("div", "charge-policy-card");
   renderChargeBanner(detailChargeCard, detailChargeEst);
   body.append(detailChargeCard);
-
-  // Ticket Status Check QR Code block inside Details modal
-  const statusQrUrl = buildStatusCheckQrUrl(ticket.ticketId);
-  const qrBox = el("div", "admin-cust-qr-preview");
-  const qrCanvas = document.createElement("canvas");
-  qrCanvas.width = 136;
-  qrCanvas.height = 136;
-  const qrTextCol = el("div");
-  qrTextCol.style.flex = "1 1 200px";
-  const dlBtn = el("button", "btn btn-outline btn-xs", "Download Status QR PNG");
-  dlBtn.type = "button";
-  dlBtn.addEventListener("click", () => {
-    const link = document.createElement("a");
-    link.download = `ticket-status-qr-${ticket.ticketId}.png`;
-    link.href = qrCanvas.toDataURL("image/png");
-    link.click();
-  });
-  qrTextCol.append(
-    el("strong", "", "Ticket Status Check QR Code"),
-    el("div", "muted", `Scan anytime to track ${ticket.ticketId} with Mobile OTP.`),
-    dlBtn
-  );
-  qrBox.append(qrCanvas, qrTextCol);
-  body.append(qrBox);
-  QRCode.toCanvas(qrCanvas, statusQrUrl, { width: 136, margin: 1 }, () => {});
 
   if (Array.isArray(ticket.photoUrls) && ticket.photoUrls.length > 0) {
     const directStorageUrls = ticket.photoUrls.filter((u) => typeof u === "string" && u.startsWith("https://"));
@@ -757,13 +731,6 @@ async function handleSubmitTicket(ev) {
         `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submittedLat},${submittedLng}`;
       adminWaEl.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
     }
-    if ($("successStatusQrUrl")) {
-      $("successStatusQrUrl").textContent = state.lastStatusQrUrl;
-    }
-    const statusCanvas = $("successStatusQrCanvas");
-    if (statusCanvas) {
-      QRCode.toCanvas(statusCanvas, state.lastStatusQrUrl, { width: 140, margin: 1 }, () => {});
-    }
     $("ticketSuccessCard")?.classList.remove("hidden");
     showBanner(`Ticket ${ticketId} created (Tech Reaching: ${preferredAppointmentTime}).`);
     loadCustomerTickets();
@@ -824,14 +791,6 @@ function bindEvents() {
   });
   $("closeDetailModalBtn")?.addEventListener("click", () => {
     $("ticketDetailModal")?.classList.add("hidden");
-  });
-  $("downloadSuccessStatusQrBtn")?.addEventListener("click", () => {
-    const canvas = $("successStatusQrCanvas");
-    if (!canvas || !state.lastTicketId) return;
-    const link = document.createElement("a");
-    link.download = `ticket-status-qr-${state.lastTicketId}.png`;
-    link.href = canvas.toDataURL("image/png");
-    link.click();
   });
 }
 

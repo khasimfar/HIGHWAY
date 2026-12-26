@@ -100,6 +100,12 @@
           <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0ALink%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-green-600/25 hover:bg-green-600/40 text-green-300 border border-green-500/40 transition">
             WhatsApp Access
           </a>
+          <span id="amc-user-pill" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            Signed in
+          </span>
+          <button id="amc-logout-btn" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border border-rose-500/40 transition cursor-pointer">
+            Logout
+          </button>
           <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span id="current-month-label">Current Month</span>
@@ -107,8 +113,8 @@
         </div>
       </div>
 
-      <!-- Quick Stats Cards -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+      <!-- Quick Stats Cards (Shown after login) -->
+      <div id="amc-stats-grid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
         <!-- Total Tickets -->
         <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex items-center justify-between">
           <div>
@@ -164,8 +170,118 @@
       </div>
     </header>
 
-    <!-- Main 2-Column Layout -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <!-- Login Required Gate -->
+    <section id="amc-auth-gate" class="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl max-w-xl mx-auto space-y-5">
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/>
+          </svg>
+        </div>
+        <h2 class="text-xl font-bold text-white">AMC Support Portal Login</h2>
+        <p id="amc-auth-status" class="text-sm text-slate-400">Enter the Login ID &amp; Password given by Admin to raise AMC tickets and track your 4 free visits per month.</p>
+      </div>
+
+      <form id="amc-id-login-form" class="space-y-3.5 text-left">
+        <div>
+          <label for="amc-login-id" class="block text-xs font-medium text-slate-300 mb-1.5">AMC Customer Login ID <span class="text-rose-400">*</span></label>
+          <input id="amc-login-id" type="text" required autocomplete="username" placeholder="e.g. AMC101" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+        </div>
+        <div>
+          <label for="amc-login-password" class="block text-xs font-medium text-slate-300 mb-1.5">Password <span class="text-rose-400">*</span></label>
+          <input id="amc-login-password" type="password" required autocomplete="current-password" placeholder="Enter password given by Admin" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+        </div>
+        <button id="amc-id-login-btn" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition cursor-pointer">
+          Login with ID &amp; Password
+        </button>
+      </form>
+
+      <div class="relative py-1">
+        <div class="border-t border-slate-800"></div>
+        <span class="bg-slate-900 px-3 text-[11px] uppercase tracking-wider text-slate-500 absolute left-1/2 -translate-x-1/2 -top-1.5">Or</span>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-2.5">
+        <button id="amc-google-signin-btn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-semibold transition cursor-pointer">
+          Admin Login (Google)
+        </button>
+        <a href="./customer.html?view=raise" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+          Customer Mobile OTP
+        </a>
+        <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20Request%20AMC%20Login%20ID%20%26%20Password%0Ahttps%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-green-600/25 hover:bg-green-600/40 text-green-200 border border-green-500/40 text-xs font-medium transition">
+          WhatsApp Support
+        </a>
+      </div>
+    </section>
+
+    <!-- Admin Panel: Create AMC Customer ID & Password -->
+    <section id="amc-admin-panel" class="hidden bg-slate-900 border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-1.5">ADMIN ONLY</span>
+          <h2 class="text-lg font-bold text-white">Create AMC Customer Login ID &amp; Password</h2>
+          <p class="text-xs text-slate-400">Create credentials for AMC customers so they can log in here and raise tickets. Passwords are stored securely in Firebase Auth (never saved in plain text).</p>
+        </div>
+        <button id="amc-refresh-customers-btn" type="button" class="self-start sm:self-center px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+          Refresh List
+        </button>
+      </div>
+
+      <form id="amc-create-customer-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div>
+          <label for="newAmcLoginId" class="block text-xs font-medium text-slate-300 mb-1">Login ID * (letters/numbers)</label>
+          <input id="newAmcLoginId" type="text" required placeholder="e.g. AMC101" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label for="newAmcPassword" class="block text-xs font-medium text-slate-300 mb-1">Password * (min 6 chars)</label>
+          <div class="flex gap-2">
+            <input id="newAmcPassword" type="text" required minlength="6" placeholder="e.g. Amc@2026" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            <button id="amc-gen-pass-btn" type="button" class="px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0 cursor-pointer">Gen</button>
+          </div>
+        </div>
+        <div>
+          <label for="newAmcName" class="block text-xs font-medium text-slate-300 mb-1">Customer / Site Name *</label>
+          <input id="newAmcName" type="text" required placeholder="e.g. Sri Sai Apartments" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label for="newAmcPhone" class="block text-xs font-medium text-slate-300 mb-1">Mobile Number *</label>
+          <input id="newAmcPhone" type="tel" required placeholder="10-digit mobile" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label for="newAmcPlan" class="block text-xs font-medium text-slate-300 mb-1">AMC Plan</label>
+          <select id="newAmcPlan" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+            <option value="Monthly Maintenance">Monthly Maintenance</option>
+            <option value="Yearly AMC">Yearly AMC</option>
+          </select>
+        </div>
+        <div>
+          <label for="newAmcAddress" class="block text-xs font-medium text-slate-300 mb-1">Site Address</label>
+          <input id="newAmcAddress" type="text" placeholder="Optional location" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div class="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-2 pt-1">
+          <button id="amc-create-customer-btn" type="submit" class="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition cursor-pointer">
+            Create AMC Customer Account
+          </button>
+        </div>
+      </form>
+
+      <div id="amc-created-creds-box" class="hidden p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 space-y-2">
+        <p class="text-sm font-semibold text-emerald-300">AMC Customer Login Created — Share Once With Customer</p>
+        <p id="amc-created-creds-text" class="text-xs font-mono text-emerald-100 whitespace-pre-line"></p>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button id="amc-copy-creds-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-100 border border-emerald-500/40 cursor-pointer">Copy Credentials</button>
+          <a id="amc-wa-creds-link" target="_blank" rel="noopener noreferrer" href="#" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-green-600/30 hover:bg-green-600/50 text-green-100 border border-green-500/40">Send on WhatsApp</a>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Registered AMC Customer Logins</h3>
+        <div id="amc-customers-list" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Layout (Shown after login) -->
+    <div id="amc-workspace" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
       <!-- 2. Raise New Service Ticket Form -->
       <section class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
@@ -365,7 +481,73 @@
     </footer>
   </div>
 
-  <script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      getDoc,
+      getDocs,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
+      authDomain: "gen-lang-client-0087227699.firebaseapp.com",
+      projectId: "gen-lang-client-0087227699",
+      storageBucket: "gen-lang-client-0087227699.firebasestorage.app",
+      messagingSenderId: "106195162665",
+      appId: "1:106195162665:android:cf1dd3b5fa88b8f966ee38"
+    };
+
+    const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
+    const ADMIN_EMAIL = "admin@anamnetworks.com";
+    const AMC_AUTH_DOMAIN = "amc.anamnetworks.com";
+
+    const firebaseApp = initializeApp(firebaseConfig);
+    const auth = getAuth(firebaseApp);
+    const db = getFirestore(firebaseApp, DATABASE_ID);
+    const googleProvider = new GoogleAuthProvider();
+    // Secondary Firebase app so Admin stays logged in while creating AMC customer accounts
+    const creatorApp = initializeApp(firebaseConfig, "amcCreator");
+    const creatorAuth = getAuth(creatorApp);
+
+    function normalizeLoginId(raw) {
+      return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    }
+
+    function toAmcAuthEmail(loginId) {
+      return `${normalizeLoginId(loginId)}@${AMC_AUTH_DOMAIN}`;
+    }
+
+    function generateAmcPassword() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+      const arr = new Uint32Array(8);
+      crypto.getRandomValues(arr);
+      return Array.from(arr, (n) => chars[n % chars.length]).join("");
+    }
+
+    function isAdminUser(user) {
+      return Boolean(user && String(user.email || "").toLowerCase() === ADMIN_EMAIL);
+    }
+
+    function isAmcCustomerUser(user) {
+      return Boolean(user && String(user.email || "").toLowerCase().endsWith(`@${AMC_AUTH_DOMAIN}`));
+    }
+
     // Storage key for localStorage persistence
     const STORAGE_KEY = 'cctv_amc_service_tickets_v1';
     const FREE_VISITS_LIMIT = 4;
@@ -373,6 +555,33 @@
     // App State
     let tickets = [];
     let pendingDeleteId = null;
+    let currentUser = null;
+    let lastCreatedCredsText = "";
+
+    // Auth DOM Elements
+    const amcAuthGate = document.getElementById('amc-auth-gate');
+    const amcAuthStatus = document.getElementById('amc-auth-status');
+    const amcIdLoginForm = document.getElementById('amc-id-login-form');
+    const amcLoginIdInput = document.getElementById('amc-login-id');
+    const amcLoginPasswordInput = document.getElementById('amc-login-password');
+    const amcIdLoginBtn = document.getElementById('amc-id-login-btn');
+    const amcGoogleSignInBtn = document.getElementById('amc-google-signin-btn');
+    const amcLogoutBtn = document.getElementById('amc-logout-btn');
+    const amcUserPill = document.getElementById('amc-user-pill');
+    const amcStatsGrid = document.getElementById('amc-stats-grid');
+    const amcWorkspace = document.getElementById('amc-workspace');
+
+    // Admin DOM Elements
+    const amcAdminPanel = document.getElementById('amc-admin-panel');
+    const amcCreateCustomerForm = document.getElementById('amc-create-customer-form');
+    const amcCreateCustomerBtn = document.getElementById('amc-create-customer-btn');
+    const amcGenPassBtn = document.getElementById('amc-gen-pass-btn');
+    const amcRefreshCustomersBtn = document.getElementById('amc-refresh-customers-btn');
+    const amcCreatedCredsBox = document.getElementById('amc-created-creds-box');
+    const amcCreatedCredsText = document.getElementById('amc-created-creds-text');
+    const amcCopyCredsBtn = document.getElementById('amc-copy-creds-btn');
+    const amcWaCredsLink = document.getElementById('amc-wa-creds-link');
+    const amcCustomersList = document.getElementById('amc-customers-list');
 
     // DOM Elements
     const ticketForm = document.getElementById('ticket-form');
@@ -836,8 +1045,276 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
     confirmCancelBtn.addEventListener('click', closeConfirmModal);
     confirmOkBtn.addEventListener('click', confirmDeleteTicket);
 
+    async function loadAmcCustomersList() {
+      if (!isAdminUser(currentUser)) return;
+      amcCustomersList.innerHTML = '<p class="text-xs text-slate-500">Loading AMC customers...</p>';
+      try {
+        const snap = await getDocs(collection(db, "amc_customers"));
+        const rows = [];
+        snap.forEach((d) => rows.push({ docId: d.id, ...d.data() }));
+        if (rows.length === 0) {
+          amcCustomersList.innerHTML = '<p class="text-xs text-slate-500">No AMC customer logins created yet.</p>';
+          return;
+        }
+        rows.sort((a, b) => String(a.loginId || "").localeCompare(String(b.loginId || "")));
+        amcCustomersList.innerHTML = rows.map((c) => {
+          const safeId = escapeHtml(c.docId);
+          const badge = c.active
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">ACTIVE</span>'
+            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">DISABLED</span>';
+          return `
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs space-y-0.5">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono font-bold text-amber-300">${escapeHtml(c.loginId)}</span>
+                  ${badge}
+                  <span class="font-semibold text-white">${escapeHtml(c.customerName)}</span>
+                </div>
+                <div class="text-slate-400">${escapeHtml(c.phone)} • ${escapeHtml(c.plan)}${c.address ? ` • ${escapeHtml(c.address)}` : ''}</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button data-amc-action="toggle" data-doc="${safeId}" data-active="${c.active ? '1' : '0'}" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">
+                  ${c.active ? 'Deactivate' : 'Activate'}
+                </button>
+                <button data-amc-action="delete" data-doc="${safeId}" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 cursor-pointer">
+                  Remove
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        amcCustomersList.innerHTML = `<p class="text-xs text-rose-400">${escapeHtml(err?.message || 'Unable to load AMC customers.')}</p>`;
+      }
+    }
+
+    amcCustomersList.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-amc-action]');
+      if (!btn || !isAdminUser(currentUser)) return;
+      const docId = btn.dataset.doc;
+      try {
+        if (btn.dataset.amcAction === 'toggle') {
+          const nextActive = btn.dataset.active !== '1';
+          await updateDoc(doc(db, "amc_customers", docId), {
+            active: nextActive,
+            updatedAt: serverTimestamp()
+          });
+          showToast(`${docId} ${nextActive ? 'activated' : 'deactivated'}.`, 'info');
+          loadAmcCustomersList();
+        } else if (btn.dataset.amcAction === 'delete') {
+          await deleteDoc(doc(db, "amc_customers", docId));
+          showToast(`${docId} removed from AMC customer list.`, 'warning');
+          loadAmcCustomersList();
+        }
+      } catch (err) {
+        showToast(err?.message || 'Action failed.', 'error');
+      }
+    });
+
+    amcGenPassBtn.addEventListener('click', () => {
+      document.getElementById('newAmcPassword').value = generateAmcPassword();
+    });
+
+    amcRefreshCustomersBtn.addEventListener('click', loadAmcCustomersList);
+
+    amcCopyCredsBtn.addEventListener('click', () => {
+      if (!lastCreatedCredsText) return;
+      const temp = document.createElement('textarea');
+      temp.value = lastCreatedCredsText;
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast('AMC login credentials copied!', 'success');
+      } catch {
+        showToast('Unable to copy automatically.', 'error');
+      }
+      document.body.removeChild(temp);
+    });
+
+    amcCreateCustomerForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isAdminUser(currentUser)) {
+        showToast('Only Admin can create AMC customer logins.', 'error');
+        return;
+      }
+      const rawId = document.getElementById('newAmcLoginId').value;
+      const loginId = normalizeLoginId(rawId);
+      const password = document.getElementById('newAmcPassword').value;
+      const customerName = document.getElementById('newAmcName').value.trim();
+      const phone = document.getElementById('newAmcPhone').value.trim();
+      const plan = document.getElementById('newAmcPlan').value;
+      const address = document.getElementById('newAmcAddress').value.trim();
+
+      if (loginId.length < 3) {
+        showToast('Login ID must be at least 3 letters/numbers.', 'warning');
+        return;
+      }
+      if (password.length < 6) {
+        showToast('Password must be at least 6 characters.', 'warning');
+        return;
+      }
+      amcCreateCustomerBtn.disabled = true;
+      amcCreateCustomerBtn.textContent = 'Creating...';
+      try {
+        const authEmail = toAmcAuthEmail(loginId);
+        let authUid = "";
+        try {
+          const cred = await createUserWithEmailAndPassword(creatorAuth, authEmail, password);
+          authUid = cred.user.uid;
+          await signOut(creatorAuth);
+        } catch (authErr) {
+          if (authErr?.code === 'auth/email-already-in-use') {
+            throw new Error(`Login ID "${loginId}" already exists. Choose a different Login ID.`);
+          } else if (authErr?.code === 'auth/operation-not-allowed') {
+            throw new Error('Enable Email/Password sign-in in Firebase Authentication Console first.');
+          }
+          throw authErr;
+        }
+        await setDoc(doc(db, "amc_customers", loginId), {
+          loginId,
+          authEmail,
+          authUid,
+          customerName,
+          phone,
+          plan,
+          address,
+          active: true,
+          createdBy: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        const digits = phone.replace(/[^\d]/g, '');
+        const waTarget = digits.length === 10 ? `91${digits}` : digits;
+        lastCreatedCredsText =
+          `HIGHWAY EYE NETWORK — AMC Portal Login\n` +
+          `Portal: https://tickets.anamnetworks.com/amc-portal.html\n` +
+          `Login ID: ${loginId}\n` +
+          `Password: ${password}\n` +
+          `Plan: ${plan} (4 Free Visits / Month)`;
+        amcCreatedCredsText.textContent = lastCreatedCredsText;
+        amcWaCredsLink.href = waTarget.length >= 8
+          ? `https://wa.me/${waTarget}?text=${encodeURIComponent(lastCreatedCredsText)}`
+          : `https://wa.me/?text=${encodeURIComponent(lastCreatedCredsText)}`;
+        amcCreatedCredsBox.classList.remove('hidden');
+        amcCreateCustomerForm.reset();
+        showToast(`AMC login "${loginId}" created!`, 'success');
+        loadAmcCustomersList();
+      } catch (err) {
+        showToast(err?.message || 'Could not create AMC login.', 'error');
+      } finally {
+        amcCreateCustomerBtn.disabled = false;
+        amcCreateCustomerBtn.textContent = 'Create AMC Customer Account';
+      }
+    });
+
+    async function applyAuthUi(user) {
+      currentUser = user || null;
+      if (currentUser) {
+        if (isAmcCustomerUser(currentUser)) {
+          const loginId = String(currentUser.email).split('@')[0].toLowerCase();
+          try {
+            const snap = await getDoc(doc(db, "amc_customers", loginId));
+            if (snap.exists()) {
+              const info = snap.data();
+              if (info.active === false) {
+                await signOut(auth);
+                amcAuthStatus.textContent = 'This AMC login has been deactivated by Admin.';
+                showToast('AMC login deactivated.', 'error');
+                return;
+              }
+              if (info.customerName) customerNameInput.value = info.customerName;
+              if (info.phone) contactNumberInput.value = info.phone;
+              if (info.plan) planSelect.value = info.plan;
+            }
+          } catch (err) {
+            console.warn('AMC profile fetch skipped:', err);
+          }
+          amcUserPill.textContent = `AMC ID: ${loginId.toUpperCase()}`;
+          amcAdminPanel.classList.add('hidden');
+        } else if (isAdminUser(currentUser)) {
+          amcUserPill.textContent = `ADMIN: ${currentUser.email}`;
+          amcAdminPanel.classList.remove('hidden');
+          loadAmcCustomersList();
+        } else {
+          amcUserPill.textContent = currentUser.email || currentUser.displayName || 'Signed in';
+          amcAdminPanel.classList.add('hidden');
+        }
+        amcAuthGate.classList.add('hidden');
+        amcStatsGrid.classList.remove('hidden');
+        amcWorkspace.classList.remove('hidden');
+        amcLogoutBtn.classList.remove('hidden');
+        amcUserPill.classList.remove('hidden');
+        loadTickets();
+        updateCustomerSuggestions();
+        updateStats();
+        renderTickets();
+      } else {
+        amcAuthGate.classList.remove('hidden');
+        amcAdminPanel.classList.add('hidden');
+        amcStatsGrid.classList.add('hidden');
+        amcWorkspace.classList.add('hidden');
+        amcLogoutBtn.classList.add('hidden');
+        amcUserPill.classList.add('hidden');
+      }
+    }
+
+    amcIdLoginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const loginId = normalizeLoginId(amcLoginIdInput.value);
+      const password = amcLoginPasswordInput.value;
+      if (loginId.length < 3 || !password) {
+        showToast('Enter a valid AMC Login ID and Password.', 'warning');
+        return;
+      }
+      amcIdLoginBtn.disabled = true;
+      amcAuthStatus.textContent = 'Signing in...';
+      try {
+        await signInWithEmailAndPassword(auth, toAmcAuthEmail(loginId), password);
+        amcLoginPasswordInput.value = '';
+        showToast(`Welcome! Logged in as ${loginId.toUpperCase()}.`, 'success');
+      } catch (err) {
+        const msg = err?.code === 'auth/operation-not-allowed'
+          ? 'Email/Password login is not enabled in Firebase Authentication Console yet.'
+          : 'Invalid AMC Login ID or Password. Please check with Admin.';
+        amcAuthStatus.textContent = msg;
+        showToast(msg, 'error');
+      } finally {
+        amcIdLoginBtn.disabled = false;
+      }
+    });
+
+    amcGoogleSignInBtn.addEventListener('click', async () => {
+      amcGoogleSignInBtn.disabled = true;
+      amcAuthStatus.textContent = 'Opening Admin Google Sign-In...';
+      try {
+        await signInWithPopup(auth, googleProvider);
+        showToast('Signed in successfully!', 'success');
+      } catch (err) {
+        amcAuthStatus.textContent = err?.message || 'Sign-in was cancelled or failed. Please try again.';
+        showToast('Sign-in failed. Please try again.', 'error');
+      } finally {
+        amcGoogleSignInBtn.disabled = false;
+      }
+    });
+
+    amcLogoutBtn.addEventListener('click', async () => {
+      try {
+        await signOut(auth);
+        showToast('Logged out safely.', 'info');
+      } catch (err) {
+        showToast('Could not log out. Please retry.', 'error');
+      }
+    });
+
     ticketForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!currentUser) {
+        showToast('Please sign in first to raise an AMC ticket.', 'warning');
+        return;
+      }
       const name = customerNameInput.value.trim();
       const contact = contactNumberInput.value.trim();
       const description = descriptionInput.value.trim();
@@ -864,7 +1341,9 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
         visitNumber: visitNumber,
         petrolExtra: petrolExtra,
         monthKey: getMonthKey(now),
-        createdAt: now.toISOString()
+        createdAt: now.toISOString(),
+        createdByEmail: currentUser.email || '',
+        createdByUid: currentUser.uid || ''
       };
 
       tickets.unshift(newTicket);
@@ -882,12 +1361,9 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
     });
 
     // Init
-    window.addEventListener('load', () => {
-      currentMonthLabel.textContent = new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
-      loadTickets();
-      updateCustomerSuggestions();
-      updateStats();
-      renderTickets();
+    currentMonthLabel.textContent = new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+    onAuthStateChanged(auth, (user) => {
+      applyAuthUi(user);
     });
   </script>
 </body>

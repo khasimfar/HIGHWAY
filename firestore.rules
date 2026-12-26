@@ -2806,5 +2806,36 @@ service cloud.firestore {
                        isValidSuperPhoneCall(incoming());
       allow delete: if isAdmin() && isValidId(callId);
     }
+
+    function isValidAmcCustomer(data) {
+      return data.keys().hasAll(['loginId', 'authEmail', 'authUid', 'customerName', 'phone', 'plan', 'address', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['loginId', 'authEmail', 'authUid', 'customerName', 'phone', 'plan', 'address', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.loginId is string && data.loginId.size() >= 3 && data.loginId.size() <= 40 &&
+             data.authEmail is string && data.authEmail.size() >= 10 && data.authEmail.size() <= 120 &&
+             data.authUid is string && data.authUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30 &&
+             data.plan in ['Monthly Maintenance', 'Yearly AMC'] &&
+             data.address is string && data.address.size() <= 200 &&
+             data.active is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /amc_customers/{loginDocId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().authUid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(loginDocId) &&
+                       isValidAmcCustomer(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(loginDocId) &&
+                       isValidAmcCustomer(incoming()) &&
+                       hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isAdmin() && isValidId(loginDocId);
+    }
   }
 }

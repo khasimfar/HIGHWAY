@@ -464,6 +464,7 @@ fun SmartModuleRouter(
             onFeedback = onFeedback
         )
         AppModule.AMC_SUPPORT_PORTAL -> AmcSupportPortalScreen(
+            profile = profile,
             onFeedback = onFeedback
         )
         else -> Unit

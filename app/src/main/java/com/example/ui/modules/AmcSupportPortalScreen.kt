@@ -27,6 +27,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DomainAppLinkRouter
+import com.example.data.UserProfile
+import com.example.data.UserRole
 import com.example.ui.theme.IndianGreen
 import com.example.ui.theme.Saffron
 import com.example.ui.theme.StatusRed
@@ -67,7 +69,9 @@ data class AmcServiceTicket(
     val visitNumber: Int,
     val petrolExtra: Boolean,
     val monthKey: String,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val createdByEmail: String = "",
+    val createdByUid: String = ""
 )
 
 private val istTimeZone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
@@ -114,7 +118,9 @@ private fun loadAmcTickets(context: Context): List<AmcServiceTicket> {
                         visitNumber = obj.optInt("visitNumber", 1),
                         petrolExtra = obj.optBoolean("petrolExtra", false),
                         monthKey = obj.optString("monthKey", amcMonthKey()),
-                        createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
+                        createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
+                        createdByEmail = obj.optString("createdByEmail", ""),
+                        createdByUid = obj.optString("createdByUid", "")
                     )
                 )
             }
@@ -139,6 +145,8 @@ private fun saveAmcTickets(context: Context, tickets: List<AmcServiceTicket>) {
                 put("petrolExtra", t.petrolExtra)
                 put("monthKey", t.monthKey)
                 put("createdAtMs", t.createdAtMs)
+                put("createdByEmail", t.createdByEmail)
+                put("createdByUid", t.createdByUid)
             }
         )
     }
@@ -200,12 +208,58 @@ private fun buildAmcCsv(tickets: List<AmcServiceTicket>): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AmcSupportPortalScreen(
+    profile: UserProfile,
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val currentUid = profile.userId.ifBlank { profile.id }
+    val isSignedIn = currentUid.isNotBlank()
+
+    if (!isSignedIn) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp)
+                .testTag("amc_login_required_gate"),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(shape = RoundedCornerShape(20.dp)) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Login required",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = "Login Required to Access AMC Portal",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Please sign in with your account first to raise CCTV & Networking AMC service tickets and track 4 free visits per month.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { DomainAppLinkRouter.openUrlInBrowser(context, DomainAppLinkRouter.AMC_PORTAL_URL) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("amc_gate_open_web_login_btn")
+                    ) {
+                        Text("Open Web AMC Portal Login")
+                    }
+                }
+            }
+        }
+        return
+    }
 
     var tickets by remember { mutableStateOf(loadAmcTickets(context)) }
     var customerName by remember { mutableStateOf("") }
@@ -372,6 +426,27 @@ fun AmcSupportPortalScreen(
                         }
                     }
 
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = IndianGreen.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth().testTag("amc_signed_in_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = IndianGreen, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Logged in as ${profile.email.ifBlank { profile.name }} (${profile.role})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,6 +490,15 @@ fun AmcSupportPortalScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (profile.userRole == UserRole.ADMIN) {
+            item {
+                AmcCustomerAdminCard(
+                    profile = profile,
+                    onFeedback = onFeedback
+                )
             }
         }
 
@@ -576,7 +660,9 @@ fun AmcSupportPortalScreen(
                                 visitNumber = visitNum,
                                 petrolExtra = petrolExtra,
                                 monthKey = amcMonthKey(nowMs),
-                                createdAtMs = nowMs
+                                createdAtMs = nowMs,
+                                createdByEmail = profile.email,
+                                createdByUid = currentUid
                             )
                             persist(listOf(ticket) + tickets)
                             customerName = ""
