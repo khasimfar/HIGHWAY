@@ -18,6 +18,14 @@
         window.location.replace("/customer.html" + s + h);
         return;
       }
+      if (/^\/public\/amc(-portal)?(\/|$)/i.test(p)) {
+        window.location.replace("/public/amc-portal.html" + s + h);
+        return;
+      }
+      if (/^\/amc(-portal)?(\/|$)/i.test(p)) {
+        window.location.replace("/amc-portal.html" + s + h);
+        return;
+      }
       var base = document.createElement("base");
       base.href = /^\/public(\/|$)/i.test(p) ? "/public/" : "/";
       document.head.appendChild(base);

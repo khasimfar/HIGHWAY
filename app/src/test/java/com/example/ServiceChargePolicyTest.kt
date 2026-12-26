@@ -43,26 +43,47 @@ class ServiceChargePolicyTest {
     )
 
     @Test
-    fun `cctv within 35km of medak charges 300 minimum and no extra petrol`() {
-        // ~15 km north of Medak (18.0453, 78.2608)
+    fun `cctv within 10km of medak charges 300 minimum and no extra petrol`() {
+        // ~5 km north of Medak (18.0453, 78.2608)
         val est = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.CCTV_CAMERA_PROBLEM.label,
-            latitude = 18.1800,
+            latitude = 18.0900,
             longitude = 78.2608
         )
         assertTrue(est.isCctvService)
         assertFalse(est.isInternetService)
         assertEquals(300, est.baseVisitingChargeInr)
-        assertTrue(est.distanceFromMedakKm in 10.0..20.0)
+        assertEquals("Medak", est.nearestHubName)
+        assertTrue(est.distanceFromMedakKm in 3.0..8.0)
         assertTrue(est.withinFreeRadius)
         assertFalse(est.petrolChargeApplicable)
         assertEquals(0.0, est.extraDistanceKm, 0.01)
         assertTrue(est.chargeLabel.contains("₹300"))
-        assertTrue(est.serviceAreaLabel.contains("Within 35 km"))
+        assertTrue(est.serviceAreaLabel.contains("Within 10 km"))
+        assertTrue(est.serviceAreaLabel.contains("Medak"))
+        assertFalse(est.serviceAreaLabel.contains("35 km"))
     }
 
     @Test
-    fun `internet service within 35km charges 0 rupees visiting charge`() {
+    fun `cctv within 10km of chegunta charges 300 minimum and no extra petrol`() {
+        // ~4.3 km north of Chegunta (17.9713, 78.4618)
+        val est = ServiceChargePolicy.estimateForTicket(
+            category = CustomerServiceCategory.CCTV_CAMERA_PROBLEM.label,
+            latitude = 18.0100,
+            longitude = 78.4618
+        )
+        assertTrue(est.isCctvService)
+        assertEquals(300, est.baseVisitingChargeInr)
+        assertEquals("Chegunta", est.nearestHubName)
+        assertTrue(est.distanceFromCheguntaKm in 3.0..8.0)
+        assertTrue(est.withinFreeRadius)
+        assertFalse(est.petrolChargeApplicable)
+        assertTrue(est.serviceAreaLabel.contains("Chegunta"))
+        assertTrue(est.serviceAreaLabel.contains("Within 10 km"))
+    }
+
+    @Test
+    fun `internet service within 10km charges 0 rupees visiting charge`() {
         val est = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.INTERNET_NOT_WORKING.label,
             latitude = 18.0500,
@@ -78,20 +99,20 @@ class ServiceChargePolicyTest {
     }
 
     @Test
-    fun `beyond 35km from medak enables petrol charges for both cctv repair and internet`() {
-        // Hyderabad center (~75 km south of Medak)
+    fun `beyond 10km from medak and chegunta enables petrol charges for both cctv repair and internet`() {
+        // ~15 km north of Medak (outside both 10 km hubs)
         val cctvFar = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.CAMERAS_PROBLEM.label,
-            latitude = 17.3850,
-            longitude = 78.4867
+            latitude = 18.1800,
+            longitude = 78.2608
         )
         assertEquals(300, cctvFar.baseVisitingChargeInr)
-        assertTrue(cctvFar.distanceFromMedakKm > 35.0)
+        assertTrue(cctvFar.nearestHubDistanceKm > 10.0)
         assertFalse(cctvFar.withinFreeRadius)
         assertTrue(cctvFar.petrolChargeApplicable)
-        assertTrue(cctvFar.extraDistanceKm > 30.0)
+        assertTrue(cctvFar.extraDistanceKm > 4.0)
         assertTrue(cctvFar.chargeLabel.contains("Petrol"))
-        assertTrue(cctvFar.serviceAreaLabel.contains("petrol charges applicable", ignoreCase = true))
+        assertTrue(cctvFar.serviceAreaLabel.contains("beyond 10 km", ignoreCase = true))
 
         val internetFar = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.INTERNET_PROBLEM.label,
@@ -105,7 +126,7 @@ class ServiceChargePolicyTest {
     }
 
     @Test
-    fun `new cctv installation has 0 charges and no petrol charge even beyond 35km`() {
+    fun `new cctv installation has 0 charges and no petrol charge even beyond 10km`() {
         val localInstall = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.NEW_CCTV_INSTALLATION.label,
             latitude = 18.0453,
@@ -133,7 +154,7 @@ class ServiceChargePolicyTest {
     }
 
     @Test
-    fun `site visit and maintenance charges 300 minimum with conditions and petrol beyond 35km`() {
+    fun `site visit and maintenance charges 300 minimum with conditions and petrol beyond 10km`() {
         val localVisit = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.SITE_VISIT_MAINTENANCE.label,
             latitude = 18.0453,
@@ -147,7 +168,8 @@ class ServiceChargePolicyTest {
         assertTrue(localVisit.chargeLabel.contains("₹300"))
         assertTrue(localVisit.chargeLabel.contains("Site Visit & Maintenance"))
         assertTrue(localVisit.conditions.any { it.contains("Site Visit, Maintenance & Cameras/CCTV") })
-        assertTrue(localVisit.conditions.any { it.contains("35 km") })
+        assertTrue(localVisit.conditions.any { it.contains("10 km from Medak") && it.contains("10 km from Chegunta") })
+        assertFalse(localVisit.conditions.any { it.contains("35 km") })
 
         val farFiberMaint = ServiceChargePolicy.estimateForTicket(
             category = CustomerServiceCategory.FIBER_MAINTENANCE.label,

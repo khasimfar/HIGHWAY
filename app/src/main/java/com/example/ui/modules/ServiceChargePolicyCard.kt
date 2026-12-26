@@ -74,8 +74,8 @@ internal fun ServiceChargePolicyCard(
             estimate.isNewCctvInstallation -> "NEW CCTV INSTALLATION • NO CHARGES"
             estimate.freeServiceApplied -> "1-YR NEW INSTALL • FUEL CHARGES APPLY"
             estimate.petrolChargeApplicable -> "+ PETROL / FUEL CHARGES APPLICABLE"
-            estimate.isCctvService -> "CAMERAS / CCTV SERVICE • MEDAK 35 KM RADIUS"
-            estimate.isSiteVisitOrMaintenance -> "SITE VISIT & MAINTENANCE • MEDAK 35 KM RADIUS"
+            estimate.isCctvService -> "CAMERAS / CCTV SERVICE • 10 KM MEDAK & CHEGUNTA"
+            estimate.isSiteVisitOrMaintenance -> "SITE VISIT & MAINTENANCE • 10 KM MEDAK & CHEGUNTA"
             else -> "INTERNET SERVICE • FREE VISIT"
         }
         val conditionsHeading = if (estimate.conditionsTitle.isNotBlank()) {
@@ -212,7 +212,7 @@ internal fun ServiceChargePolicyCard(
                     )
                 } else {
                     Text(
-                        text = "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable.",
+                        text = "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Service range: 10 km from Medak & 10 km from Chegunta (Petrol beyond 10 km).",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = NavyBlue
@@ -327,7 +327,7 @@ internal fun ServiceChargePolicyCard(
                     ) {
                         Spacer(Modifier.width(2.dp))
                         Text(
-                            text = "Policy: New Installation customers get 5 free services in 1 year (fuel charges applicable). Outside plan: Site Visit / Maintenance / Cameras ₹300 min. • Internet ₹0 • Medak 35 km radius.",
+                            text = "Policy: New Installation customers get 5 free services in 1 year (fuel charges applicable). Outside plan: Site Visit / Maintenance / Cameras ₹300 min. • Internet ₹0 • Range: 10 km from Medak & 10 km from Chegunta.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyBlue
                         )

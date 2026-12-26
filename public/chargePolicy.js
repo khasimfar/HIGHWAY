@@ -3,7 +3,11 @@
 
 export const MEDAK_HUB_LAT = 18.0453;
 export const MEDAK_HUB_LNG = 78.2608;
-export const MEDAK_FREE_RADIUS_KM = 35.0;
+export const CHEGUNTA_HUB_LAT = 17.9713;
+export const CHEGUNTA_HUB_LNG = 78.4618;
+export const SERVICE_RANGE_RADIUS_KM = 10.0;
+export const MEDAK_FREE_RADIUS_KM = SERVICE_RANGE_RADIUS_KM;
+export const CHEGUNTA_FREE_RADIUS_KM = SERVICE_RANGE_RADIUS_KM;
 export const MIN_VISITING_CHARGE_INR = 300;
 export const NEW_INSTALL_FREE_SERVICES_LIMIT = 5;
 
@@ -77,9 +81,13 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
   const lat = Number(latitude || 0);
   const lng = Number(longitude || 0);
   const hasGps = lat !== 0 || lng !== 0;
-  const distanceKm = hasGps ? calculateHaversineKm(MEDAK_HUB_LAT, MEDAK_HUB_LNG, lat, lng) : 0;
-  const beyondRadius = !isNewCctvInstall && hasGps && distanceKm > MEDAK_FREE_RADIUS_KM;
-  const extraKm = beyondRadius ? Math.round((distanceKm - MEDAK_FREE_RADIUS_KM) * 10) / 10 : 0;
+  const distanceMedakKm = hasGps ? calculateHaversineKm(MEDAK_HUB_LAT, MEDAK_HUB_LNG, lat, lng) : 0;
+  const distanceCheguntaKm = hasGps ? calculateHaversineKm(CHEGUNTA_HUB_LAT, CHEGUNTA_HUB_LNG, lat, lng) : 0;
+  const useMedak = distanceMedakKm <= distanceCheguntaKm;
+  const nearestHubName = useMedak ? "Medak" : "Chegunta";
+  const nearestDistanceKm = useMedak ? distanceMedakKm : distanceCheguntaKm;
+  const beyondRadius = !isNewCctvInstall && hasGps && nearestDistanceKm > SERVICE_RANGE_RADIUS_KM;
+  const extraKm = beyondRadius ? Math.round((nearestDistanceKm - SERVICE_RANGE_RADIUS_KM) * 10) / 10 : 0;
   const fuelApplicable = !isNewCctvInstall && (applyFreeService || beyondRadius);
   const baseCharge = isNewCctvInstall || applyFreeService ? 0 : isChargeable ? MIN_VISITING_CHARGE_INR : 0;
 
@@ -121,26 +129,26 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
   } else if (beyondRadius) {
     bigSubHeadline = "+ PETROL / FUEL CHARGES APPLICABLE";
   } else if (isCctv) {
-    bigSubHeadline = "CAMERAS / CCTV SERVICE • MEDAK 35 KM RADIUS";
+    bigSubHeadline = "CAMERAS / CCTV SERVICE • 10 KM MEDAK & CHEGUNTA";
   } else if (isSiteVisitOrMaint) {
-    bigSubHeadline = "SITE VISIT & MAINTENANCE • MEDAK 35 KM RADIUS";
+    bigSubHeadline = "SITE VISIT & MAINTENANCE • 10 KM MEDAK & CHEGUNTA";
   }
 
   let serviceAreaLabel = "";
   if (isNewCctvInstall && hasGps) {
-    serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak • No visiting or petrol charge for New CCTV Installation`;
+    serviceAreaLabel = `${nearestDistanceKm.toFixed(1)} km from ${nearestHubName} • No visiting or petrol charge for New CCTV Installation`;
   } else if (isNewCctvInstall) {
     serviceAreaLabel = "New CCTV Installation • No visiting or petrol charge applicable";
   } else if (!hasGps && applyFreeService) {
-    serviceAreaLabel = "Fuel charges applicable • Medak 35 km radius (capture GPS for distance)";
+    serviceAreaLabel = "Fuel charges applicable • 10 km from Medak & 10 km from Chegunta (capture GPS for distance)";
   } else if (!hasGps) {
-    serviceAreaLabel = "Medak 35 km radius • Capture GPS to verify petrol charge";
+    serviceAreaLabel = "10 km from Medak & 10 km from Chegunta • Capture GPS to verify petrol charge";
   } else if (beyondRadius) {
-    serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak (${extraKm.toFixed(1)} km beyond 35 km) — Fuel/petrol charges applicable`;
+    serviceAreaLabel = `${nearestDistanceKm.toFixed(1)} km from ${nearestHubName} (${extraKm.toFixed(1)} km beyond 10 km) — Fuel/petrol charges applicable`;
   } else if (applyFreeService) {
-    serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak • Fuel charges applicable (New Install free service)`;
+    serviceAreaLabel = `${nearestDistanceKm.toFixed(1)} km from ${nearestHubName} • Fuel charges applicable (New Install free service)`;
   } else {
-    serviceAreaLabel = `${distanceKm.toFixed(1)} km from Medak (Within 35 km — No extra petrol charge)`;
+    serviceAreaLabel = `${nearestDistanceKm.toFixed(1)} km from ${nearestHubName} (Within 10 km — No extra petrol charge)`;
   }
 
   const conditionsTitle = isNewCctvInstall
@@ -168,7 +176,7 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
       `New Installation customers: ${NEW_INSTALL_FREE_SERVICES_LIMIT} free services in 1 year (fuel charges applicable).`
     );
     conditions.push(
-      `Service area: Surrounding Medak ${MEDAK_FREE_RADIUS_KM} km radius. Beyond ${MEDAK_FREE_RADIUS_KM} km, petrol/fuel charges apply.`
+      `Service range: ${SERVICE_RANGE_RADIUS_KM} km from Medak and ${SERVICE_RANGE_RADIUS_KM} km from Chegunta. Beyond ${SERVICE_RANGE_RADIUS_KM} km, petrol/fuel charges apply.`
     );
     if (isChargeable) {
       conditions.push("Spare parts, hardware, cabling & extra repair work are billed separately after inspection.");
@@ -183,7 +191,10 @@ export function computeChargeEstimate(category, latitude = 0, longitude = 0, fre
     isChargeable,
     isInternet,
     hasGps,
-    distanceKm,
+    distanceKm: nearestDistanceKm,
+    distanceMedakKm,
+    distanceCheguntaKm,
+    nearestHubName,
     beyondRadius,
     extraKm,
     fuelApplicable,
@@ -269,7 +280,7 @@ export function renderChargeBanner(container, estimate, opts = {}) {
       makeNode(
         "div",
         "muted",
-        "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Beyond 35 km from Medak: Petrol Applicable."
+        "Site Visit / Maintenance / Cameras: ₹300 Min. • Internet: ₹0 • New Install: 5 Free Services / 1 Year (Fuel Applicable) • Service range: 10 km from Medak & 10 km from Chegunta (Petrol beyond 10 km)."
       )
     );
   }

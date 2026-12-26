@@ -553,6 +553,7 @@ private fun AuthenticatedWorkspace(
                 "REMINDERS" -> activeModule = AppModule.REMINDERS
                 "ATTENDANCE" -> activeModule = AppModule.ATTENDANCE
                 "SERVICE_DESK" -> activeModule = AppModule.SERVICE_DESK
+                "AMC_SUPPORT_PORTAL" -> activeModule = AppModule.AMC_SUPPORT_PORTAL
                 "TICKETS" -> activeModule = AppModule.TICKETS
                 "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
                 "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
@@ -834,6 +835,7 @@ private fun AuthenticatedWorkspace(
                                 AppModule.LOCAL_NETWORK,
                                 AppModule.REMINDERS,
                                 AppModule.SERVICE_DESK,
+                                AppModule.AMC_SUPPORT_PORTAL,
                                 AppModule.AI_DASHBOARD,
                                 AppModule.SALARY_PAYROLL,
                                 AppModule.COMPANY_OFFICES ->

@@ -287,14 +287,38 @@ object ServiceCompletionPdfExporter {
         }
         canvas.drawText("Customer Signature Photo", sigPhotoLeft + 6f, boxTop + sigBoxHeight + 14f, mutedPaint)
 
-        y = boxTop + sigBoxHeight + 34f
-        canvas.drawText(
-            "Page $pageNum • Signed & approved on Highway Eye Network.",
-            margin,
-            808f,
-            mutedPaint
-        )
-        pdf.finishPage(page)
+        y = boxTop + sigBoxHeight + 30f
+        val reportContentWidth = pageWidth - margin * 2f
+        val reportTermsHeight = DocumentTermsPolicy.measureBoxHeight(reportContentWidth)
+        if (y + reportTermsHeight <= 792f) {
+            DocumentTermsPolicy.drawOnCanvas(canvas, margin, y, reportContentWidth)
+            canvas.drawText(
+                "Page $pageNum • Signed & approved on Highway Eye Network.",
+                margin,
+                808f,
+                mutedPaint
+            )
+            pdf.finishPage(page)
+        } else {
+            canvas.drawText(
+                "Page $pageNum • Signed & approved on Highway Eye Network.",
+                margin,
+                808f,
+                mutedPaint
+            )
+            pdf.finishPage(page)
+            pageNum++
+            page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            canvas = page.canvas
+            DocumentTermsPolicy.drawOnCanvas(canvas, margin, 48f, reportContentWidth)
+            canvas.drawText(
+                "Page $pageNum • ${ticket.ticketNumber} Terms & Conditions",
+                margin,
+                808f,
+                mutedPaint
+            )
+            pdf.finishPage(page)
+        }
 
         // PAGES 2+: Before Photos & After Photos Grid
         fun drawPhotoSection(sectionTitle: String, items: List<Pair<String, String>>) {
@@ -391,6 +415,8 @@ object ServiceCompletionPdfExporter {
             add("Resolution: ${ticket.completionNotes.ifBlank { ticket.description }}")
             add("Attached Service Photos: ${photos.size}")
             photos.forEach { add(" - ${it.stage}: ${it.label} (${it.uriOrPath.takeLast(48)})") }
+            add("")
+            addAll(DocumentTermsPolicy.asPlainTextLines())
         }
         val escapedStream = buildString {
             append("BT\n/F1 11 Tf\n40 780 Td\n16 TL\n")

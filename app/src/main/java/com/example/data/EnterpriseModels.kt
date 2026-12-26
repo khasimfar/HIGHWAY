@@ -139,7 +139,7 @@ data class ServiceEstimate(
     val discount: Double = 0.0,
     val taxRatePercent: Double = 18.0,
     val grandTotal: Double = 0.0,
-    val termsAndConditions: String = "50% advance on approval, balance on work completion.",
+    val termsAndConditions: String = DocumentTermsPolicy.asPlainText(),
     val validityDate: String = "",
     val status: String = "PENDING_ADMIN_APPROVAL",
     val createdBy: String = "",

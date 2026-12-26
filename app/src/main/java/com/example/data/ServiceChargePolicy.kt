@@ -35,6 +35,9 @@ data class ServiceChargeEstimate(
     val baseVisitingChargeInr: Int,
     val hasGps: Boolean,
     val distanceFromMedakKm: Double,
+    val distanceFromCheguntaKm: Double = 0.0,
+    val nearestHubName: String = "Medak",
+    val nearestHubDistanceKm: Double = distanceFromMedakKm,
     val withinFreeRadius: Boolean,
     val extraDistanceKm: Double,
     val petrolChargeApplicable: Boolean,
@@ -51,10 +54,15 @@ data class ServiceChargeEstimate(
 )
 
 object ServiceChargePolicy {
-    // Medak Town, Telangana center coordinates
+    // Medak Town, Telangana hub coordinates
     const val MEDAK_HUB_LAT: Double = 18.0453
     const val MEDAK_HUB_LNG: Double = 78.2608
-    const val MEDAK_FREE_RADIUS_KM: Double = 35.0
+    // Chegunta, Medak district, Telangana hub coordinates
+    const val CHEGUNTA_HUB_LAT: Double = 17.9713
+    const val CHEGUNTA_HUB_LNG: Double = 78.4618
+    const val SERVICE_RANGE_RADIUS_KM: Double = 10.0
+    const val MEDAK_FREE_RADIUS_KM: Double = SERVICE_RANGE_RADIUS_KM
+    const val CHEGUNTA_FREE_RADIUS_KM: Double = SERVICE_RANGE_RADIUS_KM
     const val CCTV_MIN_VISITING_CHARGE_INR: Int = 300
     const val INTERNET_VISITING_CHARGE_INR: Int = 0
 
@@ -140,7 +148,7 @@ object ServiceChargePolicy {
         }
         list.add("Internet complaints & broadband issues: ₹0 visiting charge.")
         list.add("New Installation customers: $NEW_INSTALL_FREE_SERVICES_LIMIT free services in 1 year (fuel charges applicable).")
-        list.add("Service area: Surrounding Medak ${MEDAK_FREE_RADIUS_KM.toInt()} km radius. Beyond ${MEDAK_FREE_RADIUS_KM.toInt()} km, petrol/fuel charges apply.")
+        list.add("Service range: ${SERVICE_RANGE_RADIUS_KM.toInt()} km from Medak and ${SERVICE_RANGE_RADIUS_KM.toInt()} km from Chegunta. Beyond ${SERVICE_RANGE_RADIUS_KM.toInt()} km, petrol/fuel charges apply.")
         if (isCctv || isSiteVisitOrMaintenance) {
             list.add("Spare parts, hardware, cabling & extra repair work are billed separately after inspection.")
         }
@@ -281,9 +289,13 @@ object ServiceChargePolicy {
             else -> INTERNET_VISITING_CHARGE_INR
         }
         val hasGps = latitude != 0.0 || longitude != 0.0
-        val distanceKm = if (hasGps) calculateHaversineKm(hubLat, hubLng, latitude, longitude) else 0.0
-        val beyondRadius = !isNewCctvInstall && hasGps && distanceKm > MEDAK_FREE_RADIUS_KM
-        val extraKm = if (beyondRadius) roundOneDecimal(distanceKm - MEDAK_FREE_RADIUS_KM) else 0.0
+        val distanceMedakKm = if (hasGps) calculateHaversineKm(hubLat, hubLng, latitude, longitude) else 0.0
+        val distanceCheguntaKm = if (hasGps) calculateHaversineKm(CHEGUNTA_HUB_LAT, CHEGUNTA_HUB_LNG, latitude, longitude) else 0.0
+        val useMedak = distanceMedakKm <= distanceCheguntaKm
+        val nearestHubName = if (useMedak) "Medak" else "Chegunta"
+        val nearestDistanceKm = if (useMedak) distanceMedakKm else distanceCheguntaKm
+        val beyondRadius = !isNewCctvInstall && hasGps && nearestDistanceKm > SERVICE_RANGE_RADIUS_KM
+        val extraKm = if (beyondRadius) roundOneDecimal(nearestDistanceKm - SERVICE_RANGE_RADIUS_KM) else 0.0
         // No visiting or petrol charges on New CCTV Installation.
         val fuelApplicable = !isNewCctvInstall && (applyFreeService || beyondRadius)
 
@@ -307,30 +319,34 @@ object ServiceChargePolicy {
         val serviceAreaLabel = when {
             isNewCctvInstall && hasGps -> String.format(
                 Locale.US,
-                "%.1f km from Medak • No visiting or petrol charge for New CCTV Installation",
-                distanceKm
+                "%.1f km from %s • No visiting or petrol charge for New CCTV Installation",
+                nearestDistanceKm,
+                nearestHubName
             )
             isNewCctvInstall ->
                 "New CCTV Installation • No visiting or petrol charge applicable"
             !hasGps && applyFreeService ->
-                "Fuel charges applicable • Medak 35 km radius (capture GPS for distance)"
+                "Fuel charges applicable • 10 km from Medak & 10 km from Chegunta (capture GPS for distance)"
             !hasGps ->
-                "Medak 35 km radius • Capture GPS to verify petrol charge"
+                "10 km from Medak & 10 km from Chegunta • Capture GPS to verify petrol charge"
             beyondRadius -> String.format(
                 Locale.US,
-                "%.1f km from Medak (%.1f km beyond 35 km) — Fuel/petrol charges applicable",
-                distanceKm,
+                "%.1f km from %s (%.1f km beyond 10 km) — Fuel/petrol charges applicable",
+                nearestDistanceKm,
+                nearestHubName,
                 extraKm
             )
             applyFreeService -> String.format(
                 Locale.US,
-                "%.1f km from Medak • Fuel charges applicable (New Install free service)",
-                distanceKm
+                "%.1f km from %s • Fuel charges applicable (New Install free service)",
+                nearestDistanceKm,
+                nearestHubName
             )
             else -> String.format(
                 Locale.US,
-                "%.1f km from Medak (Within 35 km — No extra petrol charge)",
-                distanceKm
+                "%.1f km from %s (Within 10 km — No extra petrol charge)",
+                nearestDistanceKm,
+                nearestHubName
             )
         }
 
@@ -366,7 +382,10 @@ object ServiceChargePolicy {
             isInternetService = isInternet,
             baseVisitingChargeInr = baseCharge,
             hasGps = hasGps,
-            distanceFromMedakKm = distanceKm,
+            distanceFromMedakKm = distanceMedakKm,
+            distanceFromCheguntaKm = distanceCheguntaKm,
+            nearestHubName = nearestHubName,
+            nearestHubDistanceKm = nearestDistanceKm,
             withinFreeRadius = !beyondRadius,
             extraDistanceKm = extraKm,
             petrolChargeApplicable = fuelApplicable,

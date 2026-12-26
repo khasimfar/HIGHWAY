@@ -463,6 +463,9 @@ fun SmartModuleRouter(
             onSaveOfficeConfig = smartViewModel::saveOfficeConfig,
             onFeedback = onFeedback
         )
+        AppModule.AMC_SUPPORT_PORTAL -> AmcSupportPortalScreen(
+            onFeedback = onFeedback
+        )
         else -> Unit
     }
 }

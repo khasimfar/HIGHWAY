@@ -37,6 +37,7 @@ private val DOMAIN_ROUTE_SHORTCUTS = listOf(
     DomainRouteShortcut("Public Ticket", "Public Ticket URL (tickets.anamnetworks.com)", DomainAppLinkRouter.PUBLIC_TICKETS_URL, "SERVICE_DESK", "tickets_public"),
     DomainRouteShortcut("Web Ticket QR", "Customer Web Ticket QR Portal", DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL, "CUSTOMER_QR_PORTAL", "customer_web_ticket"),
     DomainRouteShortcut("Status Check QR", "Customer Ticket Status Check QR", DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL, "CUSTOMER_QR_PORTAL", "ticket_status_qr"),
+    DomainRouteShortcut("AMC Portal", "CCTV & Networking AMC Portal (4 Free Visits/Mo)", DomainAppLinkRouter.AMC_PORTAL_URL, "AMC_SUPPORT_PORTAL", "amc_portal"),
     DomainRouteShortcut("APK Portal", "APK & Web Portal", "https://tickets.anamnetworks.com/apk", "DOMAIN_APK_ACCESS", "apk"),
     DomainRouteShortcut("Home", "Main Domain Home", "https://tickets.anamnetworks.com", "SERVICE_DESK", "home"),
     DomainRouteShortcut("Barcode", "Barcode & Employee Material", "https://tickets.anamnetworks.com/barcode", "BARCODE_MATERIALS", "barcode"),
@@ -377,6 +378,17 @@ fun DomainAccessScreen(
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${shortcut.url}")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val msg = "HIGHWAY EYE NETWORK — ${shortcut.title}\nOpen Link: ${shortcut.url}"
+                                        launchWhatsAppUrl(context, buildWhatsAppShareUrl("917300100108", msg), onFeedback)
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("wa_share_route_${shortcut.chipTag}")
+                                ) {
+                                    Icon(Icons.Default.Forum, contentDescription = "Share ${shortcut.title} on WhatsApp", tint = IndianGreen)
                                 }
                                 TextButton(
                                     onClick = {

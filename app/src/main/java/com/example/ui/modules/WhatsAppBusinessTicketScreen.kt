@@ -316,6 +316,67 @@ fun WhatsAppBusinessTicketScreen(
         }
 
         item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wa_web_tickets_access_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Web Tickets Access via WhatsApp",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Share or open live web ticket portals directly inside WhatsApp.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val targetWaPhone = businessPhoneInput.ifBlank { resolvedBusinessPhone }.ifBlank { "917300100108" }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val msg = "HIGHWAY EYE NETWORK — Raise a Web Service Ticket\nOpen Portal: ${DomainAppLinkRouter.CUSTOMER_WEB_TICKET_URL}"
+                                launchWhatsAppUrl(context, buildWhatsAppShareUrl(targetWaPhone, msg), onFeedback)
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("wa_share_raise_web_ticket_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Raise Web Ticket")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val msg = "HIGHWAY EYE NETWORK — Check Your Ticket Status\nOpen Portal: ${DomainAppLinkRouter.CUSTOMER_TICKET_STATUS_QR_URL}"
+                                launchWhatsAppUrl(context, buildWhatsAppShareUrl(targetWaPhone, msg), onFeedback)
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("wa_share_status_web_ticket_btn")
+                        ) {
+                            Text("Status Check")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val msg = "HIGHWAY EYE NETWORK — CCTV & Networking AMC Portal (4 Free Visits/Mo)\nOpen Portal: ${DomainAppLinkRouter.AMC_PORTAL_URL}"
+                                launchWhatsAppUrl(context, buildWhatsAppShareUrl(targetWaPhone, msg), onFeedback)
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("wa_share_amc_portal_btn")
+                        ) {
+                            Text("AMC Portal")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

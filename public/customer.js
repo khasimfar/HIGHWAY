@@ -512,6 +512,18 @@ function renderMyTickets() {
       el("span", `pill ${priorityPillClass(prioRaw)}`, prioRaw === "NORMAL" ? "MEDIUM" : prioRaw),
       el("span", `pill ${statusPillClass(t.status)}`, t.status)
     );
+    const waStatusUrl = `https://tickets.anamnetworks.com/customer.html?view=status&tid=${encodeURIComponent(t.ticketId)}`;
+    const waSummary =
+      `HIGHWAY EYE NETWORK — Ticket ${t.ticketId}\n` +
+      `Status: ${t.status}\n` +
+      `Category: ${t.category}\n` +
+      `Check Status: ${waStatusUrl}`;
+    const waBtn = el("a", "btn btn-green", "WhatsApp");
+    waBtn.href = `https://wa.me/917300100108?text=${encodeURIComponent(waSummary)}`;
+    waBtn.target = "_blank";
+    waBtn.rel = "noopener noreferrer";
+    right.append(waBtn);
+
     const viewBtn = el("button", "btn btn-outline", "Status & QR");
     viewBtn.type = "button";
     viewBtn.addEventListener("click", () => openTicketDetailModal(t));

@@ -38,6 +38,8 @@
         <div class="hero-actions">
           <a id="downloadApkBtn" class="btn btn-primary" href="./apk/highway-eye.apk" download>Download Android APK</a>
           <a class="btn btn-green" href="highwayeye://app">Open Installed APK</a>
+          <a class="btn btn-saffron" href="./amc-portal.html">AMC Support Portal</a>
+          <a class="btn btn-green" target="_blank" rel="noopener noreferrer" href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20Web%20Tickets%20Portal%0ARaise%20Ticket%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Fcustomer.html%3Fview%3Draise%0ACheck%20Status%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Fcustomer.html%3Fview%3Dstatus%0AAMC%20Portal%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html">Web Tickets via WhatsApp</a>
           <button id="copyPortalUrlBtn" class="btn btn-outline" type="button">Copy Domain URL</button>
         </div>
         <div id="apkStatusNotice" class="apk-notice muted">Checking APK bundle status on domain...</div>
@@ -47,6 +49,7 @@
           <option value="https://tickets.anamnetworks.com">Public Tickets URL (tickets.anamnetworks.com)</option>
           <option value="https://tickets.anamnetworks.com/customer.html?view=raise">Customer Web Ticket QR (/customer.html?view=raise)</option>
           <option value="https://tickets.anamnetworks.com/customer.html?view=status">Ticket Status Check QR (/customer.html?view=status)</option>
+          <option value="https://tickets.anamnetworks.com/amc-portal.html">CCTV &amp; Networking AMC Portal (/amc-portal.html)</option>
           <option value="https://tickets.anamnetworks.com/apk">APK &amp; Portal (/apk)</option>
           <option value="https://tickets.anamnetworks.com/barcode">Barcode &amp; Material (/barcode)</option>
           <option value="https://tickets.anamnetworks.com/bill">Barcode GST Billing (/bill)</option>
@@ -91,6 +94,7 @@
         <p class="muted">Links hosted on your domain open directly inside the installed Android APK or route inside this web portal:</p>
         <div class="link-grid">
           <a class="route-pill" href="https://tickets.anamnetworks.com"><code>https://tickets.anamnetworks.com</code> — Public Ticket Portal</a>
+          <a class="route-pill" href="./amc-portal.html"><code>/amc-portal.html</code> — CCTV &amp; Networking AMC Portal (4 Free Visits/Mo)</a>
           <button class="route-pill" data-nav="stock" type="button"><code>/stock</code> — Stock Management &amp; Daily Report</button>
           <button class="route-pill" data-nav="barcode" type="button"><code>/barcode</code> — Barcode &amp; Employee Material</button>
           <button class="route-pill" data-nav="billing" type="button"><code>/bill</code> — Barcode GST Billing</button>
@@ -191,6 +195,16 @@
             <p class="muted">Public URL: <code>https://tickets.anamnetworks.com</code> • Syncs live with Highway Eye Android App</p>
           </div>
           <span id="ticketsCountPill" class="pill">0 tickets</span>
+        </div>
+        <div class="portal-subcard" style="margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <strong>Access Web Tickets by WhatsApp</strong>
+            <div class="muted" style="font-size:13px;">Open or share Raise Ticket, Status Check, and AMC links directly in WhatsApp (7300100108).</div>
+          </div>
+          <div class="form-actions" style="margin:0;">
+            <a class="btn btn-green" target="_blank" rel="noopener noreferrer" href="https://wa.me/917300100108?text=Hi%20Highway%20Eye%20Network%2C%20I%20want%20to%20raise%20a%20Web%20Service%20Ticket.%0APortal%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Fcustomer.html%3Fview%3Draise">Raise via WhatsApp</a>
+            <a class="btn btn-outline" target="_blank" rel="noopener noreferrer" href="https://wa.me/917300100108?text=Hi%20Highway%20Eye%20Network%2C%20please%20share%20my%20Web%20Ticket%20Status.%0ACheck%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Fcustomer.html%3Fview%3Dstatus">Status via WhatsApp</a>
+          </div>
         </div>
         <form id="newTicketForm" class="support-form">
           <div class="highlighted-options-wrap">
@@ -332,6 +346,7 @@
             <option value="NON_GST_INVOICE">Non-GST Bill (Stock Out)</option>
             <option value="RETAIL_INVOICE">Retail Bill (Stock Out)</option>
             <option value="INSTALLATION_INVOICE">Installation Invoice (Stock Out)</option>
+            <option value="ESTIMATE_QUOTATION">Estimate / Quotation (No Stock Impact)</option>
             <option value="EQUIPMENT_SALE">Equipment Sale (Stock Out)</option>
             <option value="PURCHASE_INVOICE">Purchase Bill (Stock In)</option>
             <option value="CREDIT_NOTE">Sales Return / Credit Note (Stock In)</option>
@@ -358,6 +373,56 @@
           <span id="invoicesCountPill" class="pill">0 bills</span>
         </div>
         <div id="invoicesList" class="stack-list"></div>
+      </div>
+
+      <div id="billingTermsCard" class="card terms-doc-card">
+        <div class="terms-doc-eyebrow">GENERAL TERMS &amp; CONDITIONS – APPLICABLE TO ALL DOCUMENTS</div>
+        <div class="terms-doc-brand">HIGHWAY EYE NETWORK • CCTV INSTALLATION – TERMS &amp; CONDITIONS</div>
+        <div class="tricolour-bar" style="margin:8px 0 12px;border-radius:4px;"></div>
+        <div class="terms-doc-grid">
+          <div class="terms-doc-col">
+            <div class="terms-doc-section">
+              <strong>1. Free Service Visits</strong>
+              <ul>
+                <li>Four (4) service visits are FREE after new CCTV installation.</li>
+                <li>After four free visits, additional service visits will be chargeable.</li>
+              </ul>
+            </div>
+            <div class="terms-doc-section">
+              <strong>2. Product Warranty</strong>
+              <ul>
+                <li>Eligible CCTV equipment carries a 1-year warranty, subject to manufacturer terms and conditions.</li>
+              </ul>
+            </div>
+            <div class="terms-doc-section">
+              <strong>3. Cable &amp; Wire Warranty Exclusion</strong>
+              <ul>
+                <li>No warranty or guarantee for CCTV cables and wires.</li>
+                <li>Cable damage due to monkey bites, rat bites, or other animal bites is not covered.</li>
+                <li>Cable cuts and physical damage are not covered.</li>
+              </ul>
+            </div>
+          </div>
+          <div class="terms-doc-col">
+            <div class="terms-doc-section">
+              <strong>4. Burnt Equipment – No Warranty</strong>
+              <ul>
+                <li>No warranty or guarantee for burnt DVR, NVR, power adapters, or PoE switches.</li>
+                <li>Damage caused by voltage fluctuations, power surges, short circuits, or electrical faults is not covered under our service warranty.</li>
+                <li>Repair or replacement of burnt equipment will be chargeable to the customer.</li>
+              </ul>
+            </div>
+            <div class="terms-doc-section">
+              <strong>5. Additional Service Charges</strong>
+              <ul>
+                <li>After four free service visits, all additional visits and services will be chargeable.</li>
+                <li>Replacement of damaged cables, wires, and equipment will be chargeable.</li>
+              </ul>
+            </div>
+            <p class="terms-doc-note">Note: All eligible equipment warranties are subject to the manufacturer's warranty policy.</p>
+          </div>
+        </div>
+        <div class="terms-doc-footer">HIGHWAY EYE NETWORK — Thank You for Choosing Our Services!</div>
       </div>
     </section>
   </main>

@@ -424,6 +424,23 @@ object BarcodeToolkit {
                     y,
                     headerPaint
                 )
+                val contentWidth = pageWidth - margin * 2f
+                val termsHeight = DocumentTermsPolicy.measureBoxHeight(contentWidth)
+                val isEstimateOrQuotation = docType == GstDocumentType.ESTIMATE_QUOTATION
+
+                if (isEstimateOrQuotation) {
+                    y += 14f
+                    if (y + termsHeight > 792f) {
+                        canvas.drawText("Page $pageNum • ${doc.docNumber}", margin, 810f, mutedPaint)
+                        pdfDoc.finishPage(page)
+                        pageNum++
+                        page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                        canvas = page.canvas
+                        y = 44f
+                    }
+                    y = DocumentTermsPolicy.drawOnCanvas(canvas, margin, y, contentWidth) + 14f
+                }
+
                 val effectiveUpiId = UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
                 val upiPayAmount = if (doc.balanceDue > 0.0) doc.balanceDue else doc.grandTotal
                 val upiPayload = UpiPaymentHelper.buildUpiUri(
@@ -457,6 +474,8 @@ object BarcodeToolkit {
                     page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                     canvas = page.canvas
                     y = 48f
+                } else {
+                    y += 12f
                 }
 
                 val qrTopY = y
@@ -475,6 +494,19 @@ object BarcodeToolkit {
                 if (qrBmp != null) {
                     val dst = RectF(pageWidth - margin - 102f, qrTopY - 8f, pageWidth - margin, qrTopY + 94f)
                     canvas.drawBitmap(qrBmp, null, dst, null)
+                }
+
+                if (!isEstimateOrQuotation) {
+                    y = maxOf(y + 10f, qrTopY + 102f)
+                    if (y + termsHeight > 792f) {
+                        canvas.drawText("Page $pageNum • ${doc.docNumber}", margin, 810f, mutedPaint)
+                        pdfDoc.finishPage(page)
+                        pageNum++
+                        page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                        canvas = page.canvas
+                        y = 44f
+                    }
+                    DocumentTermsPolicy.drawOnCanvas(canvas, margin, y, contentWidth)
                 }
 
                 canvas.drawText(
@@ -498,6 +530,8 @@ object BarcodeToolkit {
                     lineItems.forEachIndexed { i, it ->
                         add(" ${i + 1}. ${it.name} [BC:${it.barcode.ifBlank { it.sku }}] x${trimQty(it.qty)} @ $sym${fmt2(it.rate)} = $sym${fmt2(it.lineTotal)}")
                     }
+                    add("")
+                    addAll(DocumentTermsPolicy.asPlainTextLines())
                 }
                 FileOutputStream(file).use { it.write(buildFallbackPdfBytes(doc.docNumber, lines)) }
             }
