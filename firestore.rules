@@ -193,78 +193,26 @@ service cloud.firestore {
     }
 
     function hasValidServiceTicketOptionalFields(data) {
-      return (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150)) &&
-             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 150)) &&
+      return (!('customerEmail' in data) || data.customerEmail is string) &&
+             (!('senderEmail' in data) || data.senderEmail is string) &&
              (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 5)) &&
              (!('dailyWorkPhotoUris' in data) || (data.dailyWorkPhotoUris is list && data.dailyWorkPhotoUris.size() <= 30)) &&
              (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
              (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
-             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
+             (!('adminApprovalStatus' in data) || data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED']) &&
              (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
-             (!('sourceChannel' in data) || (data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL'])) &&
-             (!('preferredSlot' in data) || (data.preferredSlot is string && data.preferredSlot.size() <= 80)) &&
-             (!('assignedTechnicianId' in data) || (data.assignedTechnicianId is string && data.assignedTechnicianId.size() <= 128)) &&
-             (!('assignedAt' in data) || (data.assignedAt is string && data.assignedAt.size() <= 40)) &&
-             (!('scheduledStart' in data) || (data.scheduledStart is string && data.scheduledStart.size() <= 40)) &&
-             (!('scheduledEnd' in data) || (data.scheduledEnd is string && data.scheduledEnd.size() <= 40)) &&
-             (!('actualCheckInAt' in data) || (data.actualCheckInAt is string && data.actualCheckInAt.size() <= 40)) &&
-             (!('assignmentHistory' in data) || (data.assignmentHistory is list && data.assignmentHistory.size() <= 50)) &&
-             (!('rescheduleHistory' in data) || (data.rescheduleHistory is list && data.rescheduleHistory.size() <= 50)) &&
-             (!('baseVisitingChargeInr' in data) || (data.baseVisitingChargeInr is int && data.baseVisitingChargeInr >= 0 && data.baseVisitingChargeInr <= 100000)) &&
-             (!('distanceFromMedakKm' in data) || (data.distanceFromMedakKm is number && data.distanceFromMedakKm >= 0 && data.distanceFromMedakKm <= 5000)) &&
-             (!('extraDistanceKm' in data) || (data.extraDistanceKm is number && data.extraDistanceKm >= 0 && data.extraDistanceKm <= 5000)) &&
-             (!('petrolChargeApplicable' in data) || data.petrolChargeApplicable is bool) &&
-             (!('freeServiceApplied' in data) || data.freeServiceApplied is bool) &&
-             (!('freeServiceNumber' in data) || (data.freeServiceNumber is int && data.freeServiceNumber >= 0 && data.freeServiceNumber <= 5)) &&
-             (!('freeServicesRemainingAfter' in data) || (data.freeServicesRemainingAfter is int && data.freeServicesRemainingAfter >= 0 && data.freeServicesRemainingAfter <= 5)) &&
-             (!('installationDateIso' in data) || (data.installationDateIso is string && data.installationDateIso.size() <= 40)) &&
-             (!('chargePolicySummary' in data) || (data.chargePolicySummary is string && data.chargePolicySummary.size() <= 200)) &&
-             (!('latestReplyMessage' in data) || (data.latestReplyMessage is string && data.latestReplyMessage.size() <= 500)) &&
-             (!('latestReplyByName' in data) || (data.latestReplyByName is string && data.latestReplyByName.size() <= 100)) &&
-             (!('latestReplyByRole' in data) || (data.latestReplyByRole in ['ADMIN', 'ACCOUNTS', ''])) &&
-             (!('latestReplyAt' in data) || (data.latestReplyAt is string && data.latestReplyAt.size() <= 40)) &&
-             (!('replyHistory' in data) || (data.replyHistory is list && data.replyHistory.size() <= 50));
+             (!('sourceChannel' in data) || data.sourceChannel in ['APK', 'WHATSAPP', 'WEB_PORTAL', 'RAILWIRE', 'EMAIL', 'CUSTOMER_QR_PORTAL']) &&
+             (!('latestReplyByRole' in data) || data.latestReplyByRole in ['ADMIN', 'ACCOUNTS', '']);
     }
 
     function isValidServiceTicket(data) {
-      return data.keys().hasOnly([
-               'ticketNumber', 'customerUid', 'customerId', 'customerName', 'customerMobile',
-               'customerEmail', 'serviceId', 'address', 'category', 'description', 'photoUri1', 'photoUri2', 'photoUrls',
-               'beforePhotoUri1', 'beforePhotoUri2',
-               'latitude', 'longitude', 'preferredAppointmentTime', 'preferredSlot', 'assignedStaffUid',
-               'assignedStaffName', 'assignedTechnicianId', 'assignedAt', 'scheduledStart', 'scheduledEnd',
-               'actualCheckInAt', 'assignmentHistory', 'rescheduleHistory',
-               'baseVisitingChargeInr', 'distanceFromMedakKm', 'extraDistanceKm', 'petrolChargeApplicable',
-               'freeServiceApplied', 'freeServiceNumber', 'freeServicesRemainingAfter', 'installationDateIso',
-               'chargePolicySummary',
-               'latestReplyMessage', 'latestReplyByName', 'latestReplyByRole', 'latestReplyAt', 'replyHistory',
-               'priority', 'status', 'resolutionRemarks', 'aiCallConsent', 'aiOptOut',
-               'aiConfirmationStatus', 'arrivalNotified', 'dailyWorkPhotoUris', 'dailyWorkLogs', 'dailyWorkNotes',
-               'completionNotes', 'completionPhotoUri1', 'completionPhotoUri2', 'customerSignatureData',
-               'customerSignaturePhotoUri', 'completedAtMs', 'reopenCount', 'adminApprovalStatus', 'adminApprovedBy',
-               'pdfSharedWithCustomer', 'completionPhotoUris', 'railwireTicketId',
-               'railwireSyncStatus', 'railwireLastSyncMs', 'railwireError',
-               'sourceChannel', 'whatsappSenderPhone', 'whatsappMessageId',
-               'senderEmail', 'emailSubject', 'emailMessageId',
-               'createdBy', 'createdAt', 'updatedAt'
-             ]) &&
-             data.ticketNumber is string && data.ticketNumber.matches('^HEN-[0-9]{4}-(WA|RW|SBX|EM)?[0-9]{2,6}$') &&
-             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
-             data.customerId is string && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
-             data.customerMobile is string && data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
-             data.category in [
-               'New CCTV Installation', 'New Internet Connection', 'Site Visit & Maintenance',
-               'Cameras Problem', 'Internet Problem',
-               'Internet not working', 'Slow internet', 'Router problem',
-               'CCTV camera problem', 'CCTV installation', 'Networking problem',
-               'Fiber cable cut', 'Fiber maintenance', 'New internet connection', 'Other complaints',
-               'Internet Not Working', 'Slow Internet', 'Frequent Disconnection',
-               'Router Problem', 'Fiber Cable Damage', 'Wi-Fi Problem', 'Other'
-             ] &&
+      return data.ticketNumber is string && data.ticketNumber.matches('^HEN-[0-9]{4}-(WA|RW|SBX|EM)?[0-9]{2,6}$') &&
+             data.customerUid is string && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.address is string && data.address.size() >= 2 && data.address.size() <= 250 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
              data.description is string && data.description.size() >= 3 && data.description.size() <= 1200 &&
-             data.photoUri1 is string && data.photoUri2 is string &&
              data.latitude is number && data.longitude is number &&
-             data.preferredAppointmentTime is string &&
              data.assignedStaffUid is string && data.assignedStaffName is string &&
              data.priority in ['LOW', 'MEDIUM', 'NORMAL', 'HIGH', 'URGENT'] &&
              data.status in [
@@ -272,13 +220,11 @@ service cloud.firestore {
                'RESCHEDULED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
              data.aiCallConsent is bool && data.aiOptOut is bool &&
-             data.aiConfirmationStatus in ['PENDING', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'HUMAN_CALLBACK', 'OPTED_OUT'] &&
              data.arrivalNotified is bool &&
-             data.completionNotes is string && data.completionPhotoUri1 is string && data.completionPhotoUri2 is string &&
-             data.customerSignatureData is string &&
              data.completedAtMs is int && data.completedAtMs >= 0 &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
              data.createdBy is string && hasValidTimestampsOnCreate(data) &&
+             data.size() <= 80 &&
              hasValidServiceTicketOptionalFields(data);
     }
 
@@ -289,14 +235,15 @@ service cloud.firestore {
                'RESCHEDULED', 'COMPLETED', 'COMPLETED_PENDING_APPROVAL', 'CLOSED', 'REOPENED', 'URGENT'
              ] &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
-             (!('adminApprovalStatus' in data) || (data.adminApprovalStatus in ['PENDING', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'])) &&
-             (!('pdfSharedWithCustomer' in data) || data.pdfSharedWithCustomer is bool) &&
              hasValidServiceTicketOptionalFields(data);
     }
 
     function hasValidServiceTicketEmailAuth(data) {
-      return (!('customerEmail' in data) || data.customerEmail == '' || (isVerifiedEmail() && data.customerEmail == userEmailLower()) || isActiveStaffOrAdmin()) &&
-             (!('senderEmail' in data) || data.senderEmail == '' || (isVerifiedEmail() && data.senderEmail == userEmailLower()) || isActiveStaffOrAdmin());
+      return (data.get('customerEmail', '') == '' && data.get('senderEmail', '') == '') ||
+             (isVerifiedEmail() &&
+              (data.get('customerEmail', '') == '' || data.customerEmail == userEmailLower()) &&
+              (data.get('senderEmail', '') == '' || data.senderEmail == userEmailLower())) ||
+             isActiveStaffOrAdmin();
     }
 
     function isValidPortalPhoto(data, ticketId) {
@@ -1788,15 +1735,15 @@ service cloud.firestore {
                        incoming().createdBy == request.auth.uid &&
                        isValidServiceTicket(incoming()) &&
                        hasValidServiceTicketEmailAuth(incoming()) && (
-                         isAdmin() ||
                          (incoming().customerUid == request.auth.uid &&
                           incoming().assignedStaffUid == '' &&
                           incoming().status in ['NEW', 'AVAILABLE', 'OPEN'] &&
-                          (!('pdfSharedWithCustomer' in incoming()) || incoming().pdfSharedWithCustomer == false) &&
-                          (!('railwireTicketId' in incoming()) || incoming().railwireTicketId == '') &&
-                          (!('railwireSyncStatus' in incoming()) || incoming().railwireSyncStatus in ['NOT_CONNECTED', 'PENDING_CREATE']) &&
+                          incoming().get('pdfSharedWithCustomer', false) == false &&
+                          incoming().get('railwireTicketId', '') == '' &&
+                          incoming().get('railwireSyncStatus', 'NOT_CONNECTED') in ['NOT_CONNECTED', 'PENDING_CREATE'] &&
                           incoming().reopenCount == 0 &&
-                          incoming().completedAtMs == 0)
+                          incoming().completedAtMs == 0) ||
+                         isAdmin()
                        );
 
       allow update: if isSignedIn() &&
