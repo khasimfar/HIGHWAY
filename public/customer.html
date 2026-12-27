@@ -57,6 +57,26 @@
         </button>
       </div>
 
+      <!-- Email & Password Login / Create Account -->
+      <div id="emailPasswordAuthBox" class="portal-subcard" style="margin-bottom:12px;">
+        <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Email &amp; Password Login / Sign Up</div>
+        <div id="customerAuthErrorBox" class="hidden banner banner-error" role="alert" style="margin-bottom:8px;font-size:13px;"></div>
+        <form id="customerEmailAuthForm" style="display:flex;flex-direction:column;gap:8px;" novalidate>
+          <div>
+            <label for="customerAuthEmail">Email (Username)</label>
+            <input id="customerAuthEmail" type="email" placeholder="you@example.com" autocomplete="username" />
+          </div>
+          <div>
+            <label for="customerAuthPassword">Password</label>
+            <input id="customerAuthPassword" type="password" placeholder="Min 6 characters" autocomplete="current-password" />
+          </div>
+          <div class="form-actions" style="flex-wrap:wrap;gap:8px;">
+            <button id="customerEmailLoginBtn" class="btn btn-primary" type="submit" style="min-height:44px;flex:1;">Sign In</button>
+            <button id="customerEmailSignupBtn" class="btn btn-outline" type="button" style="min-height:44px;flex:1;">Create New Account</button>
+          </div>
+        </form>
+      </div>
+
       <div style="text-align:center;margin:8px 0;font-size:12px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Or use Mobile OTP</div>
 
       <!-- Universal Web Ticket / Ticket Status Check Mobile OTP Login (when opened without personal ?qt= token) -->
@@ -160,7 +180,7 @@
           </div>
         </div>
 
-        <form id="portalTicketForm" class="support-form">
+        <form id="portalTicketForm" class="support-form" novalidate>
           <div class="highlighted-options-wrap" id="portalHighlightedOptionsWrap">
             <div class="highlighted-options-title">Highlighted Service Options (Tap to Select)</div>
             <div id="portalHighlightedOptions" class="highlighted-options-grid">
@@ -239,16 +259,18 @@
           <div id="portalGpsBox" class="mandatory-proof-box">
             <div class="section-head" style="margin-bottom:6px;">
               <div>
-                <label style="margin:0;">Live GPS Location (Mandatory *)</label>
-                <div id="portalGpsStatus" class="muted" style="font-size:13px;">Required: Capture live GPS coordinates so our staff can navigate to your location.</div>
+                <label style="margin:0;">Live GPS Location (Recommended)</label>
+                <div id="portalGpsStatus" class="muted" style="font-size:13px;">Optional if blocked by browser: Tap Capture GPS so our technician can navigate directly, or enter your full address above.</div>
               </div>
-              <button id="portalCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location *</button>
+              <button id="portalCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location</button>
             </div>
             <a id="portalGpsMapLink" class="hidden muted" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;">View Captured Location on Map</a>
           </div>
 
+          <div id="portalSubmitErrorBox" class="hidden banner banner-error" role="alert"></div>
+
           <div class="form-actions">
-            <button id="submitPortalTicketBtn" class="btn btn-primary" type="submit">Submit Ticket</button>
+            <button id="submitPortalTicketBtn" class="btn btn-primary" type="submit" style="min-height:48px;">Submit Ticket</button>
           </div>
         </form>
       </section>

@@ -102,8 +102,7 @@ service cloud.firestore {
              (!('tempSessionActive' in data) || data.tempSessionActive is bool) &&
              (!('tempExpiresAtMs' in data) || data.tempExpiresAtMs is int) &&
              (!('tempSessionLabel' in data) || (data.tempSessionLabel is string && data.tempSessionLabel.size() <= 60)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidStaffRegistry(data) {
@@ -122,8 +121,7 @@ service cloud.firestore {
              (!('tempSessionActive' in data) || data.tempSessionActive is bool) &&
              (!('tempExpiresAtMs' in data) || data.tempExpiresAtMs is int) &&
              (!('tempSessionLabel' in data) || (data.tempSessionLabel is string && data.tempSessionLabel.size() <= 60)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidAttendance(data) {
@@ -168,8 +166,7 @@ service cloud.firestore {
              (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128)) &&
              (!('approvedAtMs' in data) || (data.approvedAtMs is int && data.approvedAtMs >= 0)) &&
              (!('markedByUid' in data) || (data.markedByUid is string && data.markedByUid.size() <= 128)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidTicket(data) {
@@ -192,8 +189,7 @@ service cloud.firestore {
              (!('dailyWorkLogs' in data) || (data.dailyWorkLogs is list && data.dailyWorkLogs.size() <= 30)) &&
              (!('completionPhotoUris' in data) || (data.completionPhotoUris is list && data.completionPhotoUris.size() <= 10)) &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function hasValidServiceTicketOptionalFields(data) {
@@ -282,8 +278,7 @@ service cloud.firestore {
              data.customerSignatureData is string &&
              data.completedAtMs is int && data.completedAtMs >= 0 &&
              data.reopenCount is int && data.reopenCount >= 0 && data.reopenCount <= 100 &&
-             data.createdBy is string && data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             data.createdBy is string && hasValidTimestampsOnCreate(data) &&
              hasValidServiceTicketOptionalFields(data);
     }
 
@@ -330,8 +325,7 @@ service cloud.firestore {
              data.lastAction in ['SCHEDULED', 'TRIGGERED', 'SNOOZED', 'DISMISSED', 'COMPLETED'] &&
              data.lastActionAtMs is int && data.lastActionAtMs >= 0 &&
              data.note is string && data.note.size() <= 200 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidEmployeeDailyStatus(data) {
@@ -363,8 +357,7 @@ service cloud.firestore {
              (data.checkOutTimeMs == 0 || data.liveTrackingActive == false) &&
              data.homeArrivalStatus in ['PENDING', 'YES_REACHED_HOME', 'NOT_REACHED_YET'] &&
              data.homeArrivalTimeMs is int && data.homeArrivalTimeMs >= 0 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidMeetSession(data) {
@@ -379,8 +372,7 @@ service cloud.firestore {
              data.meetUrl is string && data.meetUrl.matches('^https://meet\\.google\\.com/.+$') && data.meetUrl.size() <= 200 &&
              data.status in ['RINGING', 'ACTIVE', 'COMPLETED', 'MISSED'] &&
              data.participantEmails is string && data.participantEmails.size() <= 400 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidCustomerEntry(data) {
@@ -409,8 +401,7 @@ service cloud.firestore {
              (!('qrUpdatedAtMs' in data) || (data.qrUpdatedAtMs is int && data.qrUpdatedAtMs >= 0)) &&
              (!('qrIssuedBy' in data) || (data.qrIssuedBy is string && data.qrIssuedBy.size() <= 128)) &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidTicketAssignment(data) {
@@ -423,8 +414,7 @@ service cloud.firestore {
              data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
              data.etaLabel is string && data.etaLabel.size() <= 80 &&
              data.status in ['ASSIGNED', 'EN_ROUTE', 'ARRIVED', 'COMPLETED', 'REASSIGNED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidAiCallLog(data) {
@@ -505,8 +495,7 @@ service cloud.firestore {
              data.type is string && data.type.size() >= 2 && data.type.size() <= 50 &&
              data.read is bool &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidFiberCut(data) {
@@ -524,8 +513,7 @@ service cloud.firestore {
              data.beforePhotoNote is string && data.beforePhotoNote.size() <= 200 &&
              data.afterPhotoNote is string && data.afterPhotoNote.size() <= 200 &&
              data.status in ['REPORTED', 'RESTORED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidInventory(data) {
@@ -538,8 +526,7 @@ service cloud.firestore {
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
              data.minThreshold is int && data.minThreshold >= 0 && data.minThreshold <= 100000 &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidMaterialRequest(data) {
@@ -552,8 +539,7 @@ service cloud.firestore {
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
              data.notes is string && data.notes.size() <= 300 &&
              data.status in ['PENDING', 'APPROVED', 'ISSUED', 'REJECTED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidExpense(data) {
@@ -594,8 +580,7 @@ service cloud.firestore {
              data.approvedBy is string && data.approvedBy.size() <= 128 &&
              (!('approvedAt' in data) || (data.approvedAt is timestamp && data.approvedAt <= request.time)) &&
              data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidUpiConfig(data) {
@@ -627,8 +612,7 @@ service cloud.firestore {
              data.mode in ['UPI', 'CASH', 'BANK_TRANSFER', 'CARD'] &&
              data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 80 &&
              data.status in ['PENDING', 'VERIFIED', 'FAILED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidLeave(data) {
@@ -641,8 +625,7 @@ service cloud.firestore {
              data.endDate is string && data.endDate.size() == 10 &&
              data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidAdminRecord(data) {
@@ -714,8 +697,7 @@ service cloud.firestore {
              data.mockLocationFlagged is bool &&
              data.checkInLat is number && data.checkInLng is number &&
              data.checkOutLat is number && data.checkOutLng is number &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidMapConfig(data) {
@@ -785,8 +767,7 @@ service cloud.firestore {
              data.minStockThreshold is number && data.minStockThreshold >= 0 &&
              data.allowNegativeStock is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidStockMovement(data) {
@@ -820,8 +801,7 @@ service cloud.firestore {
              (!('shopBalances' in data) || data.shopBalances is map) &&
              (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 350000)) &&
              data.updatedBy is string && data.updatedBy.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidStockTransaction(data) {
@@ -867,8 +847,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.active is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidSupplier(data) {
@@ -876,8 +855,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.active is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidStockAlert(data) {
@@ -892,8 +870,7 @@ service cloud.firestore {
              data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
              data.status in ['ACTIVE', 'ACKNOWLEDGED', 'RESOLVED'] &&
              data.triggeredByUid is string && data.triggeredByUid.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidParty(data) {
@@ -904,8 +881,7 @@ service cloud.firestore {
              data.openingBalance is number &&
              data.currentBalance is number &&
              data.creditLimit is number && data.creditLimit >= 0 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidGstDocument(data) {
@@ -935,8 +911,7 @@ service cloud.firestore {
              data.status in ['DRAFT', 'FINALIZED', 'CANCELLED'] &&
              data.sourceCategory in ['BUSINESS_SALES', 'PURCHASE', 'BROADBAND_SERVICE', 'ANP_RECHARGE'] &&
              data.createdBy is string && data.createdBy.size() >= 1 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireSubscriber(data) {
@@ -946,8 +921,7 @@ service cloud.firestore {
              data.connectionStatus in ['NEW', 'PENDING_INSTALLATION', 'ACTIVE', 'SUSPENDED', 'TERMINATED'] &&
              data.paymentStatus in ['PAID', 'DUE', 'OVERDUE'] &&
              data.syncedSource in ['MANUAL', 'CSV', 'RAILWIRE_API'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwirePlan(data) {
@@ -955,8 +929,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
              data.monthlyRental is number && data.monthlyRental >= 0 &&
              data.isRailwirePlan is bool && data.active is bool &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireTransaction(data) {
@@ -974,8 +947,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
              data.monitoringMode in ['MANUAL', 'SNMP'] &&
              data.status in ['REGISTERED', 'VERIFIED_ONLINE', 'FAULT', 'MAINTENANCE'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidNetworkFault(data) {
@@ -985,8 +957,7 @@ service cloud.firestore {
              data.affectedCustomerCount is int && data.affectedCustomerCount >= 1 &&
              data.description is string && data.description.size() >= 3 &&
              data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidOfficeConfig(data) {
@@ -999,8 +970,7 @@ service cloud.firestore {
              data.radiusMeters is number && data.radiusMeters >= 20 && data.radiusMeters <= 5000 &&
              data.active is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidSalarySetting(data) {
@@ -1014,8 +984,7 @@ service cloud.firestore {
              data.overtimeHourlyRate is number && data.overtimeHourlyRate >= 0 && data.overtimeHourlyRate <= 10000 &&
              data.paidLeaveAllowance is int && data.paidLeaveAllowance >= 0 && data.paidLeaveAllowance <= 15 &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidSalaryRecord(data) {
@@ -1038,8 +1007,7 @@ service cloud.firestore {
              data.netSalaryInr is number && data.netSalaryInr >= 0 &&
              data.status in ['CALCULATED', 'PAID'] &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidPaymentRequest(data) {
@@ -1057,8 +1025,7 @@ service cloud.firestore {
              data.paymentReference is string && data.paymentReference.size() <= 100 &&
              data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
              data.reviewedAtMs is int && data.reviewedAtMs >= 0 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidEstimate(data) {
@@ -1085,8 +1052,7 @@ service cloud.firestore {
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              data.createdByName is string && data.createdByName.size() <= 100 &&
              data.approvedBy is string && data.approvedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidInvoice(data) {
@@ -1113,8 +1079,7 @@ service cloud.firestore {
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              data.createdByName is string && data.createdByName.size() <= 100 &&
              data.approvedBy is string && data.approvedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidAuditLog(data) {
@@ -1159,8 +1124,7 @@ service cloud.firestore {
              data.lastHealthCheckMs is int && data.lastHealthCheckMs >= 0 &&
              data.lastError is string && data.lastError.size() <= 300 &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireTicketMap(data) {
@@ -1184,8 +1148,7 @@ service cloud.firestore {
              data.lastSyncedAtMs is int && data.lastSyncedAtMs >= 0 &&
              data.lastError is string && data.lastError.size() <= 300 &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireSyncQueue(data) {
@@ -1215,8 +1178,7 @@ service cloud.firestore {
              data.adminApprovedForClose is bool &&
              data.lastError is string && data.lastError.size() <= 300 &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireSyncLog(data) {
@@ -1277,8 +1239,7 @@ service cloud.firestore {
              data.transformRule is string && data.transformRule.size() <= 200 &&
              data.enabled is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidRailwireSyncConflict(data) {
@@ -1299,8 +1260,7 @@ service cloud.firestore {
              data.resolutionStatus in ['OPEN', 'RESOLVED_KEEP_INTERNAL', 'RESOLVED_ACCEPT_RAILWIRE', 'RESOLVED_MERGED'] &&
              data.notes is string && data.notes.size() <= 400 &&
              data.resolvedBy is string && data.resolvedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidWhatsAppConfig(data) {
@@ -1334,8 +1294,7 @@ service cloud.firestore {
              data.autoSendRailwireUpdates is bool &&
              data.onboardingStatus in ['AWAITING_SIGNUP', 'CODE_EXCHANGED', 'WABA_SUBSCRIBED', 'SANDBOX_ACTIVE', 'ERROR'] &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidWhatsAppOutboxJob(data) {
@@ -1366,8 +1325,7 @@ service cloud.firestore {
              data.metaMessageId is string && data.metaMessageId.size() <= 160 &&
              data.lastError is string && data.lastError.size() <= 300 &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidWhatsAppWebhookEvent(data) {
@@ -2757,8 +2715,7 @@ service cloud.firestore {
              data.autoNotifyOnTicketCreate is bool &&
              data.autoCallOnUrgentTicket is bool &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     function isValidSuperPhoneCall(data) {
@@ -2819,8 +2776,7 @@ service cloud.firestore {
              data.address is string && data.address.size() <= 200 &&
              data.active is bool &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             hasValidTimestampsOnCreate(data);
     }
 
     match /amc_customers/{loginDocId} {
@@ -2836,6 +2792,57 @@ service cloud.firestore {
                        isValidAmcCustomer(incoming()) &&
                        hasValidTimestampsOnUpdate(incoming(), existing());
       allow delete: if isAdmin() && isValidId(loginDocId);
+    }
+
+    function isValidAmcTicket(data) {
+      return data.keys().hasAll([
+               'ticketId', 'customerName', 'contactNumber', 'plan', 'category',
+               'priority', 'description', 'status', 'visitNumber', 'petrolExtra',
+               'monthKey', 'createdAtMs', 'createdByEmail', 'createdByUid',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ticketId', 'customerName', 'contactNumber', 'plan', 'category',
+               'priority', 'description', 'status', 'visitNumber', 'petrolExtra',
+               'monthKey', 'createdAtMs', 'createdByEmail', 'createdByUid',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.ticketId is string && data.ticketId.size() >= 3 && data.ticketId.size() <= 40 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.contactNumber is string && data.contactNumber.size() >= 6 && data.contactNumber.size() <= 30 &&
+             data.plan in ['Monthly Maintenance', 'Yearly AMC'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+             data.priority in ['Normal', 'Urgent', 'Critical'] &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 1500 &&
+             data.status in ['Open', 'In Progress', 'Resolved'] &&
+             data.visitNumber is int && data.visitNumber >= 1 && data.visitNumber <= 100 &&
+             data.petrolExtra is bool &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.createdAtMs is int && data.createdAtMs > 0 &&
+             data.createdByEmail is string && data.createdByEmail.size() <= 150 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             hasValidTimestampsOnCreate(data);
+    }
+
+    match /amc_tickets/{ticketDocId} {
+      allow get: if isActiveStaffOrAdmin() || (isSignedIn() && existing().createdByUid == request.auth.uid);
+      allow list: if isActiveStaffOrAdmin() || (isSignedIn() && resource.data.createdByUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(ticketDocId) &&
+                       isValidAmcTicket(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().status == 'Open' &&
+                       hasValidTimestampsOnCreate(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(ticketDocId) &&
+                       isValidAmcTicket(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       hasValidTimestampsOnUpdate(incoming(), existing()) &&
+                       (isActiveStaffOrAdmin() || (
+                         existing().createdByUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                       ));
+      allow delete: if isAdmin() && isValidId(ticketDocId);
     }
   }
 }

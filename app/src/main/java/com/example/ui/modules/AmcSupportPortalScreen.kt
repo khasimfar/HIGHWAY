@@ -26,12 +26,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.DomainAppLinkRouter
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.theme.IndianGreen
 import com.example.ui.theme.Saffron
 import com.example.ui.theme.StatusRed
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -261,7 +266,20 @@ fun AmcSupportPortalScreen(
         return
     }
 
+    val scope = rememberCoroutineScope()
+    val db = remember(context) {
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    }
+    val canViewAll = profile.userRole == UserRole.ADMIN ||
+        profile.userRole == UserRole.STAFF ||
+        profile.userRole == UserRole.ACCOUNTS
+
     var tickets by remember { mutableStateOf(loadAmcTickets(context)) }
+    var syncStatus by remember { mutableStateOf("Syncing live AMC tickets from cloud...") }
+    var syncIsError by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
     var customerName by remember { mutableStateOf("") }
     var contactNumber by remember { mutableStateOf("") }
     var selectedPlan by remember { mutableStateOf(AMC_PLANS.first()) }
@@ -273,6 +291,49 @@ fun AmcSupportPortalScreen(
     var statusFilter by remember { mutableStateOf("All") }
     var planFilter by remember { mutableStateOf("All") }
     var pendingDeleteTicket by remember { mutableStateOf<AmcServiceTicket?>(null) }
+
+    DisposableEffect(currentUid, canViewAll) {
+        val query = if (canViewAll) {
+            db.collection("amc_tickets")
+        } else {
+            db.collection("amc_tickets").whereEqualTo("createdByUid", currentUid)
+        }
+        val registration = query.addSnapshotListener { snap, err ->
+            if (err != null) {
+                syncIsError = true
+                syncStatus = "Sync error: ${err.localizedMessage ?: "Unable to load cloud tickets"}"
+                return@addSnapshotListener
+            }
+            if (snap != null) {
+                val cloudTickets = snap.documents.map { d ->
+                    val createdMs = d.getLong("createdAtMs")
+                        ?: d.getTimestamp("createdAt")?.toDate()?.time
+                        ?: System.currentTimeMillis()
+                    AmcServiceTicket(
+                        id = d.getString("ticketId").orEmpty().ifBlank { d.id },
+                        customerName = d.getString("customerName").orEmpty(),
+                        contactNumber = d.getString("contactNumber").orEmpty(),
+                        plan = d.getString("plan").orEmpty().ifBlank { "Monthly Maintenance" },
+                        category = d.getString("category").orEmpty().ifBlank { "CCTV Camera" },
+                        priority = d.getString("priority").orEmpty().ifBlank { "Normal" },
+                        description = d.getString("description").orEmpty(),
+                        status = d.getString("status").orEmpty().ifBlank { "Open" },
+                        visitNumber = (d.getLong("visitNumber") ?: 1L).toInt().coerceIn(1, 100),
+                        petrolExtra = d.getBoolean("petrolExtra") ?: false,
+                        monthKey = d.getString("monthKey").orEmpty().ifBlank { amcMonthKey(createdMs) },
+                        createdAtMs = createdMs,
+                        createdByEmail = d.getString("createdByEmail").orEmpty(),
+                        createdByUid = d.getString("createdByUid").orEmpty()
+                    )
+                }.sortedByDescending { it.createdAtMs }
+                tickets = cloudTickets
+                saveAmcTickets(context, cloudTickets)
+                syncIsError = false
+                syncStatus = "Live cloud sync active (${cloudTickets.size} ticket${if (cloudTickets.size == 1) "" else "s"}) • Web & Android"
+            }
+        }
+        onDispose { registration.remove() }
+    }
 
     val currentMonthKey = remember { amcMonthKey() }
     val currentMonthText = remember { amcMonthLabel() }
@@ -320,11 +381,6 @@ fun AmcSupportPortalScreen(
         }
     }
 
-    fun persist(next: List<AmcServiceTicket>) {
-        tickets = next
-        saveAmcTickets(context, next)
-    }
-
     pendingDeleteTicket?.let { toDelete ->
         AlertDialog(
             onDismissRequest = { pendingDeleteTicket = null },
@@ -334,9 +390,16 @@ fun AmcSupportPortalScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        persist(tickets.filterNot { it.id == toDelete.id })
                         pendingDeleteTicket = null
-                        onFeedback("Ticket ${toDelete.id} deleted.")
+                        scope.launch {
+                            runCatching {
+                                db.collection("amc_tickets").document(toDelete.id).delete().await()
+                            }.onSuccess {
+                                onFeedback("Ticket ${toDelete.id} deleted.")
+                            }.onFailure { err ->
+                                onFeedback(err.localizedMessage ?: "Only Admin can delete AMC tickets.")
+                            }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
                     modifier = Modifier.testTag("amc_confirm_delete_btn")
@@ -446,6 +509,13 @@ fun AmcSupportPortalScreen(
                             )
                         }
                     }
+
+                    Text(
+                        text = syncStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (syncIsError) StatusRed else IndianGreen,
+                        modifier = Modifier.testTag("amc_sync_status_text")
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -637,6 +707,7 @@ fun AmcSupportPortalScreen(
                     )
 
                     Button(
+                        enabled = !isSubmitting,
                         onClick = {
                             val cleanName = customerName.trim()
                             val cleanPhone = contactNumber.trim()
@@ -645,39 +716,81 @@ fun AmcSupportPortalScreen(
                                 onFeedback("Please fill in Customer Name, Contact Number, and Issue Description.")
                                 return@Button
                             }
-                            val visitNum = customerUsedThisMonth + 1
+                            if (cleanPhone.length < 6) {
+                                onFeedback("Please enter a valid contact number (at least 6 digits).")
+                                return@Button
+                            }
+                            val visitNum = (customerUsedThisMonth + 1).coerceIn(1, 100)
                             val petrolExtra = visitNum > AMC_FREE_VISITS_PER_MONTH
                             val nowMs = System.currentTimeMillis()
-                            val ticket = AmcServiceTicket(
-                                id = generateAmcTicketId(tickets),
-                                customerName = cleanName,
-                                contactNumber = cleanPhone,
-                                plan = selectedPlan,
-                                category = selectedCategory,
-                                priority = selectedPriority,
-                                description = cleanDesc,
-                                status = "Open",
-                                visitNumber = visitNum,
-                                petrolExtra = petrolExtra,
-                                monthKey = amcMonthKey(nowMs),
-                                createdAtMs = nowMs,
-                                createdByEmail = profile.email,
-                                createdByUid = currentUid
+                            val ticketId = generateAmcTicketId(tickets)
+                            val payload = hashMapOf<String, Any>(
+                                "ticketId" to ticketId,
+                                "customerName" to cleanName.take(120),
+                                "contactNumber" to cleanPhone.take(30),
+                                "plan" to selectedPlan,
+                                "category" to selectedCategory,
+                                "priority" to selectedPriority,
+                                "description" to cleanDesc.take(1500),
+                                "status" to "Open",
+                                "visitNumber" to visitNum,
+                                "petrolExtra" to petrolExtra,
+                                "monthKey" to amcMonthKey(nowMs),
+                                "createdAtMs" to nowMs,
+                                "createdByEmail" to profile.email.take(150),
+                                "createdByUid" to currentUid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
-                            persist(listOf(ticket) + tickets)
-                            customerName = ""
-                            contactNumber = ""
-                            description = ""
-                            onFeedback(
-                                if (petrolExtra) "Ticket ${ticket.id} raised — Extra Visit #$visitNum (Petrol charges applicable)."
-                                else "Ticket ${ticket.id} raised — Free Visit $visitNum/$AMC_FREE_VISITS_PER_MONTH."
-                            )
+                            isSubmitting = true
+                            scope.launch {
+                                runCatching {
+                                    db.collection("amc_tickets").document(ticketId).set(payload).await()
+                                    val adminNotif = hashMapOf<String, Any>(
+                                        "targetUid" to "ADMIN_BROADCAST",
+                                        "targetRole" to "ADMIN",
+                                        "ticketId" to ticketId,
+                                        "ticketNumber" to ticketId,
+                                        "title" to "New AMC Ticket ($ticketId)".take(120),
+                                        "message" to "$cleanName ($cleanPhone) • $selectedPlan • $selectedCategory • Visit #$visitNum${if (petrolExtra) " (Petrol Extra)" else ""}".take(500),
+                                        "type" to "TICKET_NEW",
+                                        "read" to false,
+                                        "createdBy" to currentUid,
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                    val staffNotif = hashMapOf<String, Any>(
+                                        "targetUid" to "STAFF_BROADCAST",
+                                        "targetRole" to "STAFF",
+                                        "ticketId" to ticketId,
+                                        "ticketNumber" to ticketId,
+                                        "title" to "AMC Visit $ticketId ($selectedCategory)".take(120),
+                                        "message" to "$cleanName ($cleanPhone) • $cleanDesc".take(500),
+                                        "type" to "TICKET_AVAILABLE",
+                                        "read" to false,
+                                        "createdBy" to currentUid,
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                    runCatching { db.collection("customer_notifications").add(adminNotif).await() }
+                                    runCatching { db.collection("customer_notifications").add(staffNotif).await() }
+                                }.onSuccess {
+                                    description = ""
+                                    onFeedback(
+                                        if (petrolExtra) "Ticket $ticketId saved & synced — Extra Visit #$visitNum (Petrol charges applicable)."
+                                        else "Ticket $ticketId saved & synced — Free Visit $visitNum/$AMC_FREE_VISITS_PER_MONTH."
+                                    )
+                                }.onFailure { err ->
+                                    onFeedback(err.localizedMessage ?: "Could not submit AMC ticket. Please retry.")
+                                }
+                                isSubmitting = false
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("amc_submit_ticket_btn")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Submit Service Ticket")
+                        Text(if (isSubmitting) "Submitting..." else "Submit Service Ticket")
                     }
                 }
             }
@@ -787,9 +900,23 @@ fun AmcSupportPortalScreen(
             items(filteredTickets, key = { it.id }) { ticket ->
                 AmcTicketCard(
                     ticket = ticket,
+                    canDelete = profile.userRole == UserRole.ADMIN,
                     onUpdateStatus = { newStatus ->
-                        persist(tickets.map { if (it.id == ticket.id) it.copy(status = newStatus) else it })
-                        onFeedback("Ticket ${ticket.id} marked as $newStatus.")
+                        scope.launch {
+                            runCatching {
+                                db.collection("amc_tickets").document(ticket.id)
+                                    .update(
+                                        mapOf(
+                                            "status" to newStatus,
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    ).await()
+                            }.onSuccess {
+                                onFeedback("Ticket ${ticket.id} marked as $newStatus.")
+                            }.onFailure { err ->
+                                onFeedback(err.localizedMessage ?: "Could not update ticket status.")
+                            }
+                        }
                     },
                     onCopyWhatsApp = {
                         clipboard.setText(AnnotatedString(buildAmcWhatsAppSummary(ticket)))
@@ -891,6 +1018,7 @@ private fun AmcDropdownField(
 @Composable
 private fun AmcTicketCard(
     ticket: AmcServiceTicket,
+    canDelete: Boolean,
     onUpdateStatus: (String) -> Unit,
     onCopyWhatsApp: () -> Unit,
     onSendWhatsApp: () -> Unit,
@@ -986,11 +1114,13 @@ private fun AmcTicketCard(
                     Spacer(Modifier.width(4.dp))
                     Text("Copy Summary")
                 }
-                TextButton(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(contentColor = StatusRed)
-                ) {
-                    Text("Delete")
+                if (canDelete) {
+                    TextButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = StatusRed)
+                    ) {
+                        Text("Delete")
+                    }
                 }
             }
         }

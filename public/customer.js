@@ -7,6 +7,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   RecaptchaVerifier,
   signInWithPhoneNumber,
   signOut,
@@ -429,11 +431,11 @@ function updatePortalGpsUi() {
   const btn = $("portalCaptureGpsBtn");
   const ready = state.gpsCaptured && (state.latitude !== 0 || state.longitude !== 0);
   if (box) box.classList.toggle("ready", ready);
-  if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location *";
+  if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location";
   if (statusEl) {
     statusEl.textContent = ready
       ? `Live GPS Locked: ${state.latitude.toFixed(6)}, ${state.longitude.toFixed(6)}`
-      : "Required: Capture live GPS coordinates so our staff can navigate to your location.";
+      : "Optional if blocked by browser: Tap Capture GPS so our technician can navigate directly, or enter your full address above.";
   }
   if (mapLink) {
     if (ready) {
@@ -475,7 +477,38 @@ function capturePortalGpsLocation() {
   );
 }
 
+function mapAuthErrorMessage(err) {
+  const code = err?.code || "";
+  const messages = {
+    "auth/operation-not-allowed": "This sign-in method is disabled in Firebase Console. Go to Build -> Authentication -> Sign-in method -> Enable Email/Password & Google -> Save.",
+    "auth/configuration-not-found": "Authentication is not configured yet in Firebase Console. Go to Build -> Authentication -> Get started.",
+    "auth/invalid-credential": "Invalid email or password. Please check your credentials and try again.",
+    "auth/wrong-password": "Incorrect password. Please try again.",
+    "auth/user-not-found": "No account found for this email. Tap Create New Account first.",
+    "auth/email-already-in-use": "An account with this email already exists. Tap Sign In instead.",
+    "auth/weak-password": "Password must be at least 6 characters long.",
+    "auth/invalid-email": "Please enter a valid email address.",
+    "auth/too-many-requests": "Too many failed attempts. Please wait a minute and try again.",
+    "auth/popup-blocked": "Popup was blocked by your browser. Please allow popups for this site and try again.",
+    "auth/unauthorized-domain": "This domain is not yet authorized in Firebase Authentication -> Settings -> Authorized domains."
+  };
+  return messages[code] || err?.message || "Authentication failed. Please try again.";
+}
+
+function setCustomerAuthError(msg = "") {
+  const box = $("customerAuthErrorBox");
+  if (!box) return;
+  if (!msg) {
+    box.textContent = "";
+    box.classList.add("hidden");
+  } else {
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
+}
+
 async function handleGmailSignIn() {
+  setCustomerAuthError("");
   const btn = $("customerGoogleSignInBtn");
   const label = btn?.querySelector("span");
   if (btn) btn.disabled = true;
@@ -484,18 +517,87 @@ async function handleGmailSignIn() {
     await signInWithPopup(auth, googleProvider);
     showBanner("Signed in with Gmail successfully.");
   } catch (err) {
-    let msg = err?.message || "Gmail sign-in was cancelled or failed. Please try again.";
-    if (err?.code === "auth/popup-blocked") {
-      msg = "Popup was blocked by your browser. Please allow popups for this site and tap Login with Gmail again.";
-    } else if (err?.code === "auth/unauthorized-domain") {
-      msg = "This domain is not yet authorized in Firebase Authentication settings.";
-    } else if (err?.code === "auth/operation-not-allowed") {
-      msg = "Google sign-in is not enabled in Firebase Authentication Console yet.";
-    }
+    const msg = mapAuthErrorMessage(err);
+    setCustomerAuthError(msg);
     showBanner(msg, true);
   } finally {
     if (btn) btn.disabled = false;
     if (label) label.textContent = "Login with Gmail (Google)";
+  }
+}
+
+async function handleEmailSignIn(ev) {
+  ev.preventDefault();
+  setCustomerAuthError("");
+  const email = $("customerAuthEmail")?.value.trim() || "";
+  const password = $("customerAuthPassword")?.value || "";
+  if (!email || !email.includes("@")) {
+    const msg = mapAuthErrorMessage({ code: "auth/invalid-email" });
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+    return;
+  }
+  if (!password) {
+    const msg = "Please enter your password.";
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+    return;
+  }
+  const btn = $("customerEmailLoginBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Signing in...";
+  }
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+    if ($("customerAuthPassword")) $("customerAuthPassword").value = "";
+    showBanner("Signed in successfully.");
+  } catch (err) {
+    const msg = mapAuthErrorMessage(err);
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Sign In";
+    }
+  }
+}
+
+async function handleEmailSignUp() {
+  setCustomerAuthError("");
+  const email = $("customerAuthEmail")?.value.trim() || "";
+  const password = $("customerAuthPassword")?.value || "";
+  if (!email || !email.includes("@")) {
+    const msg = mapAuthErrorMessage({ code: "auth/invalid-email" });
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+    return;
+  }
+  if (password.length < 6) {
+    const msg = mapAuthErrorMessage({ code: "auth/weak-password" });
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+    return;
+  }
+  const btn = $("customerEmailSignupBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Creating...";
+  }
+  try {
+    await createUserWithEmailAndPassword(auth, email, password);
+    if ($("customerAuthPassword")) $("customerAuthPassword").value = "";
+    showBanner("Account created! Welcome to Highway Eye Customer Support.");
+  } catch (err) {
+    const msg = mapAuthErrorMessage(err);
+    setCustomerAuthError(msg);
+    showBanner(msg, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Create New Account";
+    }
   }
 }
 
@@ -780,8 +882,22 @@ function setDefaultPortalReachInputs(force = false) {
   if (timeEl && (force || !timeEl.value)) timeEl.value = def.time;
 }
 
+function setPortalSubmitError(msg = "") {
+  const box = $("portalSubmitErrorBox");
+  if (!box) return;
+  if (!msg) {
+    box.textContent = "";
+    box.classList.add("hidden");
+  } else {
+    box.textContent = msg;
+    box.classList.remove("hidden");
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
 async function handleSubmitTicket(ev) {
   ev.preventDefault();
+  setPortalSubmitError("");
   const serviceId = $("portalServiceId")?.value.trim() || "";
   const category = $("portalCategory")?.value || "New CCTV Installation";
   const rawPriority = String($("portalPriority")?.value || "MEDIUM").trim().toUpperCase();
@@ -792,40 +908,60 @@ async function handleSubmitTicket(ev) {
   const address = $("portalAddress")?.value.trim() || "";
   const description = $("portalDescription")?.value.trim() || "";
 
-  if (!preferredAppointmentTime) {
-    showBanner("Please select the date and time when the technician should reach.", true);
-    return;
-  }
-  if (description.length < 3) {
-    showBanner("Please describe your issue (at least 3 characters).", true);
-    return;
-  }
-  if (address.length < 2) {
-    showBanner("Please enter your service address.", true);
-    return;
-  }
-  if (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0)) {
-    showBanner("GPS location is mandatory. Tap 'Capture GPS Location' before submitting.", true);
-    $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    return;
-  }
-
   const gmailMode = isGmailSession();
   const custNameInput = $("portalCustName")?.value.trim() || state.customer?.name || "";
   const custMobileInput = $("portalCustMobile")?.value.trim() || state.customer?.mobile || "";
 
-  if (gmailMode) {
-    if (custNameInput.length < 2) {
-      showBanner("Please enter your full name.", true);
-      $("portalCustName")?.focus();
-      return;
-    }
-    if (custMobileInput.replace(/\D/g, "").length < 10) {
-      showBanner("Please enter a valid 10-digit mobile number so our technician can reach you.", true);
-      $("portalCustMobile")?.focus();
-      return;
-    }
+  if (!auth.currentUser) {
+    const msg = "Please sign in first before submitting a ticket.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    return;
   }
+  if (gmailMode && custNameInput.length < 2) {
+    const msg = "Please enter your full name.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalCustName")?.focus();
+    return;
+  }
+  if (gmailMode && custMobileInput.replace(/\D/g, "").length < 10) {
+    const msg = "Please enter a valid 10-digit mobile number so our technician can reach you.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalCustMobile")?.focus();
+    return;
+  }
+  if (!preferredAppointmentTime) {
+    const msg = "Please select the date and time when the technician should reach.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    return;
+  }
+  if (address.length < 2) {
+    const msg = "Please enter your service address.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalAddress")?.focus();
+    return;
+  }
+  if (description.length < 3) {
+    const msg = "Please describe your issue (at least 3 characters).";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalDescription")?.focus();
+    return;
+  }
+  if (!gmailMode && (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0))) {
+    const msg = "GPS location is required for Mobile OTP portal tickets. Tap 'Capture GPS Location' first, or sign in with Gmail/Email to submit using your address.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+
+  const submitLat = state.gpsCaptured ? state.latitude : 0;
+  const submitLng = state.gpsCaptured ? state.longitude : 0;
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
@@ -834,6 +970,7 @@ async function handleSubmitTicket(ev) {
   }
   try {
     let ticketId = "";
+    let createdDocId = "";
     if (gmailMode) {
       const user = auth.currentUser;
       const emailLower = user.emailVerified ? String(user.email || "").trim().toLowerCase() : "";
@@ -841,8 +978,11 @@ async function handleSubmitTicket(ev) {
       const randNum = String(Math.floor(10000 + Math.random() * 90000));
       ticketId = `HEN-${year}-${randNum}`;
       const customerId = String(state.customer?.customerId || `HEN-GM-${user.uid.slice(0, 6).toUpperCase()}`).slice(0, 60);
-      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${state.latitude},${state.longitude}`;
-      const gpsSummary = `GPS: ${state.latitude}, ${state.longitude}`;
+      const hasGps = submitLat !== 0 || submitLng !== 0;
+      const navUrl = hasGps
+        ? `https://www.google.com/maps/dir/?api=1&destination=${submitLat},${submitLng}`
+        : "Address provided";
+      const gpsSummary = hasGps ? `GPS: ${submitLat}, ${submitLng}` : "GPS: Not attached";
       const urgentPrefix = priority === "URGENT" ? "[URGENT] " : "";
 
       const ticketDocRef = await addDoc(collection(db, "service_tickets"), {
@@ -861,8 +1001,8 @@ async function handleSubmitTicket(ev) {
         photoUrls: [],
         beforePhotoUri1: "",
         beforePhotoUri2: "",
-        latitude: state.latitude,
-        longitude: state.longitude,
+        latitude: submitLat,
+        longitude: submitLng,
         preferredAppointmentTime,
         assignedStaffUid: "",
         assignedStaffName: "",
@@ -900,6 +1040,7 @@ async function handleSubmitTicket(ev) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+      createdDocId = ticketDocRef.id;
 
       const notifBase = {
         ticketId: ticketDocRef.id,
@@ -936,20 +1077,49 @@ async function handleSubmitTicket(ev) {
         preferredAppointmentTime,
         address,
         description,
-        latitude: state.latitude,
-        longitude: state.longitude,
+        latitude: submitLat,
+        longitude: submitLng,
         photoUrls: []
       });
       ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
+      createdDocId = res.data?.ticketDocId || ticketId;
     }
+
+    const nowMs = Date.now();
+    // Immediately reflect new ticket in local list before refetch finishes
+    state.tickets.unshift({
+      docId: createdDocId || ticketId,
+      ticketId,
+      ticketNumber: ticketId,
+      serviceId,
+      category,
+      description,
+      address,
+      latitude: submitLat,
+      longitude: submitLng,
+      preferredAppointmentTime,
+      priority,
+      status: "OPEN",
+      rawStatus: "OPEN",
+      assignedEmployee: "",
+      resolutionRemarks: "",
+      customerName: custNameInput,
+      customerMobile: custMobileInput,
+      photoUrls: [],
+      freeServiceApplied: Boolean(state.freeServiceChecked),
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs
+    });
+    if ($("myTicketsCountPill")) {
+      $("myTicketsCountPill").textContent = `${state.tickets.length} tickets`;
+    }
+    renderMyTickets();
 
     $("portalDescription").value = "";
     if ($("portalPriority")) $("portalPriority").value = "MEDIUM";
     setDefaultPortalReachInputs(true);
-    const submittedLat = state.latitude;
-    const submittedLng = state.longitude;
     const submittedWarranty = state.freeServiceChecked;
-    const submittedCharge = computeChargeEstimate(category, submittedLat, submittedLng, submittedWarranty);
+    const submittedCharge = computeChargeEstimate(category, submitLat, submitLng, submittedWarranty);
     state.latitude = 0;
     state.longitude = 0;
     state.gpsCaptured = false;
@@ -963,6 +1133,9 @@ async function handleSubmitTicket(ev) {
       `Your ticket (${category}) has been registered. Charges: ${submittedCharge.chargeLabel} (${submittedCharge.serviceAreaLabel}). Technician Reaching: ${preferredAppointmentTime}.`;
     const adminWaEl = $("portalAdminWhatsAppLink");
     if (adminWaEl) {
+      const gpsLine = (submitLat !== 0 || submitLng !== 0)
+        ? `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submitLat},${submitLng}`
+        : `GPS: Not attached (use address)`;
       const waText =
         `HIGHWAY EYE NETWORK — NEW TICKET\n` +
         `Ticket: ${ticketId} | Priority: ${priority}\n` +
@@ -973,14 +1146,21 @@ async function handleSubmitTicket(ev) {
         `Address: ${address}\n` +
         `Details: ${description}\n` +
         `Tech Reaching: ${preferredAppointmentTime}\n` +
-        `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submittedLat},${submittedLng}`;
+        gpsLine;
       adminWaEl.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
     }
-    $("ticketSuccessCard")?.classList.remove("hidden");
+    const successCard = $("ticketSuccessCard");
+    successCard?.classList.remove("hidden");
+    successCard?.scrollIntoView({ behavior: "smooth", block: "center" });
     showBanner(`Ticket ${ticketId} created (Tech Reaching: ${preferredAppointmentTime}).`);
     loadCustomerTickets();
   } catch (err) {
-    showBanner(err?.message || "Failed to submit ticket. Please try again.", true);
+    console.error("Customer ticket submit error:", err);
+    const msg = err?.code === "permission-denied"
+      ? "Permission denied saving your ticket. Please log out, sign back in, and try again."
+      : (err?.message || "Failed to submit ticket. Please try again.");
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -1010,6 +1190,8 @@ function bindEvents() {
   $("modeStatusBtn")?.addEventListener("click", () => setAuthModeUi("status"));
 
   $("customerGoogleSignInBtn")?.addEventListener("click", handleGmailSignIn);
+  $("customerEmailAuthForm")?.addEventListener("submit", handleEmailSignIn);
+  $("customerEmailSignupBtn")?.addEventListener("click", handleEmailSignUp);
   $("sendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("universalSendOtpBtn")?.addEventListener("click", handleSendOtp);
   $("resendOtpBtn")?.addEventListener("click", handleSendOtp);

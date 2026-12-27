@@ -194,20 +194,25 @@
 
       <div class="relative py-1">
         <div class="border-t border-slate-800"></div>
-        <span class="bg-slate-900 px-3 text-[11px] uppercase tracking-wider text-slate-500 absolute left-1/2 -translate-x-1/2 -top-1.5 whitespace-nowrap">Or Login with ID &amp; Password</span>
+        <span class="bg-slate-900 px-3 text-[11px] uppercase tracking-wider text-slate-500 absolute left-1/2 -translate-x-1/2 -top-1.5 whitespace-nowrap">Or Email / AMC ID &amp; Password</span>
       </div>
 
-      <form id="amc-id-login-form" class="space-y-3.5 text-left">
+      <div id="amc-auth-error" class="hidden p-3 rounded-xl bg-rose-950/90 border border-rose-500/50 text-rose-200 text-xs leading-relaxed text-left" role="alert"></div>
+
+      <form id="amc-id-login-form" class="space-y-3.5 text-left" novalidate>
         <div>
-          <label for="amc-login-id" class="block text-xs font-medium text-slate-300 mb-1.5">AMC Customer Login ID <span class="text-rose-400">*</span></label>
-          <input id="amc-login-id" type="text" required autocomplete="username" placeholder="e.g. AMC101" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          <label for="amc-login-id" class="block text-xs font-medium text-slate-300 mb-1.5">Email or AMC Login ID <span class="text-rose-400">*</span></label>
+          <input id="amc-login-id" type="text" required autocomplete="username" placeholder="you@example.com or AMC101" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
         </div>
         <div>
           <label for="amc-login-password" class="block text-xs font-medium text-slate-300 mb-1.5">Password <span class="text-rose-400">*</span></label>
-          <input id="amc-login-password" type="password" required autocomplete="current-password" placeholder="Enter password given by Admin" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          <input id="amc-login-password" type="password" required autocomplete="current-password" placeholder="Min 6 characters" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
         </div>
-        <button id="amc-id-login-btn" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition cursor-pointer">
-          Login with ID &amp; Password
+        <button id="amc-id-login-btn" type="submit" class="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition cursor-pointer">
+          Sign In
+        </button>
+        <button id="amc-email-signup-btn" type="button" class="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-sm font-semibold transition cursor-pointer">
+          Create New Account (Email)
         </button>
       </form>
 
@@ -399,15 +404,18 @@
             ></textarea>
           </div>
 
+          <div id="ticket-form-error" class="hidden p-3 rounded-xl bg-rose-950/90 border border-rose-500/50 text-rose-200 text-xs leading-relaxed" role="alert"></div>
+
           <!-- Submit Button -->
           <button
+            id="amc-submit-ticket-btn"
             type="submit"
             class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 transition cursor-pointer"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
             </svg>
-            Submit Service Ticket
+            <span>Submit Service Ticket</span>
           </button>
         </form>
       </section>
@@ -417,7 +425,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
           <div>
             <h2 class="text-lg font-semibold text-white">Active Tickets &amp; History</h2>
-            <p class="text-xs text-slate-400 mt-0.5">All records are saved automatically in your browser.</p>
+            <p id="amc-sync-status" class="text-xs text-emerald-400 mt-0.5">Live cloud sync active (Web &amp; Android App).</p>
           </div>
           <button id="export-csv-btn" class="self-start sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -505,9 +513,13 @@
       doc,
       getDoc,
       getDocs,
+      addDoc,
       setDoc,
       updateDoc,
       deleteDoc,
+      query,
+      where,
+      onSnapshot,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 
@@ -565,6 +577,7 @@
     let pendingDeleteId = null;
     let currentUser = null;
     let lastCreatedCredsText = "";
+    let unsubscribeTickets = null;
 
     // Auth DOM Elements
     const amcAuthGate = document.getElementById('amc-auth-gate');
@@ -694,28 +707,94 @@
       }, 3200);
     }
 
-    // Load / Save localStorage
-    function loadTickets() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          tickets = JSON.parse(raw);
-        } else {
-          tickets = [];
-        }
-      } catch (e) {
-        console.error('Failed to load tickets:', e);
-        tickets = [];
+    const amcSyncStatusEl = document.getElementById('amc-sync-status');
+    const ticketFormErrorEl = document.getElementById('ticket-form-error');
+    const amcSubmitTicketBtn = document.getElementById('amc-submit-ticket-btn');
+
+    function setTicketFormError(msg = '') {
+      if (!ticketFormErrorEl) return;
+      if (!msg) {
+        ticketFormErrorEl.textContent = '';
+        ticketFormErrorEl.classList.add('hidden');
+      } else {
+        ticketFormErrorEl.textContent = msg;
+        ticketFormErrorEl.classList.remove('hidden');
       }
     }
 
-    function saveTickets() {
+    // Real-time Firestore sync (with local cache backup)
+    function saveTicketsCache() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(tickets));
-      } catch (e) {
-        console.error('Failed to save tickets:', e);
-        showToast('Could not save to localStorage.', 'error');
+      } catch {
+        // ignore quota errors
       }
+    }
+
+    function stopTicketsListener() {
+      if (typeof unsubscribeTickets === 'function') {
+        unsubscribeTickets();
+        unsubscribeTickets = null;
+      }
+    }
+
+    function startTicketsListener(user) {
+      stopTicketsListener();
+      if (!user) return;
+      if (amcSyncStatusEl) {
+        amcSyncStatusEl.className = 'text-xs text-indigo-300 mt-0.5';
+        amcSyncStatusEl.textContent = 'Syncing live tickets from cloud...';
+      }
+      const q = isAdminUser(user)
+        ? collection(db, 'amc_tickets')
+        : query(collection(db, 'amc_tickets'), where('createdByUid', '==', user.uid));
+
+      unsubscribeTickets = onSnapshot(
+        q,
+        (snap) => {
+          const cloudTickets = [];
+          snap.forEach((docSnap) => {
+            const d = docSnap.data() || {};
+            const createdMs = Number(d.createdAtMs || 0) ||
+              (typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : Date.now());
+            cloudTickets.push({
+              id: String(d.ticketId || docSnap.id),
+              customerName: String(d.customerName || ''),
+              contactNumber: String(d.contactNumber || ''),
+              plan: String(d.plan || 'Monthly Maintenance'),
+              category: String(d.category || 'CCTV Camera'),
+              priority: String(d.priority || 'Normal'),
+              description: String(d.description || ''),
+              status: String(d.status || 'Open'),
+              visitNumber: Number(d.visitNumber || 1),
+              petrolExtra: Boolean(d.petrolExtra),
+              monthKey: String(d.monthKey || getMonthKey(new Date(createdMs))),
+              createdAtMs: createdMs,
+              createdAt: new Date(createdMs).toISOString(),
+              createdByEmail: String(d.createdByEmail || ''),
+              createdByUid: String(d.createdByUid || '')
+            });
+          });
+          cloudTickets.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+          tickets = cloudTickets;
+          saveTicketsCache();
+          updateCustomerSuggestions();
+          updateStats();
+          renderTickets();
+          if (amcSyncStatusEl) {
+            amcSyncStatusEl.className = 'text-xs text-emerald-400 mt-0.5';
+            amcSyncStatusEl.textContent = `Live cloud sync active (${tickets.length} ticket${tickets.length === 1 ? '' : 's'}) • Synced with Android App`;
+          }
+        },
+        (err) => {
+          console.error('AMC tickets listener error:', err);
+          if (amcSyncStatusEl) {
+            amcSyncStatusEl.className = 'text-xs text-rose-400 mt-0.5';
+            amcSyncStatusEl.textContent = `Sync error: ${err?.message || 'Unable to load cloud tickets.'}`;
+          }
+          showToast(err?.message || 'Unable to sync AMC tickets from cloud.', 'error');
+        }
+      );
     }
 
     // Count how many visits a customer has used in the current month
@@ -894,9 +973,10 @@
                 </svg>
                 Copy WhatsApp Summary
               </button>
+              ${isAdminUser(currentUser) ? `
               <button data-action="delete" data-id="${safeId}" class="ml-auto px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600/15 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition cursor-pointer">
                 Delete
-              </button>
+              </button>` : ''}
             </div>
           </article>
         `;
@@ -921,14 +1001,17 @@
     });
 
     // Actions
-    function updateTicketStatus(id, newStatus) {
-      const idx = tickets.findIndex(t => t.id === id);
-      if (idx === -1) return;
-      tickets[idx].status = newStatus;
-      saveTickets();
-      updateStats();
-      renderTickets();
-      showToast(`Ticket ${id} marked as ${newStatus}.`, newStatus === 'Resolved' ? 'success' : 'info');
+    async function updateTicketStatus(id, newStatus) {
+      try {
+        await updateDoc(doc(db, 'amc_tickets', id), {
+          status: newStatus,
+          updatedAt: serverTimestamp()
+        });
+        showToast(`Ticket ${id} marked as ${newStatus}.`, newStatus === 'Resolved' ? 'success' : 'info');
+      } catch (err) {
+        console.error('Failed to update AMC ticket status:', err);
+        showToast(err?.message || 'Unable to update ticket status.', 'error');
+      }
     }
 
     function requestDeleteTicket(id) {
@@ -944,16 +1027,17 @@
       confirmModal.classList.remove('flex');
     }
 
-    function confirmDeleteTicket() {
+    async function confirmDeleteTicket() {
       if (!pendingDeleteId) return;
       const id = pendingDeleteId;
-      tickets = tickets.filter(t => t.id !== id);
-      saveTickets();
-      updateCustomerSuggestions();
-      updateStats();
-      renderTickets();
-      closeConfirmModal();
-      showToast(`Ticket ${id} deleted.`, 'warning');
+      try {
+        await deleteDoc(doc(db, 'amc_tickets', id));
+        closeConfirmModal();
+        showToast(`Ticket ${id} deleted.`, 'warning');
+      } catch (err) {
+        closeConfirmModal();
+        showToast(err?.message || 'Only Admin can delete AMC tickets.', 'error');
+      }
     }
 
     function buildWhatsAppMessage(t) {
@@ -1259,11 +1343,12 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
         amcWorkspace.classList.remove('hidden');
         amcLogoutBtn.classList.remove('hidden');
         amcUserPill.classList.remove('hidden');
-        loadTickets();
-        updateCustomerSuggestions();
-        updateStats();
-        renderTickets();
+        startTicketsListener(currentUser);
       } else {
+        stopTicketsListener();
+        tickets = [];
+        renderTickets();
+        updateStats();
         amcAuthGate.classList.remove('hidden');
         amcAdminPanel.classList.add('hidden');
         amcStatsGrid.classList.add('hidden');
@@ -1273,46 +1358,116 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
       }
     }
 
+    const amcAuthErrorBox = document.getElementById('amc-auth-error');
+    const amcEmailSignupBtn = document.getElementById('amc-email-signup-btn');
+
+    function mapAuthErrorMessage(err) {
+      const code = err?.code || '';
+      const messages = {
+        'auth/operation-not-allowed': 'This sign-in method is disabled in Firebase Console. Go to Build -> Authentication -> Sign-in method -> Enable Email/Password & Google -> Save.',
+        'auth/configuration-not-found': 'Authentication is not configured yet in Firebase Console. Go to Build -> Authentication -> Get started.',
+        'auth/invalid-credential': 'Invalid email / AMC Login ID or password. Please check and try again.',
+        'auth/wrong-password': 'Incorrect password. Please try again.',
+        'auth/user-not-found': 'No account found. Check your Login ID with Admin or tap Create New Account (Email).',
+        'auth/email-already-in-use': 'An account with this email already exists. Tap Sign In instead.',
+        'auth/weak-password': 'Password must be at least 6 characters long.',
+        'auth/invalid-email': 'Please enter a valid email address or AMC Login ID.',
+        'auth/too-many-requests': 'Too many failed attempts. Please wait a minute and try again.',
+        'auth/popup-blocked': 'Popup was blocked by your browser. Please allow popups and tap Login with Gmail again.',
+        'auth/unauthorized-domain': 'This domain is not yet authorized in Firebase Authentication -> Settings -> Authorized domains.'
+      };
+      return messages[code] || err?.message || 'Authentication failed. Please try again.';
+    }
+
+    function setAmcAuthError(msg = '') {
+      if (!amcAuthErrorBox) return;
+      if (!msg) {
+        amcAuthErrorBox.textContent = '';
+        amcAuthErrorBox.classList.add('hidden');
+      } else {
+        amcAuthErrorBox.textContent = msg;
+        amcAuthErrorBox.classList.remove('hidden');
+      }
+    }
+
     amcIdLoginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const loginId = normalizeLoginId(amcLoginIdInput.value);
+      setAmcAuthError('');
+      const rawId = amcLoginIdInput.value.trim();
       const password = amcLoginPasswordInput.value;
-      if (loginId.length < 3 || !password) {
-        showToast('Enter a valid AMC Login ID and Password.', 'warning');
+      const isDirectEmail = rawId.includes('@');
+      const authEmail = isDirectEmail ? rawId.toLowerCase() : toAmcAuthEmail(rawId);
+      const displayId = isDirectEmail ? rawId.toLowerCase() : normalizeLoginId(rawId).toUpperCase();
+
+      if ((!isDirectEmail && normalizeLoginId(rawId).length < 3) || !password) {
+        const msg = 'Enter a valid Email or AMC Login ID and Password.';
+        setAmcAuthError(msg);
+        showToast(msg, 'warning');
         return;
       }
       amcIdLoginBtn.disabled = true;
+      amcEmailSignupBtn.disabled = true;
       amcAuthStatus.textContent = 'Signing in...';
       try {
-        await signInWithEmailAndPassword(auth, toAmcAuthEmail(loginId), password);
+        await signInWithEmailAndPassword(auth, authEmail, password);
         amcLoginPasswordInput.value = '';
-        showToast(`Welcome! Logged in as ${loginId.toUpperCase()}.`, 'success');
+        showToast(`Welcome! Logged in as ${displayId}.`, 'success');
       } catch (err) {
-        const msg = err?.code === 'auth/operation-not-allowed'
-          ? 'Email/Password login is not enabled in Firebase Authentication Console yet.'
-          : 'Invalid AMC Login ID or Password. Please check with Admin.';
+        const msg = mapAuthErrorMessage(err);
+        setAmcAuthError(msg);
         amcAuthStatus.textContent = msg;
         showToast(msg, 'error');
       } finally {
         amcIdLoginBtn.disabled = false;
+        amcEmailSignupBtn.disabled = false;
+      }
+    });
+
+    amcEmailSignupBtn.addEventListener('click', async () => {
+      setAmcAuthError('');
+      const email = amcLoginIdInput.value.trim().toLowerCase();
+      const password = amcLoginPasswordInput.value;
+      if (!email || !email.includes('@')) {
+        const msg = 'To create a new account, enter your full email address (e.g. you@example.com).';
+        setAmcAuthError(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      if (password.length < 6) {
+        const msg = mapAuthErrorMessage({ code: 'auth/weak-password' });
+        setAmcAuthError(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      amcIdLoginBtn.disabled = true;
+      amcEmailSignupBtn.disabled = true;
+      amcEmailSignupBtn.textContent = 'Creating account...';
+      try {
+        await createUserWithEmailAndPassword(auth, email, password);
+        amcLoginPasswordInput.value = '';
+        showToast('Account created and signed in!', 'success');
+      } catch (err) {
+        const msg = mapAuthErrorMessage(err);
+        setAmcAuthError(msg);
+        amcAuthStatus.textContent = msg;
+        showToast(msg, 'error');
+      } finally {
+        amcIdLoginBtn.disabled = false;
+        amcEmailSignupBtn.disabled = false;
+        amcEmailSignupBtn.textContent = 'Create New Account (Email)';
       }
     });
 
     amcGoogleSignInBtn.addEventListener('click', async () => {
+      setAmcAuthError('');
       amcGoogleSignInBtn.disabled = true;
       amcAuthStatus.textContent = 'Opening Gmail (Google) Sign-In...';
       try {
         await signInWithPopup(auth, googleProvider);
         showToast('Signed in with Gmail successfully!', 'success');
       } catch (err) {
-        let msg = err?.message || 'Sign-in was cancelled or failed. Please try again.';
-        if (err?.code === 'auth/popup-blocked') {
-          msg = 'Popup was blocked by your browser. Please allow popups and tap Login with Gmail again.';
-        } else if (err?.code === 'auth/unauthorized-domain') {
-          msg = 'This domain is not yet authorized in Firebase Authentication settings.';
-        } else if (err?.code === 'auth/operation-not-allowed') {
-          msg = 'Google sign-in is not enabled in Firebase Authentication Console yet.';
-        }
+        const msg = mapAuthErrorMessage(err);
+        setAmcAuthError(msg);
         amcAuthStatus.textContent = msg;
         showToast(msg, 'error');
       } finally {
@@ -1329,10 +1484,13 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
       }
     });
 
-    ticketForm.addEventListener('submit', (e) => {
+    ticketForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      setTicketFormError('');
       if (!currentUser) {
-        showToast('Please sign in first to raise an AMC ticket.', 'warning');
+        const msg = 'Please sign in first to raise an AMC ticket.';
+        setTicketFormError(msg);
+        showToast(msg, 'warning');
         return;
       }
       const name = customerNameInput.value.trim();
@@ -1340,43 +1498,95 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
       const description = descriptionInput.value.trim();
 
       if (!name || !contact || !description) {
-        showToast('Please fill in all required fields.', 'warning');
+        const msg = 'Please fill in Customer Name, Contact Number, and Issue Description.';
+        setTicketFormError(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      if (contact.length < 6) {
+        const msg = 'Please enter a valid contact number (at least 6 digits).';
+        setTicketFormError(msg);
+        showToast(msg, 'warning');
         return;
       }
 
       const used = countCustomerVisitsThisMonth(name);
-      const visitNumber = used + 1;
+      const visitNumber = Math.min(used + 1, 100);
       const petrolExtra = visitNumber > FREE_VISITS_LIMIT;
       const now = new Date();
+      const nowMs = now.getTime();
+      const ticketId = generateTicketId();
 
-      const newTicket = {
-        id: generateTicketId(),
-        customerName: name,
-        contactNumber: contact,
+      const payload = {
+        ticketId,
+        customerName: name.slice(0, 120),
+        contactNumber: contact.slice(0, 30),
         plan: planSelect.value,
         category: categorySelect.value,
         priority: prioritySelect.value,
-        description: description,
+        description: description.slice(0, 1500),
         status: 'Open',
-        visitNumber: visitNumber,
-        petrolExtra: petrolExtra,
+        visitNumber,
+        petrolExtra,
         monthKey: getMonthKey(now),
-        createdAt: now.toISOString(),
-        createdByEmail: currentUser.email || '',
-        createdByUid: currentUser.uid || ''
+        createdAtMs: nowMs,
+        createdByEmail: String(currentUser.email || '').slice(0, 150),
+        createdByUid: currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
       };
 
-      tickets.unshift(newTicket);
-      saveTickets();
-      updateCustomerSuggestions();
-      ticketForm.reset();
-      updateStats();
-      renderTickets();
+      const btnSpan = amcSubmitTicketBtn?.querySelector('span');
+      if (amcSubmitTicketBtn) amcSubmitTicketBtn.disabled = true;
+      if (btnSpan) btnSpan.textContent = 'Submitting...';
+      try {
+        await setDoc(doc(db, 'amc_tickets', ticketId), payload);
 
-      if (petrolExtra) {
-        showToast(`Ticket ${newTicket.id} raised — Extra Visit #${visitNumber} (Petrol charges applicable).`, 'warning');
-      } else {
-        showToast(`Ticket ${newTicket.id} raised — Free Visit ${visitNumber}/${FREE_VISITS_LIMIT}.`, 'success');
+        const notifBase = {
+          ticketId,
+          ticketNumber: ticketId,
+          read: false,
+          createdBy: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        };
+        await Promise.allSettled([
+          addDoc(collection(db, 'customer_notifications'), {
+            ...notifBase,
+            targetUid: 'ADMIN_BROADCAST',
+            targetRole: 'ADMIN',
+            title: `New AMC Ticket (${ticketId})`.slice(0, 120),
+            message: `${name} (${contact}) • ${payload.plan} • ${payload.category} • Visit #${visitNumber}${petrolExtra ? ' (Petrol Extra)' : ''}`.slice(0, 500),
+            type: 'TICKET_NEW'
+          }),
+          addDoc(collection(db, 'customer_notifications'), {
+            ...notifBase,
+            targetUid: 'STAFF_BROADCAST',
+            targetRole: 'STAFF',
+            title: `AMC Visit ${ticketId} (${payload.category})`.slice(0, 120),
+            message: `${name} (${contact}) • ${description}`.slice(0, 500),
+            type: 'TICKET_AVAILABLE'
+          })
+        ]);
+
+        // Keep customer name, phone & plan intact; only clear description for next ticket
+        descriptionInput.value = '';
+        updateLiveVisitCounterUI();
+        if (petrolExtra) {
+          showToast(`Ticket ${ticketId} saved & synced — Extra Visit #${visitNumber} (Petrol charges applicable).`, 'warning');
+        } else {
+          showToast(`Ticket ${ticketId} saved & synced — Free Visit ${visitNumber}/${FREE_VISITS_LIMIT}.`, 'success');
+        }
+      } catch (err) {
+        console.error('AMC ticket submit error:', err);
+        const msg = err?.code === 'permission-denied'
+          ? 'Permission denied saving AMC ticket. Please sign out, sign back in, and retry.'
+          : (err?.message || 'Could not submit AMC ticket. Please check your connection.');
+        setTicketFormError(msg);
+        showToast(msg, 'error');
+      } finally {
+        if (amcSubmitTicketBtn) amcSubmitTicketBtn.disabled = false;
+        if (btnSpan) btnSpan.textContent = 'Submit Service Ticket';
       }
     });
 

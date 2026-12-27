@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login — CCTV &amp; Networking Support | Highway Eye Network</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      padding: 2rem;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      box-sizing: border-box;
+    }
+    .brand {
+      text-align: center;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #818cf8;
+      margin-bottom: 6px;
+    }
+    h2 { margin: 0 0 6px; text-align: center; font-size: 1.4rem; }
+    .subtitle { margin: 0 0 18px; text-align: center; font-size: 0.875rem; color: #94a3b8; }
+    label { display: block; font-size: 0.85rem; color: #cbd5e1; font-weight: 600; }
+    input {
+      width: 100%;
+      padding: 11px 12px;
+      margin: 6px 0 14px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #fff;
+      box-sizing: border-box;
+      font-size: 0.95rem;
+    }
+    input:focus { outline: 2px solid #3b82f6; border-color: #3b82f6; }
+    button, a.btn-link {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      box-sizing: border-box;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: #3b82f6; color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-secondary:hover { background: #475569; }
+    .btn-google { background: #ffffff; color: #1f2937; border: 1px solid #cbd5e1; }
+    .btn-google:hover { background: #f1f5f9; }
+    .btn-amc { background: #d97706; color: #fff; }
+    .btn-amc:hover { background: #b45309; }
+    .btn-danger { background: #ef4444; color: #fff; }
+    .btn-danger:hover { background: #dc2626; }
+    .divider {
+      text-align: center;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #64748b;
+      margin: 14px 0 8px;
+    }
+    #errorBox {
+      display: none;
+      background: #7f1d1d;
+      border: 1px solid #b91c1c;
+      color: #fecaca;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      line-height: 1.4;
+      margin-bottom: 14px;
+    }
+    #infoBox {
+      display: none;
+      background: #064e3b;
+      border: 1px solid #059669;
+      color: #a7f3d0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      margin-bottom: 14px;
+    }
+    #appView { display: none; text-align: center; }
+    .back-links {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 16px;
+      font-size: 0.8rem;
+    }
+    .back-links a { color: #93c5fd; text-decoration: none; }
+    .back-links a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+
+  <!-- Login / Signup View -->
+  <div class="card" id="authView">
+    <div class="brand">Highway Eye Network</div>
+    <h2>Support Portal Login</h2>
+    <p class="subtitle">Customer &amp; AMC CCTV &amp; Networking Support</p>
+
+    <div id="errorBox" role="alert"></div>
+    <div id="infoBox" role="status"></div>
+
+    <button class="btn-google" id="googleBtn" type="button">
+      <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+      </svg>
+      <span>Login with Gmail (Google)</span>
+    </button>
+
+    <div class="divider">Or use Email &amp; Password</div>
+
+    <form id="emailAuthForm" novalidate>
+      <label for="email">Email (Username)</label>
+      <input type="email" id="email" placeholder="you@example.com" autocomplete="username" required />
+
+      <label for="password">Password</label>
+      <input type="password" id="password" placeholder="Min 6 characters" autocomplete="current-password" required />
+
+      <button class="btn-primary" id="loginBtn" type="submit">Sign In</button>
+      <button class="btn-secondary" id="signupBtn" type="button">Create New Account</button>
+    </form>
+
+    <div class="back-links">
+      <a href="./index.html">&larr; Home Portal</a>
+      <a href="./customer.html?view=raise">Customer Portal</a>
+      <a href="./amc-portal.html">AMC Portal</a>
+    </div>
+  </div>
+
+  <!-- Logged-in View -->
+  <div class="card" id="appView">
+    <div class="brand">Highway Eye Network</div>
+    <h2>Welcome!</h2>
+    <p class="subtitle">Signed in as: <strong id="userEmail" style="color:#f8fafc;"></strong></p>
+
+    <a class="btn-link btn-primary" href="./customer.html?view=raise">Open Customer Portal</a>
+    <a class="btn-link btn-amc" href="./amc-portal.html">Open AMC Support Portal</a>
+    <button class="btn-danger" id="logoutBtn" type="button">Sign Out</button>
+  </div>
+
+  <!-- Firebase v11 Modular SDK (configured for Highway Eye Network) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
+      authDomain: "gen-lang-client-0087227699.firebaseapp.com",
+      projectId: "gen-lang-client-0087227699",
+      storageBucket: "gen-lang-client-0087227699.firebasestorage.app",
+      messagingSenderId: "106195162665",
+      appId: "1:106195162665:android:cf1dd3b5fa88b8f966ee38"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: "select_account" });
+
+    const authView = document.getElementById("authView");
+    const appView = document.getElementById("appView");
+    const userEmail = document.getElementById("userEmail");
+    const errorBox = document.getElementById("errorBox");
+    const infoBox = document.getElementById("infoBox");
+    const emailInput = document.getElementById("email");
+    const passwordInput = document.getElementById("password");
+    const loginBtn = document.getElementById("loginBtn");
+    const signupBtn = document.getElementById("signupBtn");
+    const googleBtn = document.getElementById("googleBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const emailAuthForm = document.getElementById("emailAuthForm");
+
+    function clearMessages() {
+      errorBox.style.display = "none";
+      errorBox.textContent = "";
+      infoBox.style.display = "none";
+      infoBox.textContent = "";
+    }
+
+    function showError(err) {
+      infoBox.style.display = "none";
+      const code = err?.code || "";
+      const messages = {
+        "auth/operation-not-allowed": "This sign-in method is disabled in Firebase Console. Go to Build -> Authentication -> Sign-in method -> Enable Email/Password & Google -> Save.",
+        "auth/configuration-not-found": "Authentication is not configured yet in Firebase Console. Go to Build -> Authentication -> Get started.",
+        "auth/invalid-credential": "Invalid email or password. Please check your credentials and try again.",
+        "auth/wrong-password": "Incorrect password. Please try again.",
+        "auth/user-not-found": "No account found for this email. Tap Create New Account first.",
+        "auth/email-already-in-use": "An account with this email already exists. Tap Sign In instead.",
+        "auth/weak-password": "Password must be at least 6 characters long.",
+        "auth/invalid-email": "Please enter a valid email address.",
+        "auth/too-many-requests": "Too many failed attempts. Please wait a minute and try again.",
+        "auth/popup-blocked": "Popup was blocked by your browser. Please allow popups for this site and try again.",
+        "auth/unauthorized-domain": "This domain is not authorized yet in Firebase Authentication -> Settings -> Authorized domains."
+      };
+      errorBox.textContent = messages[code] || err?.message || "Authentication failed. Please try again.";
+      errorBox.style.display = "block";
+    }
+
+    function showInfo(msg) {
+      errorBox.style.display = "none";
+      infoBox.textContent = msg;
+      infoBox.style.display = "block";
+    }
+
+    function setBusy(busy) {
+      loginBtn.disabled = busy;
+      signupBtn.disabled = busy;
+      googleBtn.disabled = busy;
+    }
+
+    emailAuthForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearMessages();
+      const email = emailInput.value.trim();
+      const password = passwordInput.value;
+      if (!email || !password) {
+        showError({ message: "Please enter both your email and password." });
+        return;
+      }
+      setBusy(true);
+      loginBtn.textContent = "Signing in...";
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        passwordInput.value = "";
+      } catch (err) {
+        showError(err);
+      } finally {
+        setBusy(false);
+        loginBtn.textContent = "Sign In";
+      }
+    });
+
+    signupBtn.addEventListener("click", async () => {
+      clearMessages();
+      const email = emailInput.value.trim();
+      const password = passwordInput.value;
+      if (!email || !email.includes("@")) {
+        showError({ code: "auth/invalid-email" });
+        return;
+      }
+      if (password.length < 6) {
+        showError({ code: "auth/weak-password" });
+        return;
+      }
+      setBusy(true);
+      signupBtn.textContent = "Creating account...";
+      try {
+        await createUserWithEmailAndPassword(auth, email, password);
+        passwordInput.value = "";
+        showInfo("Account created! Signing you in...");
+      } catch (err) {
+        showError(err);
+      } finally {
+        setBusy(false);
+        signupBtn.textContent = "Create New Account";
+      }
+    });
+
+    googleBtn.addEventListener("click", async () => {
+      clearMessages();
+      setBusy(true);
+      try {
+        await signInWithPopup(auth, googleProvider);
+      } catch (err) {
+        showError(err);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    logoutBtn.addEventListener("click", async () => {
+      try {
+        await signOut(auth);
+      } catch (err) {
+        showError(err);
+      }
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        authView.style.display = "none";
+        appView.style.display = "block";
+        userEmail.textContent = user.email || user.phoneNumber || user.displayName || "Signed in user";
+      } else {
+        authView.style.display = "block";
+        appView.style.display = "none";
+      }
+    });
+  </script>
+</body>
+</html>
