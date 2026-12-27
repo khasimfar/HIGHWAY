@@ -1125,6 +1125,14 @@ async function handleSubmitTicket(ev) {
           title: `${urgentPrefix}Navigate Customer ${ticketId} (${category})`.slice(0, 120),
           message: `${custNameInput} • ${address} • Tech Reaching: ${preferredAppointmentTime} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
           type: "TICKET_AVAILABLE"
+        }),
+        addDoc(collection(db, "customer_notifications"), {
+          ...notifBase,
+          targetUid: user.uid,
+          targetRole: "CUSTOMER",
+          title: `Ticket Raised (${ticketId})`.slice(0, 120),
+          message: `Your ${category} ticket (${priority}) has been raised. Expected reach: ${preferredAppointmentTime}.`.slice(0, 500),
+          type: "TICKET_RAISED_CONFIRM"
         })
       ]);
     } else {

@@ -2,6 +2,14 @@ package com.example.ui.modules
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,6 +25,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -30,19 +41,27 @@ import com.example.R
 import com.example.data.DomainAppLinkRouter
 import com.example.data.UserProfile
 import com.example.data.UserRole
+import com.example.ui.theme.CameraXPhotoCaptureDialog
 import com.example.ui.theme.IndianGreen
+import com.example.ui.theme.LocationCaptureButton
 import com.example.ui.theme.Saffron
 import com.example.ui.theme.StatusRed
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private const val AMC_PREFS_NAME = "cctv_amc_support_portal"
@@ -76,8 +95,82 @@ data class AmcServiceTicket(
     val monthKey: String,
     val createdAtMs: Long,
     val createdByEmail: String = "",
-    val createdByUid: String = ""
+    val createdByUid: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val photoDataUrl: String = ""
 )
+
+private fun encodeBitmapToJpegDataUrl(raw: Bitmap): String? {
+    val maxDim = 800
+    val longest = max(raw.width, raw.height).coerceAtLeast(1)
+    val scale = (maxDim.toFloat() / longest.toFloat()).coerceAtMost(1f)
+    val resized = if (scale < 1f) {
+        Bitmap.createScaledBitmap(
+            raw,
+            (raw.width * scale).roundToInt().coerceAtLeast(1),
+            (raw.height * scale).roundToInt().coerceAtLeast(1),
+            true
+        )
+    } else raw
+
+    val qualities = listOf(70, 58, 45, 35)
+    for (q in qualities) {
+        val bos = ByteArrayOutputStream()
+        resized.compress(Bitmap.CompressFormat.JPEG, q, bos)
+        val encoded = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+        val url = "data:image/jpeg;base64,$encoded"
+        if (url.length <= 220_000) return url
+    }
+    val smaller = Bitmap.createScaledBitmap(
+        resized,
+        (resized.width * 0.65f).roundToInt().coerceAtLeast(1),
+        (resized.height * 0.65f).roundToInt().coerceAtLeast(1),
+        true
+    )
+    val bos = ByteArrayOutputStream()
+    smaller.compress(Bitmap.CompressFormat.JPEG, 42, bos)
+    val encoded = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+    val url = "data:image/jpeg;base64,$encoded"
+    return url.takeIf { it.length <= 235_000 }
+}
+
+private suspend fun compressPhotoFileToDataUrl(path: String): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val file = File(path)
+        if (!file.exists()) return@runCatching null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeFile(path, opts) ?: return@runCatching null
+        encodeBitmapToJpegDataUrl(bmp)
+    }.getOrNull()
+}
+
+private suspend fun compressPhotoUriToDataUrl(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: return@runCatching null
+        encodeBitmapToJpegDataUrl(bmp)
+    }.getOrNull()
+}
+
+private fun decodeDataUrlToBitmap(dataUrl: String): Bitmap? {
+    if (!dataUrl.startsWith("data:image/")) return null
+    val commaIdx = dataUrl.indexOf(',')
+    if (commaIdx <= 0 || commaIdx >= dataUrl.lastIndex) return null
+    return runCatching {
+        val bytes = Base64.decode(dataUrl.substring(commaIdx + 1), Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()
+}
 
 private val istTimeZone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
 
@@ -125,7 +218,10 @@ private fun loadAmcTickets(context: Context): List<AmcServiceTicket> {
                         monthKey = obj.optString("monthKey", amcMonthKey()),
                         createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
                         createdByEmail = obj.optString("createdByEmail", ""),
-                        createdByUid = obj.optString("createdByUid", "")
+                        createdByUid = obj.optString("createdByUid", ""),
+                        latitude = obj.optDouble("latitude", 0.0).let { if (it.isNaN()) 0.0 else it },
+                        longitude = obj.optDouble("longitude", 0.0).let { if (it.isNaN()) 0.0 else it },
+                        photoDataUrl = obj.optString("photoDataUrl", "")
                     )
                 )
             }
@@ -152,6 +248,10 @@ private fun saveAmcTickets(context: Context, tickets: List<AmcServiceTicket>) {
                 put("createdAtMs", t.createdAtMs)
                 put("createdByEmail", t.createdByEmail)
                 put("createdByUid", t.createdByUid)
+                put("latitude", t.latitude)
+                put("longitude", t.longitude)
+                // Omit huge base64 strings from SharedPreferences cache to avoid bloat
+                if (t.photoDataUrl.length <= 200_000) put("photoDataUrl", t.photoDataUrl)
             }
         )
     }
@@ -182,7 +282,7 @@ private fun buildAmcWhatsAppSummary(ticket: AmcServiceTicket): String {
         *Visit Status:* $visitText
 
         *Issue Description:*
-        ${ticket.description}
+        ${ticket.description}${if (ticket.latitude != 0.0 || ticket.longitude != 0.0) "\n        *GPS Location:* https://www.google.com/maps/dir/?api=1&destination=${ticket.latitude},${ticket.longitude}" else ""}
         ━━━━━━━━━━━━━━━━━━━━
         _Service range: 10 km from Medak & 10 km from Chegunta. Petrol charges apply beyond 10 km._
         _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Support._
@@ -286,11 +386,57 @@ fun AmcSupportPortalScreen(
     var selectedPriority by remember { mutableStateOf(AMC_PRIORITIES.first()) }
     var selectedCategory by remember { mutableStateOf(AMC_CATEGORIES.first()) }
     var description by remember { mutableStateOf("") }
+    var capturedLat by remember { mutableDoubleStateOf(0.0) }
+    var capturedLng by remember { mutableDoubleStateOf(0.0) }
+    var capturedGpsLabel by remember { mutableStateOf("") }
+    var attachedPhotoDataUrl by remember { mutableStateOf("") }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var showCameraDialog by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isProcessingPhoto = true
+        scope.launch {
+            val encoded = compressPhotoUriToDataUrl(context, uri)
+            isProcessingPhoto = false
+            if (encoded != null) {
+                attachedPhotoDataUrl = encoded
+                onFeedback("Photo attached (${(encoded.length * 3 / 4) / 1024} KB).")
+            } else {
+                onFeedback("Could not process selected photo. Please try a smaller image.")
+            }
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedBucket by remember { mutableStateOf(TicketBucket.ALL) }
     var planFilter by remember { mutableStateOf("All") }
     var pendingDeleteTicket by remember { mutableStateOf<AmcServiceTicket?>(null) }
+
+    if (showCameraDialog) {
+        CameraXPhotoCaptureDialog(
+            title = "Capture AMC Site Photo",
+            subtitle = "Take 1 clear photo of the CCTV/network issue (mandatory)",
+            filePrefix = "amc_ticket",
+            onDismiss = { showCameraDialog = false },
+            onCaptured = { path ->
+                showCameraDialog = false
+                isProcessingPhoto = true
+                scope.launch {
+                    val encoded = compressPhotoFileToDataUrl(path)
+                    isProcessingPhoto = false
+                    if (encoded != null) {
+                        attachedPhotoDataUrl = encoded
+                        onFeedback("Photo captured (${(encoded.length * 3 / 4) / 1024} KB).")
+                    } else {
+                        onFeedback("Could not process captured photo. Please retry.")
+                    }
+                }
+            }
+        )
+    }
 
     DisposableEffect(currentUid, canViewAll) {
         val query = if (canViewAll) {
@@ -323,7 +469,10 @@ fun AmcSupportPortalScreen(
                         monthKey = d.getString("monthKey").orEmpty().ifBlank { amcMonthKey(createdMs) },
                         createdAtMs = createdMs,
                         createdByEmail = d.getString("createdByEmail").orEmpty(),
-                        createdByUid = d.getString("createdByUid").orEmpty()
+                        createdByUid = d.getString("createdByUid").orEmpty(),
+                        latitude = d.getDouble("latitude") ?: 0.0,
+                        longitude = d.getDouble("longitude") ?: 0.0,
+                        photoDataUrl = d.getString("photoDataUrl").orEmpty()
                     )
                 }.sortedByDescending { it.createdAtMs }
                 tickets = cloudTickets
@@ -733,8 +882,134 @@ fun AmcSupportPortalScreen(
                         modifier = Modifier.fillMaxWidth().testTag("amc_description_input")
                     )
 
+                    // Mandatory GPS Location
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "GPS Location * (Required)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                LocationCaptureButton(
+                                    label = if (capturedLat != 0.0 || capturedLng != 0.0) "Refresh GPS" else "Capture GPS",
+                                    onCaptured = { lat, lng, lbl ->
+                                        capturedLat = lat
+                                        capturedLng = lng
+                                        capturedGpsLabel = lbl
+                                        onFeedback("GPS location captured.")
+                                    },
+                                    onMessage = onFeedback,
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("amc_capture_gps_btn")
+                                )
+                            }
+                            Text(
+                                text = if (capturedLat != 0.0 || capturedLng != 0.0) {
+                                    "Captured: ${"%.5f".format(capturedLat)}, ${"%.5f".format(capturedLng)}${if (capturedGpsLabel.isNotBlank()) " • $capturedGpsLabel" else ""}"
+                                } else {
+                                    "Tap Capture GPS before submitting this AMC ticket."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (capturedLat != 0.0 || capturedLng != 0.0) IndianGreen else Saffron
+                            )
+                        }
+                    }
+
+                    // Mandatory 1 Photo
+                    val previewBitmap = remember(attachedPhotoDataUrl) {
+                        if (attachedPhotoDataUrl.isNotBlank()) decodeDataUrlToBitmap(attachedPhotoDataUrl) else null
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Site / Issue Photo * (1 Required)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (attachedPhotoDataUrl.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { attachedPhotoDataUrl = "" },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("amc_remove_photo_btn")
+                                    ) {
+                                        Text("Remove", color = StatusRed)
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { showCameraDialog = true },
+                                    enabled = !isProcessingPhoto,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("amc_take_photo_btn")
+                                ) {
+                                    Icon(Icons.Default.PhotoCamera, contentDescription = "Take photo", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Camera", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    enabled = !isProcessingPhoto,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("amc_pick_photo_btn")
+                                ) {
+                                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Choose photo", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap.asImageBitmap(),
+                                    contentDescription = "Attached AMC issue photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(160.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    isProcessingPhoto -> "Compressing photo..."
+                                    attachedPhotoDataUrl.isNotBlank() -> "Photo attached (${(attachedPhotoDataUrl.length * 3 / 4) / 1024} KB). Ready to submit."
+                                    else -> "Capture or select 1 photo before submitting."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (attachedPhotoDataUrl.isNotBlank()) IndianGreen else Saffron
+                            )
+                        }
+                    }
+
                     Button(
-                        enabled = !isSubmitting,
+                        enabled = !isSubmitting && !isProcessingPhoto,
                         onClick = {
                             val cleanName = customerName.trim()
                             val cleanPhone = contactNumber.trim()
@@ -747,10 +1022,19 @@ fun AmcSupportPortalScreen(
                                 onFeedback("Please enter a valid contact number (at least 6 digits).")
                                 return@Button
                             }
+                            if (capturedLat == 0.0 && capturedLng == 0.0) {
+                                onFeedback("GPS location is mandatory for AMC tickets. Please capture GPS first.")
+                                return@Button
+                            }
+                            if (attachedPhotoDataUrl.isBlank()) {
+                                onFeedback("At least 1 photo is mandatory for AMC tickets. Please capture or choose a photo.")
+                                return@Button
+                            }
                             val visitNum = (customerUsedThisMonth + 1).coerceIn(1, 100)
                             val petrolExtra = visitNum > AMC_FREE_VISITS_PER_MONTH
                             val nowMs = System.currentTimeMillis()
                             val ticketId = generateAmcTicketId(tickets)
+                            val mapsLink = "https://www.google.com/maps?q=$capturedLat,$capturedLng"
                             val payload = hashMapOf<String, Any>(
                                 "ticketId" to ticketId,
                                 "customerName" to cleanName.take(120),
@@ -766,6 +1050,9 @@ fun AmcSupportPortalScreen(
                                 "createdAtMs" to nowMs,
                                 "createdByEmail" to profile.email.take(150),
                                 "createdByUid" to currentUid,
+                                "latitude" to capturedLat,
+                                "longitude" to capturedLng,
+                                "photoDataUrl" to attachedPhotoDataUrl,
                                 "createdAt" to FieldValue.serverTimestamp(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
@@ -779,8 +1066,8 @@ fun AmcSupportPortalScreen(
                                         "ticketId" to ticketId,
                                         "ticketNumber" to ticketId,
                                         "title" to "New AMC Ticket ($ticketId)".take(120),
-                                        "message" to "$cleanName ($cleanPhone) • $selectedPlan • $selectedCategory • Visit #$visitNum${if (petrolExtra) " (Petrol Extra)" else ""}".take(500),
-                                        "type" to "TICKET_NEW",
+                                        "message" to "$cleanName ($cleanPhone) • $selectedPlan • $selectedCategory • Visit #$visitNum${if (petrolExtra) " (Petrol Extra)" else ""} • GPS: $mapsLink".take(500),
+                                        "type" to "AMC_TICKET_NEW",
                                         "read" to false,
                                         "createdBy" to currentUid,
                                         "createdAt" to FieldValue.serverTimestamp(),
@@ -792,8 +1079,21 @@ fun AmcSupportPortalScreen(
                                         "ticketId" to ticketId,
                                         "ticketNumber" to ticketId,
                                         "title" to "AMC Visit $ticketId ($selectedCategory)".take(120),
-                                        "message" to "$cleanName ($cleanPhone) • $cleanDesc".take(500),
-                                        "type" to "TICKET_AVAILABLE",
+                                        "message" to "$cleanName ($cleanPhone) • $cleanDesc • GPS: $mapsLink".take(500),
+                                        "type" to "AMC_TICKET_AVAILABLE",
+                                        "read" to false,
+                                        "createdBy" to currentUid,
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                    val customerConfirmNotif = hashMapOf<String, Any>(
+                                        "targetUid" to currentUid,
+                                        "targetRole" to "CUSTOMER",
+                                        "ticketId" to ticketId,
+                                        "ticketNumber" to ticketId,
+                                        "title" to "AMC Ticket Raised ($ticketId)".take(120),
+                                        "message" to "Your $selectedPlan ($selectedCategory) request has been received. Visit #$visitNum${if (petrolExtra) " (Petrol Extra)" else ""}.".take(500),
+                                        "type" to "AMC_TICKET_RAISED_CONFIRM",
                                         "read" to false,
                                         "createdBy" to currentUid,
                                         "createdAt" to FieldValue.serverTimestamp(),
@@ -801,8 +1101,10 @@ fun AmcSupportPortalScreen(
                                     )
                                     runCatching { db.collection("customer_notifications").add(adminNotif).await() }
                                     runCatching { db.collection("customer_notifications").add(staffNotif).await() }
+                                    runCatching { db.collection("customer_notifications").add(customerConfirmNotif).await() }
                                 }.onSuccess {
                                     description = ""
+                                    attachedPhotoDataUrl = ""
                                     onFeedback(
                                         if (petrolExtra) "Ticket $ticketId saved & synced — Extra Visit #$visitNum (Petrol charges applicable)."
                                         else "Ticket $ticketId saved & synced — Free Visit $visitNum/$AMC_FREE_VISITS_PER_MONTH."
@@ -928,6 +1230,7 @@ fun AmcSupportPortalScreen(
                 AmcTicketCard(
                     ticket = ticket,
                     canDelete = profile.userRole == UserRole.ADMIN,
+                    canMarkArrived = profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.STAFF,
                     onUpdateStatus = { newStatus ->
                         scope.launch {
                             runCatching {
@@ -942,6 +1245,57 @@ fun AmcSupportPortalScreen(
                                 onFeedback("Ticket ${ticket.id} marked as $newStatus.")
                             }.onFailure { err ->
                                 onFeedback(err.localizedMessage ?: "Could not update ticket status.")
+                            }
+                        }
+                    },
+                    onTechArrived = {
+                        scope.launch {
+                            val techName = profile.name.ifBlank { "Technician" }
+                            val arrivedAtText = amcFormatDateTime(System.currentTimeMillis())
+                            runCatching {
+                                if (ticket.status == "Open") {
+                                    db.collection("amc_tickets").document(ticket.id)
+                                        .update(
+                                            mapOf(
+                                                "status" to "In Progress",
+                                                "updatedAt" to FieldValue.serverTimestamp()
+                                            )
+                                        ).await()
+                                }
+                                if (ticket.createdByUid.isNotBlank()) {
+                                    val custAlert = hashMapOf<String, Any>(
+                                        "targetUid" to ticket.createdByUid,
+                                        "targetRole" to "CUSTOMER",
+                                        "ticketId" to ticket.id,
+                                        "ticketNumber" to ticket.id,
+                                        "title" to "Technician Arrived (${ticket.id})".take(120),
+                                        "message" to "$techName has arrived at ${ticket.customerName} for your AMC visit ($arrivedAtText).".take(500),
+                                        "type" to "AMC_TICKET_TECH_ARRIVED",
+                                        "read" to false,
+                                        "createdBy" to currentUid,
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                    runCatching { db.collection("customer_notifications").add(custAlert).await() }
+                                }
+                                val adminAlert = hashMapOf<String, Any>(
+                                    "targetUid" to "ADMIN_BROADCAST",
+                                    "targetRole" to "ADMIN",
+                                    "ticketId" to ticket.id,
+                                    "ticketNumber" to ticket.id,
+                                    "title" to "AMC Tech Arrived (${ticket.id})".take(120),
+                                    "message" to "$techName arrived at ${ticket.customerName} (${ticket.contactNumber}) on $arrivedAtText.".take(500),
+                                    "type" to "AMC_TICKET_TECH_ARRIVED",
+                                    "read" to false,
+                                    "createdBy" to currentUid,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                runCatching { db.collection("customer_notifications").add(adminAlert).await() }
+                            }.onSuccess {
+                                onFeedback("Technician arrival alert sent for ${ticket.id}.")
+                            }.onFailure { err ->
+                                onFeedback(err.localizedMessage ?: "Could not send arrival alert.")
                             }
                         }
                     },
@@ -1046,7 +1400,9 @@ private fun AmcDropdownField(
 private fun AmcTicketCard(
     ticket: AmcServiceTicket,
     canDelete: Boolean,
+    canMarkArrived: Boolean,
     onUpdateStatus: (String) -> Unit,
+    onTechArrived: () -> Unit,
     onCopyWhatsApp: () -> Unit,
     onSendWhatsApp: () -> Unit,
     onDelete: () -> Unit
@@ -1114,10 +1470,70 @@ private fun AmcTicketCard(
                 )
             }
 
+            val context = LocalContext.current
+            val hasGps = ticket.latitude != 0.0 || ticket.longitude != 0.0
+            val cardBitmap = remember(ticket.photoDataUrl) {
+                if (ticket.photoDataUrl.isNotBlank()) decodeDataUrlToBitmap(ticket.photoDataUrl) else null
+            }
+            if (cardBitmap != null || hasGps) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (cardBitmap != null) {
+                        Image(
+                            bitmap = cardBitmap.asImageBitmap(),
+                            contentDescription = "AMC ticket photo for ${ticket.id}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+                    if (hasGps) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "GPS: ${"%.5f".format(ticket.latitude)}, ${"%.5f".format(ticket.longitude)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = IndianGreen
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val mapsUri = Uri.parse(
+                                        "https://www.google.com/maps/dir/?api=1&destination=${ticket.latitude},${ticket.longitude}"
+                                    )
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, mapsUri))
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("amc_open_gps_btn")
+                            ) {
+                                Icon(Icons.Default.LocationOn, contentDescription = "Open GPS Map", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Open GPS Map")
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (canMarkArrived && ticket.status != "Resolved") {
+                    Button(
+                        onClick = onTechArrived,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("amc_tech_arrived_btn")
+                    ) {
+                        Icon(Icons.Default.WhereToVote, contentDescription = "Technician Arrived", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tech Arrived")
+                    }
+                }
                 if (ticket.status != "In Progress") {
                     OutlinedButton(onClick = { onUpdateStatus("In Progress") }) {
                         Text("In Progress")

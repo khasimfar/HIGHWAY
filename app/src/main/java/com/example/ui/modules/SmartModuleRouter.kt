@@ -467,6 +467,11 @@ fun SmartModuleRouter(
             profile = profile,
             onFeedback = onFeedback
         )
+        AppModule.MOU_PROFORMA -> MouProformaScreen(
+            profile = profile,
+            companyName = companyConfig.companyName,
+            onFeedback = onFeedback
+        )
         else -> Unit
     }
 }

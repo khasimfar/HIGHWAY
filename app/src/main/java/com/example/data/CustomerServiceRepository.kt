@@ -420,6 +420,19 @@ class CustomerServiceRepository(
                 message = "$customerName • $address • Tech Reaching: $resolvedAppointment • $gpsText • Navigate: $navLink".take(490),
                 type = "TICKET_AVAILABLE"
             )
+            if (uid.isNotBlank()) {
+                runCatching {
+                    postAlert(
+                        targetUid = uid,
+                        targetRole = "CUSTOMER",
+                        ticketId = docRef.id,
+                        ticketNumber = ticketNumber,
+                        title = "Ticket Raised: $ticketNumber",
+                        message = "Your $category request ($resolvedPriority) has been registered. Our technician will reach at $resolvedAppointment.".take(490),
+                        type = "TICKET_RAISED_CONFIRM"
+                    )
+                }
+            }
             Result.success(ticketNumber)
         } catch (e: CancellationException) {
             throw e
@@ -593,6 +606,7 @@ class CustomerServiceRepository(
                 )
             ).await()
             val istLabel = TicketScheduling.formatIstDateTime(checkInUtc)
+            val techName = ticket.assignedStaffName.ifBlank { "Engineer" }
             if (ticket.customerUid.isNotBlank()) {
                 runCatching {
                     postAlert(
@@ -600,11 +614,22 @@ class CustomerServiceRepository(
                         targetRole = "CUSTOMER",
                         ticketId = ticket.id,
                         ticketNumber = ticket.ticketNumber,
-                        title = "Technician Checked In (${ticket.ticketNumber})",
-                        message = "${ticket.assignedStaffName.ifBlank { "Engineer" }} checked in at your site on $istLabel.".take(490),
+                        title = "Technician Arrived (${ticket.ticketNumber})",
+                        message = "$techName has arrived and checked in at your site on $istLabel.".take(490),
                         type = "TECH_ARRIVAL"
                     )
                 }
+            }
+            runCatching {
+                postAlert(
+                    targetUid = "ADMIN_BROADCAST",
+                    targetRole = "ADMIN",
+                    ticketId = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    title = "Technician Arrived (${ticket.ticketNumber})",
+                    message = "$techName arrived & checked in at ${ticket.customerName} (${ticket.address}) on $istLabel.".take(490),
+                    type = "TECH_ARRIVAL"
+                )
             }
             Result.success(checkInUtc)
         } catch (e: CancellationException) {
@@ -627,15 +652,31 @@ class CustomerServiceRepository(
                 )
             ).await()
             val reachedAtLabel = TicketScheduling.formatIstDateTime(TicketScheduling.nowUtcIso())
-            postAlert(
-                targetUid = ticket.customerUid,
-                targetRole = "CUSTOMER",
-                ticketId = ticket.id,
-                ticketNumber = ticket.ticketNumber,
-                title = "Technician Arriving (${ticket.ticketNumber})",
-                message = "${ticket.assignedStaffName.ifBlank { "Engineer" }} is arriving at ${ticket.address} (Notified: $reachedAtLabel).".take(490),
-                type = "TECH_ARRIVAL"
-            )
+            val techName = ticket.assignedStaffName.ifBlank { "Engineer" }
+            if (ticket.customerUid.isNotBlank()) {
+                runCatching {
+                    postAlert(
+                        targetUid = ticket.customerUid,
+                        targetRole = "CUSTOMER",
+                        ticketId = ticket.id,
+                        ticketNumber = ticket.ticketNumber,
+                        title = "Technician Arrived (${ticket.ticketNumber})",
+                        message = "$techName has arrived / is reaching ${ticket.address} (Notified: $reachedAtLabel).".take(490),
+                        type = "TECH_ARRIVAL"
+                    )
+                }
+            }
+            runCatching {
+                postAlert(
+                    targetUid = "ADMIN_BROADCAST",
+                    targetRole = "ADMIN",
+                    ticketId = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    title = "Technician Arrived (${ticket.ticketNumber})",
+                    message = "$techName arrived at ${ticket.customerName} (${ticket.address}) — $reachedAtLabel.".take(490),
+                    type = "TECH_ARRIVAL"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

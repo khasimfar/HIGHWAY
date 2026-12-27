@@ -41,6 +41,7 @@ import com.example.ui.theme.IndianWhite
 import com.example.ui.theme.NavyBlue
 import com.example.ui.theme.Saffron
 import com.example.ui.theme.TricolourAccentBar
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String) {
@@ -160,13 +161,13 @@ fun MainAppScaffold(
                     ticketId = alert.ticketId,
                     ticketNumber = alert.ticketNumber
                 )
-                val ticketPoolDedupKey = if (
+                val isAmcTicketAlert = alert.type.startsWith("AMC_TICKET", ignoreCase = true)
+                val ticketPoolDedupKey = when {
                     alert.ticketId.isNotBlank() &&
-                    (alert.type == "TICKET_NEW" || alert.type == "TICKET_AVAILABLE")
-                ) {
-                    "SVC_${alert.ticketId}"
-                } else {
-                    ""
+                        (alert.type == "AMC_TICKET_NEW" || alert.type == "AMC_TICKET_AVAILABLE") -> "AMC_${alert.ticketId}"
+                    alert.ticketId.isNotBlank() &&
+                        (alert.type == "TICKET_NEW" || alert.type == "TICKET_AVAILABLE") -> "SVC_${alert.ticketId}"
+                    else -> ""
                 }
                 val alreadyPushedFromPool = ticketPoolDedupKey.isNotBlank() &&
                     ReminderAlarmReceiver.hasPushedAlertKey(context, ticketPoolDedupKey)
@@ -187,6 +188,7 @@ fun MainAppScaffold(
                     val route = when {
                         isAttendanceAlert -> "ATTENDANCE"
                         alert.type.contains("REMINDER", ignoreCase = true) || isAlarm -> "REMINDERS"
+                        isAmcTicketAlert -> "AMC_SUPPORT_PORTAL"
                         isTicketAlert -> "SERVICE_DESK"
                         else -> "REMINDERS"
                     }
@@ -297,6 +299,73 @@ fun MainAppScaffold(
         } else if (ticketsToPush.isNotEmpty()) {
             ReminderAlarmReceiver.markPushedAlertKeys(context, ticketsToPush.map { it.key })
         }
+    }
+
+    var openAmcTicketCount by remember(currentSessionUid) { mutableIntStateOf(0) }
+    var pendingAmcTicketCount by remember(currentSessionUid) { mutableIntStateOf(0) }
+    var amcPoolPrimed by remember(currentSessionUid) { mutableStateOf(false) }
+    val seenAmcKeys = remember(currentSessionUid) { mutableStateListOf<String>() }
+    val isStaffOrAdminActive = profile?.let {
+        it.active && (it.userRole == UserRole.ADMIN || it.userRole == UserRole.STAFF)
+    } == true
+    DisposableEffect(currentSessionUid, isStaffOrAdminActive) {
+        if (currentSessionUid.isBlank() || !isStaffOrAdminActive) {
+            return@DisposableEffect onDispose { }
+        }
+        val amcDb = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+        val reg = amcDb.collection("amc_tickets").addSnapshotListener { snap, err ->
+            if (err != null || snap == null) return@addSnapshotListener
+            val docs = snap.documents
+            openAmcTicketCount = docs.count { (it.getString("status") ?: "Open") == "Open" }
+            pendingAmcTicketCount = docs.count { (it.getString("status") ?: "") == "In Progress" }
+            val openDocs = docs.filter { (it.getString("status") ?: "Open") == "Open" }
+            val currentKeys = openDocs.map { "AMC_${it.id}" }
+            if (!amcPoolPrimed) {
+                // Prime existing AMC tickets silently on login so old alerts never replay
+                seenAmcKeys.addAll(currentKeys)
+                ReminderAlarmReceiver.markPushedAlertKeys(context, currentKeys)
+                amcPoolPrimed = true
+            } else {
+                val brandNew = openDocs.filter { d ->
+                    val key = "AMC_${d.id}"
+                    val createdSec = d.getTimestamp("createdAt")?.seconds
+                        ?: ((d.getLong("createdAtMs") ?: 0L) / 1000L)
+                    val isAfterLogin = createdSec == 0L || createdSec >= (sessionLoginSec - 120L)
+                    isAfterLogin && key !in seenAmcKeys && !ReminderAlarmReceiver.hasPushedAlertKey(context, key)
+                }
+                if (brandNew.isNotEmpty()) {
+                    val pushedKeys = mutableListOf<String>()
+                    brandNew.take(5).forEachIndexed { idx, d ->
+                        val key = "AMC_${d.id}"
+                        seenAmcKeys.add(key)
+                        pushedKeys.add(key)
+                        if (ReminderAlarmReceiver.isTicketPushEnabled(context)) {
+                            val lat = d.getDouble("latitude") ?: 0.0
+                            val lng = d.getDouble("longitude") ?: 0.0
+                            val hasGps = lat != 0.0 || lng != 0.0
+                            val gpsInfo = if (hasGps) " • GPS: ${"%.5f".format(lat)}, ${"%.5f".format(lng)}" else ""
+                            val custName = d.getString("customerName").orEmpty().ifBlank { "AMC Customer" }
+                            val category = d.getString("category").orEmpty().ifBlank { "AMC Support" }
+                            ReminderAlarmReceiver.showPushAlertNotification(
+                                context = context,
+                                notifId = 7100 + ((key.hashCode() and 0x0FFF) + idx),
+                                title = "New AMC Ticket: ${d.getString("ticketId").orEmpty().ifBlank { d.id }}",
+                                message = "$custName • $category$gpsInfo — Tap to open AMC Tickets",
+                                route = "AMC_SUPPORT_PORTAL",
+                                isAlarm = false,
+                                isTicketAlert = true,
+                                navLat = lat.takeIf { hasGps },
+                                navLng = lng.takeIf { hasGps }
+                            )
+                        }
+                    }
+                    ReminderAlarmReceiver.markPushedAlertKeys(context, pushedKeys)
+                }
+            }
+        }
+        onDispose { reg.remove() }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -479,6 +548,8 @@ fun MainAppScaffold(
                         billingIspViewModel = billingIspViewModel,
                         stockViewModel = stockViewModel,
                         initialDeepLinkRoute = initialDeepLinkRoute,
+                        openAmcTicketCount = openAmcTicketCount,
+                        pendingAmcTicketCount = pendingAmcTicketCount,
                         onSignOut = performSignOut,
                         onLocalFeedback = { msg ->
                             scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -514,10 +585,14 @@ private fun AuthenticatedWorkspace(
     initialDeepLinkRoute: String?,
     onSignOut: () -> Unit,
     onLocalFeedback: (String) -> Unit,
-    stockViewModel: StockViewModel? = null
+    stockViewModel: StockViewModel? = null,
+    openAmcTicketCount: Int = 0,
+    pendingAmcTicketCount: Int = 0
 ) {
     val context = LocalContext.current
     val isCustomerOnly = isCustomerServiceDeskOnly(profile.userRole)
+    val isStaffOrAdminActive = profile.active &&
+        (profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.STAFF)
     var currentTab by remember(profile.userId, profile.role) { mutableStateOf(MainTab.OVERVIEW) }
     var activeModule by remember(profile.userId, profile.role) {
         mutableStateOf<AppModule?>(if (isCustomerOnly) AppModule.SERVICE_DESK else null)
@@ -554,6 +629,7 @@ private fun AuthenticatedWorkspace(
                 "ATTENDANCE" -> activeModule = AppModule.ATTENDANCE
                 "SERVICE_DESK" -> activeModule = AppModule.SERVICE_DESK
                 "AMC_SUPPORT_PORTAL" -> activeModule = AppModule.AMC_SUPPORT_PORTAL
+                "MOU_PROFORMA" -> activeModule = AppModule.MOU_PROFORMA
                 "TICKETS" -> activeModule = AppModule.TICKETS
                 "WHATSAPP_BUSINESS_TICKET" -> activeModule = AppModule.WHATSAPP_BUSINESS_TICKET
                 "BARCODE_MATERIALS" -> activeModule = AppModule.BARCODE_MATERIALS
@@ -836,27 +912,60 @@ private fun AuthenticatedWorkspace(
                                 AppModule.REMINDERS,
                                 AppModule.SERVICE_DESK,
                                 AppModule.AMC_SUPPORT_PORTAL,
+                                AppModule.MOU_PROFORMA,
                                 AppModule.AI_DASHBOARD,
                                 AppModule.SALARY_PAYROLL,
-                                AppModule.COMPANY_OFFICES ->
-                                    SmartModuleRouter(
-                                        module = module,
-                                        profile = profile,
-                                        users = users,
-                                        attendance = attendance,
-                                        expenses = expenses,
-                                        smartViewModel = smartViewModel,
-                                        billingIspViewModel = billingIspViewModel,
-                                        onOpenModule = { activeModule = it },
-                                        onUpdateOwnWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
-                                        onTrackEmployeeLocation = onTrackEmployeeLocation,
-                                        onFeedback = onLocalFeedback,
-                                        prefillQrData = pendingQrTicketPrefill,
-                                        onClearPrefillQr = { pendingQrTicketPrefill = null },
-                                        onShowTicketOnMap = onShowTicketOnMap,
-                                        stockViewModel = stockViewModel,
-                                        onCloseModule = { activeModule = null }
-                                    )
+                                AppModule.COMPANY_OFFICES -> {
+                                    if (module == AppModule.SERVICE_DESK && isStaffOrAdminActive) {
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            AmcTicketsShortcutBanner(
+                                                newCount = openAmcTicketCount,
+                                                pendingCount = pendingAmcTicketCount,
+                                                onOpen = { activeModule = AppModule.AMC_SUPPORT_PORTAL },
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                                SmartModuleRouter(
+                                                    module = module,
+                                                    profile = profile,
+                                                    users = users,
+                                                    attendance = attendance,
+                                                    expenses = expenses,
+                                                    smartViewModel = smartViewModel,
+                                                    billingIspViewModel = billingIspViewModel,
+                                                    onOpenModule = { activeModule = it },
+                                                    onUpdateOwnWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                                    onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                                    onFeedback = onLocalFeedback,
+                                                    prefillQrData = pendingQrTicketPrefill,
+                                                    onClearPrefillQr = { pendingQrTicketPrefill = null },
+                                                    onShowTicketOnMap = onShowTicketOnMap,
+                                                    stockViewModel = stockViewModel,
+                                                    onCloseModule = { activeModule = null }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        SmartModuleRouter(
+                                            module = module,
+                                            profile = profile,
+                                            users = users,
+                                            attendance = attendance,
+                                            expenses = expenses,
+                                            smartViewModel = smartViewModel,
+                                            billingIspViewModel = billingIspViewModel,
+                                            onOpenModule = { activeModule = it },
+                                            onUpdateOwnWhatsAppPhone = viewModel::updateOwnWhatsAppPhone,
+                                            onTrackEmployeeLocation = onTrackEmployeeLocation,
+                                            onFeedback = onLocalFeedback,
+                                            prefillQrData = pendingQrTicketPrefill,
+                                            onClearPrefillQr = { pendingQrTicketPrefill = null },
+                                            onShowTicketOnMap = onShowTicketOnMap,
+                                            stockViewModel = stockViewModel,
+                                            onCloseModule = { activeModule = null }
+                                        )
+                                    }
+                                }
                                 AppModule.EMPLOYEES -> StaffManagementScreen(
                                     staffRegistry = staffRegistry,
                                     users = users,
@@ -1156,19 +1265,31 @@ private fun AuthenticatedWorkspace(
                                         }
                                     } else null
                                 )
-                                MainTab.TICKETS -> TicketsScreen(
-                                    profile = profile,
-                                    tickets = tickets,
-                                    staffMembers = staffUsers,
-                                    isSubmitting = isSubmitting,
-                                    onCreateTicket = viewModel::createTicket,
-                                    onUpdateStatus = viewModel::updateTicketStatus,
-                                    onUploadDailyWork = viewModel::uploadDailyTicketProgress,
-                                    onAssignTicket = viewModel::assignTicket,
-                                    onClaimTicket = viewModel::claimTicket,
-                                    onFeedback = onLocalFeedback,
-                                    companyName = companyConfig.companyName
-                                )
+                                MainTab.TICKETS -> Column(modifier = Modifier.fillMaxSize()) {
+                                    if (isStaffOrAdminActive) {
+                                        AmcTicketsShortcutBanner(
+                                            newCount = openAmcTicketCount,
+                                            pendingCount = pendingAmcTicketCount,
+                                            onOpen = { activeModule = AppModule.AMC_SUPPORT_PORTAL },
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                        TicketsScreen(
+                                            profile = profile,
+                                            tickets = tickets,
+                                            staffMembers = staffUsers,
+                                            isSubmitting = isSubmitting,
+                                            onCreateTicket = viewModel::createTicket,
+                                            onUpdateStatus = viewModel::updateTicketStatus,
+                                            onUploadDailyWork = viewModel::uploadDailyTicketProgress,
+                                            onAssignTicket = viewModel::assignTicket,
+                                            onClaimTicket = viewModel::claimTicket,
+                                            onFeedback = onLocalFeedback,
+                                            companyName = companyConfig.companyName
+                                        )
+                                    }
+                                }
                                 MainTab.ACCOUNT -> {
                                     val custQrDir by smartViewModel.customerQrDirectory.collectAsStateWithLifecycle()
                                     val genCustQr by smartViewModel.generatedCustomerPortalQr.collectAsStateWithLifecycle()
@@ -1200,6 +1321,63 @@ private fun AuthenticatedWorkspace(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmcTicketsShortcutBanner(
+    newCount: Int,
+    pendingCount: Int,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onOpen,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag("open_amc_tickets_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    Icons.Default.VerifiedUser,
+                    contentDescription = "AMC Tickets",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Column {
+                    Text(
+                        text = "AMC Tickets (Separate)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "New: $newCount • Pending: $pendingCount • GPS & Photo verified",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onOpen,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("open_amc_tickets_btn")
+            ) {
+                Text("Open")
             }
         }
     }

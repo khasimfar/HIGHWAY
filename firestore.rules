@@ -2752,6 +2752,7 @@ service cloud.firestore {
                'ticketId', 'customerName', 'contactNumber', 'plan', 'category',
                'priority', 'description', 'status', 'visitNumber', 'petrolExtra',
                'monthKey', 'createdAtMs', 'createdByEmail', 'createdByUid',
+               'latitude', 'longitude', 'photoDataUrl',
                'createdAt', 'updatedAt'
              ]) &&
              data.ticketId is string && data.ticketId.size() >= 3 && data.ticketId.size() <= 40 &&
@@ -2768,6 +2769,9 @@ service cloud.firestore {
              data.createdAtMs is int && data.createdAtMs > 0 &&
              data.createdByEmail is string && data.createdByEmail.size() <= 150 &&
              data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 240000)) &&
              hasValidTimestampsOnCreate(data);
     }
 
@@ -2779,6 +2783,12 @@ service cloud.firestore {
                        isValidAmcTicket(incoming()) &&
                        incoming().createdByUid == request.auth.uid &&
                        incoming().status == 'Open' &&
+                       'latitude' in incoming() && 'longitude' in incoming() &&
+                       (incoming().latitude != 0 || incoming().longitude != 0) &&
+                       'photoDataUrl' in incoming() &&
+                       incoming().photoDataUrl is string &&
+                       incoming().photoDataUrl.size() >= 20 &&
+                       incoming().photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
                        hasValidTimestampsOnCreate(incoming());
       allow update: if isSignedIn() &&
                        isValidId(ticketDocId) &&
