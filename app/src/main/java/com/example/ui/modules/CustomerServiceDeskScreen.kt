@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -521,9 +522,13 @@ fun CustomerServiceDeskScreen(
 
     captureComplaintPhotoSlot?.let { slot ->
         CameraXPhotoCaptureDialog(
-            title = "Live Complaint Camera Photo #$slot",
-            subtitle = "Capture live camera photo of the fault or equipment. Gallery uploads are disabled.",
-            filePrefix = "complaint_p$slot",
+            title = if (slot == 1) "Site Visit & Maintenance Photo (1/2)" else "Camera Problem Photo (2/2)",
+            subtitle = if (slot == 1) {
+                "Mandatory: Capture 1 live camera photo of the site / maintenance area."
+            } else {
+                "Mandatory: Capture 1 live camera photo of the camera problem."
+            },
+            filePrefix = if (slot == 1) "site_visit_p1" else "camera_problem_p2",
             onDismiss = { captureComplaintPhotoSlot = null },
             onCaptured = { path ->
                 if (slot == 1) photoUri1 = path else photoUri2 = path
@@ -1416,7 +1421,7 @@ fun CustomerServiceDeskScreen(
                         }
 
                         Text(
-                            "Mandatory proof: 2 live CameraX photos (Gallery option disabled) + live GPS location.",
+                            "Mandatory: Live GPS + Site Visit/Maintenance (1 photo) + Camera Problem (1 photo).",
                             style = MaterialTheme.typography.labelMedium,
                             color = NavyBlue,
                             fontWeight = FontWeight.SemiBold
@@ -1426,17 +1431,25 @@ fun CustomerServiceDeskScreen(
                                 onClick = { captureComplaintPhotoSlot = 1 },
                                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("complaint_camera_button")
                             ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (photoUri1.isBlank()) "Photo #1 *" else "Photo #1 ✓")
+                                Icon(Icons.Default.CameraAlt, contentDescription = "Site visit and maintenance photo", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (photoUri1.isBlank()) "Site / Maint. *" else "Site / Maint. ✓",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = { captureComplaintPhotoSlot = 2 },
                                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("complaint_camera_button_2")
                             ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (photoUri2.isBlank()) "Photo #2 *" else "Photo #2 ✓")
+                                Icon(Icons.Default.Videocam, contentDescription = "Camera problem photo", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (photoUri2.isBlank()) "Cam Problem *" else "Cam Problem ✓",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -1470,8 +1483,8 @@ fun CustomerServiceDeskScreen(
                         val missingHints = buildList {
                             if (address.trim().length < 2) add("Address")
                             if (description.trim().length < 3) add("Description (3+ chars)")
-                            if (photoUri1.isBlank()) add("Photo #1")
-                            if (photoUri2.isBlank()) add("Photo #2")
+                            if (photoUri1.isBlank()) add("Site/Maint. Photo")
+                            if (photoUri2.isBlank()) add("Camera Problem Photo")
                             if (!gpsCaptured || (lat == 0.0 && lng == 0.0)) add("Live GPS")
                         }
                         if (missingHints.isNotEmpty()) {
@@ -1490,10 +1503,12 @@ fun CustomerServiceDeskScreen(
                                         onFeedback("Enter the service address (at least 2 characters).")
                                     description.trim().length < 3 ->
                                         onFeedback("Enter a problem description (at least 3 characters).")
-                                    photoUri1.isBlank() || photoUri2.isBlank() ->
-                                        onFeedback("Capture 2 live CameraX photos before generating the ticket.")
+                                    photoUri1.isBlank() ->
+                                        onFeedback("Capture 1 Site Visit & Maintenance photo before raising the ticket.")
+                                    photoUri2.isBlank() ->
+                                        onFeedback("Capture 1 Camera Problem photo before raising the ticket.")
                                     !gpsCaptured || (lat == 0.0 && lng == 0.0) ->
-                                        onFeedback("Tap 'Capture GPS *' to lock live location before generating the ticket.")
+                                        onFeedback("Tap 'Capture GPS *' to lock live location before raising the ticket.")
                                     !TicketScheduling.isValidWindow(scheduledStartUtc, scheduledEndUtc) ->
                                         onFeedback("Scheduled visit End Time must be after Start Time.")
                                     else -> {

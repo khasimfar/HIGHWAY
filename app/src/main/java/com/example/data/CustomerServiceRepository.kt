@@ -221,10 +221,10 @@ class CustomerServiceRepository(
             require(address.trim().length >= 2) { "Service address is required." }
             require(description.trim().length >= 3) { "Complaint description is required (3+ characters)." }
             require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
-                "Capture 2 live CameraX photos of the fault before submitting a complaint."
+                "Capture 1 Site Visit & Maintenance photo and 1 Camera Problem photo before submitting."
             }
             require(latitude != 0.0 || longitude != 0.0) {
-                "Capture live GPS location before submitting a complaint."
+                "Live GPS location is mandatory before submitting a customer ticket."
             }
 
             val resolvedPriority = TicketPriority.normalize(priority).value

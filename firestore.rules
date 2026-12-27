@@ -1742,7 +1742,12 @@ service cloud.firestore {
                           incoming().get('railwireTicketId', '') == '' &&
                           incoming().get('railwireSyncStatus', 'NOT_CONNECTED') in ['NOT_CONNECTED', 'PENDING_CREATE'] &&
                           incoming().reopenCount == 0 &&
-                          incoming().completedAtMs == 0) ||
+                          incoming().completedAtMs == 0 &&
+                          (!(incoming().get('sourceChannel', 'APK') in ['APK', 'WEB_PORTAL']) || (
+                            (incoming().latitude != 0 || incoming().longitude != 0) &&
+                            incoming().get('photoUri1', '').size() >= 10 &&
+                            incoming().get('photoUri2', '').size() >= 10
+                          ))) ||
                          isAdmin()
                        );
 

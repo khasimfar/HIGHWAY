@@ -100,6 +100,8 @@ const state = {
   latitude: 0,
   longitude: 0,
   gpsCaptured: false,
+  siteVisitPhotoDataUrl: "",
+  cameraProblemPhotoDataUrl: "",
   freeServiceChecked: false,
   lastStatusQrUrl: "",
   lastTicketId: ""
@@ -432,11 +434,11 @@ function updatePortalGpsUi() {
   const btn = $("portalCaptureGpsBtn");
   const ready = state.gpsCaptured && (state.latitude !== 0 || state.longitude !== 0);
   if (box) box.classList.toggle("ready", ready);
-  if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location";
+  if (btn) btn.textContent = ready ? "GPS Captured ✓ (Refresh)" : "Capture GPS Location *";
   if (statusEl) {
     statusEl.textContent = ready
       ? `Live GPS Locked: ${state.latitude.toFixed(6)}, ${state.longitude.toFixed(6)}`
-      : "Optional if blocked by browser: Tap Capture GPS so our technician can navigate directly, or enter your full address above.";
+      : "Required: Tap Capture GPS Location so our technician can navigate to your exact site.";
   }
   if (mapLink) {
     if (ready) {
@@ -448,6 +450,105 @@ function updatePortalGpsUi() {
     }
   }
   updatePortalChargeBanner();
+}
+
+function compressCustomerPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Unsupported or corrupted image file."));
+      img.onload = () => {
+        const maxDim = 800;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return reject(new Error("Unable to compress photo in this browser."));
+        ctx.drawImage(img, 0, 0, w, h);
+        for (const q of [0.68, 0.56, 0.44, 0.34]) {
+          const out = canvas.toDataURL("image/jpeg", q);
+          if (out.length <= 210000) return resolve(out);
+        }
+        const c2 = document.createElement("canvas");
+        c2.width = Math.max(1, Math.round(w * 0.65));
+        c2.height = Math.max(1, Math.round(h * 0.65));
+        c2.getContext("2d").drawImage(img, 0, 0, c2.width, c2.height);
+        const outSmall = c2.toDataURL("image/jpeg", 0.4);
+        if (outSmall.length <= 220000) return resolve(outSmall);
+        reject(new Error("Photo is too large after compression. Please pick a smaller image."));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function clearPortalPhoto(kind) {
+  const isSite = kind === "site";
+  if (isSite) state.siteVisitPhotoDataUrl = "";
+  else state.cameraProblemPhotoDataUrl = "";
+  const input = $(isSite ? "portalSitePhotoInput" : "portalCameraPhotoInput");
+  const preview = $(isSite ? "portalSitePhotoPreview" : "portalCameraPhotoPreview");
+  const removeBtn = $(isSite ? "portalSitePhotoRemoveBtn" : "portalCameraPhotoRemoveBtn");
+  const statusEl = $(isSite ? "portalSitePhotoStatus" : "portalCameraPhotoStatus");
+  const box = $(isSite ? "portalSitePhotoBox" : "portalCameraPhotoBox");
+  if (input) input.value = "";
+  if (preview) {
+    preview.src = "";
+    preview.classList.add("hidden");
+  }
+  if (removeBtn) removeBtn.classList.add("hidden");
+  if (box) box.classList.remove("ready");
+  if (statusEl) {
+    statusEl.textContent = isSite
+      ? "Required: Capture or select 1 clear photo of the site / maintenance location."
+      : "Required: Capture or select 1 clear photo of the camera / issue screen.";
+  }
+}
+
+async function handlePortalPhotoChange(kind, ev) {
+  const file = ev.target?.files?.[0];
+  if (!file) {
+    clearPortalPhoto(kind);
+    return;
+  }
+  if (!String(file.type || "").startsWith("image/")) {
+    clearPortalPhoto(kind);
+    showBanner("Please select a valid image file.", true);
+    return;
+  }
+  const isSite = kind === "site";
+  const preview = $(isSite ? "portalSitePhotoPreview" : "portalCameraPhotoPreview");
+  const removeBtn = $(isSite ? "portalSitePhotoRemoveBtn" : "portalCameraPhotoRemoveBtn");
+  const statusEl = $(isSite ? "portalSitePhotoStatus" : "portalCameraPhotoStatus");
+  const box = $(isSite ? "portalSitePhotoBox" : "portalCameraPhotoBox");
+  if (statusEl) statusEl.textContent = "Compressing photo...";
+  try {
+    const dataUrl = await compressCustomerPhoto(file);
+    if (isSite) state.siteVisitPhotoDataUrl = dataUrl;
+    else state.cameraProblemPhotoDataUrl = dataUrl;
+    if (preview) {
+      preview.src = dataUrl;
+      preview.classList.remove("hidden");
+    }
+    if (removeBtn) removeBtn.classList.remove("hidden");
+    if (box) box.classList.add("ready");
+    if (statusEl) {
+      const kb = Math.round((dataUrl.length * 0.75) / 1024);
+      statusEl.textContent = `Photo attached ✓ (${kb} KB)`;
+    }
+    setPortalSubmitError("");
+  } catch (err) {
+    clearPortalPhoto(kind);
+    showBanner(err?.message || "Could not process photo.", true);
+  }
 }
 
 function capturePortalGpsLocation() {
@@ -866,15 +967,19 @@ async function openTicketDetailModal(ticket) {
   body.append(detailChargeCard);
 
   if (Array.isArray(ticket.photoUrls) && ticket.photoUrls.length > 0) {
-    const directStorageUrls = ticket.photoUrls.filter((u) => typeof u === "string" && u.startsWith("https://"));
-    const hasPortalPhotos = ticket.photoUrls.some((u) => typeof u === "string" && !u.startsWith("https://"));
+    const directStorageUrls = ticket.photoUrls.filter(
+      (u) => typeof u === "string" && (u.startsWith("https://") || u.startsWith("data:image/"))
+    );
+    const hasPortalPhotos = ticket.photoUrls.some(
+      (u) => typeof u === "string" && !u.startsWith("https://") && !u.startsWith("data:image/")
+    );
     const photoWrap = el("div", "photo-preview-grid");
-    for (const u of directStorageUrls) {
+    directStorageUrls.forEach((u, i) => {
       const img = document.createElement("img");
       img.src = u;
-      img.alt = `Ticket ${ticket.ticketId} attachment`;
+      img.alt = i === 0 ? "Site Visit & Maintenance photo" : "Camera Problem photo";
       photoWrap.append(img);
-    }
+    });
     if (directStorageUrls.length > 0) {
       body.append(photoWrap);
     }
@@ -1011,16 +1116,31 @@ async function handleSubmitTicket(ev) {
     $("portalDescription")?.focus();
     return;
   }
-  if (!gmailMode && (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0))) {
-    const msg = "GPS location is required for Mobile OTP portal tickets. Tap 'Capture GPS Location' first, or sign in with Gmail/Email to submit using your address.";
+  if (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0)) {
+    const msg = "Live GPS location is mandatory to raise a customer ticket. Tap 'Capture GPS Location *' first.";
     setPortalSubmitError(msg);
     showBanner(msg, true);
     $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
+  if (!state.siteVisitPhotoDataUrl || !state.siteVisitPhotoDataUrl.startsWith("data:image/")) {
+    const msg = "Site Visit & Maintenance photo (1 photo) is mandatory. Please capture or select it first.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalSitePhotoInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  if (!state.cameraProblemPhotoDataUrl || !state.cameraProblemPhotoDataUrl.startsWith("data:image/")) {
+    const msg = "Camera Problem photo (1 photo) is mandatory. Please capture or select it first.";
+    setPortalSubmitError(msg);
+    showBanner(msg, true);
+    $("portalCameraPhotoInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
 
-  const submitLat = state.gpsCaptured ? state.latitude : 0;
-  const submitLng = state.gpsCaptured ? state.longitude : 0;
+  const submitLat = state.latitude;
+  const submitLng = state.longitude;
+  const attachedPhotoUrls = [state.siteVisitPhotoDataUrl, state.cameraProblemPhotoDataUrl];
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
@@ -1055,9 +1175,9 @@ async function handleSubmitTicket(ev) {
         address: address.slice(0, 250),
         category,
         description: description.slice(0, 1200),
-        photoUri1: "",
-        photoUri2: "",
-        photoUrls: [],
+        photoUri1: state.siteVisitPhotoDataUrl,
+        photoUri2: state.cameraProblemPhotoDataUrl,
+        photoUrls: attachedPhotoUrls,
         beforePhotoUri1: "",
         beforePhotoUri2: "",
         latitude: submitLat,
@@ -1146,7 +1266,7 @@ async function handleSubmitTicket(ev) {
         description,
         latitude: submitLat,
         longitude: submitLng,
-        photoUrls: []
+        photoUrls: attachedPhotoUrls
       });
       ticketId = res.data?.ticketId || res.data?.ticketNumber || "";
       createdDocId = res.data?.ticketDocId || ticketId;
@@ -1172,7 +1292,7 @@ async function handleSubmitTicket(ev) {
       resolutionRemarks: "",
       customerName: custNameInput,
       customerMobile: custMobileInput,
-      photoUrls: [],
+      photoUrls: attachedPhotoUrls,
       freeServiceApplied: Boolean(state.freeServiceChecked),
       createdAtMs: nowMs,
       updatedAtMs: nowMs
@@ -1191,6 +1311,8 @@ async function handleSubmitTicket(ev) {
     state.longitude = 0;
     state.gpsCaptured = false;
     state.freeServiceChecked = false;
+    clearPortalPhoto("site");
+    clearPortalPhoto("camera");
     updatePortalGpsUi();
 
     state.lastTicketId = ticketId;
@@ -1276,6 +1398,10 @@ function bindEvents() {
     renderMyTickets();
   });
   $("portalCaptureGpsBtn")?.addEventListener("click", capturePortalGpsLocation);
+  $("portalSitePhotoInput")?.addEventListener("change", (ev) => handlePortalPhotoChange("site", ev));
+  $("portalSitePhotoRemoveBtn")?.addEventListener("click", () => clearPortalPhoto("site"));
+  $("portalCameraPhotoInput")?.addEventListener("change", (ev) => handlePortalPhotoChange("camera", ev));
+  $("portalCameraPhotoRemoveBtn")?.addEventListener("click", () => clearPortalPhoto("camera"));
   $("portalTicketForm")?.addEventListener("submit", handleSubmitTicket);
   $("portalCategory")?.addEventListener("change", (ev) => {
     syncPortalHighlightChips(ev.target.value);

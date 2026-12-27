@@ -259,12 +259,36 @@
           <div id="portalGpsBox" class="mandatory-proof-box">
             <div class="section-head" style="margin-bottom:6px;">
               <div>
-                <label style="margin:0;">Live GPS Location (Recommended)</label>
-                <div id="portalGpsStatus" class="muted" style="font-size:13px;">Optional if blocked by browser: Tap Capture GPS so our technician can navigate directly, or enter your full address above.</div>
+                <label style="margin:0;">Live GPS Location * (Mandatory)</label>
+                <div id="portalGpsStatus" class="muted" style="font-size:13px;">Required: Tap Capture GPS Location so our technician can navigate to your exact site.</div>
               </div>
-              <button id="portalCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location</button>
+              <button id="portalCaptureGpsBtn" class="btn btn-primary" type="button">Capture GPS Location *</button>
             </div>
             <a id="portalGpsMapLink" class="hidden muted" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:700;">View Captured Location on Map</a>
+          </div>
+
+          <div id="portalSitePhotoBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <div>
+                <label for="portalSitePhotoInput" style="margin:0;">Site Visit &amp; Maintenance Photo * (1 Photo Required)</label>
+                <div id="portalSitePhotoStatus" class="muted" style="font-size:13px;">Required: Capture or select 1 clear photo of the site / maintenance location.</div>
+              </div>
+              <button id="portalSitePhotoRemoveBtn" class="btn btn-outline hidden" type="button">Remove</button>
+            </div>
+            <input id="portalSitePhotoInput" type="file" accept="image/*" capture="environment" style="width:100%;" />
+            <img id="portalSitePhotoPreview" class="hidden" alt="Site visit and maintenance preview" style="width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-top:8px;border:1px solid rgba(148,163,184,0.35);" />
+          </div>
+
+          <div id="portalCameraPhotoBox" class="mandatory-proof-box">
+            <div class="section-head" style="margin-bottom:6px;">
+              <div>
+                <label for="portalCameraPhotoInput" style="margin:0;">Camera Problem Photo * (1 Photo Required)</label>
+                <div id="portalCameraPhotoStatus" class="muted" style="font-size:13px;">Required: Capture or select 1 clear photo of the camera / issue screen.</div>
+              </div>
+              <button id="portalCameraPhotoRemoveBtn" class="btn btn-outline hidden" type="button">Remove</button>
+            </div>
+            <input id="portalCameraPhotoInput" type="file" accept="image/*" capture="environment" style="width:100%;" />
+            <img id="portalCameraPhotoPreview" class="hidden" alt="Camera problem preview" style="width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-top:8px;border:1px solid rgba(148,163,184,0.35);" />
           </div>
 
           <div id="portalSubmitErrorBox" class="hidden banner banner-error" role="alert"></div>
