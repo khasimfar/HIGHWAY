@@ -3,6 +3,11 @@
     <string name="brand_title">HIGHWAY EYE</string>
     <string name="brand_subtitle">NETWORK MANAGEMENT SYSTEM</string>
     <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="email_or_amc_id_label">Email or AMC Login ID</string>
+    <string name="password_label">Password</string>
+    <string name="sign_in_email">Sign In</string>
+    <string name="create_account_email">Create Account</string>
+    <string name="or_divider">OR</string>
     <string name="sign_out">Logout</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_map">Field Map</string>

@@ -73,6 +73,11 @@ fun HighwayEyeRoot(
         )
     } else {
         val uid = user.uid
+        val effectiveRoleHint = if (isAmcSyntheticEmail(user.email) || !user.isEmailVerified) {
+            UserRole.CUSTOMER
+        } else {
+            selectedRoleHint
+        }
         key(uid) {
             val viewModel: HighwayEyeViewModel = viewModel(
                 key = "base_$uid",
@@ -86,7 +91,7 @@ fun HighwayEyeRoot(
                         HighwayEyeViewModel(
                             repository = HighwayEyeRepository(db, Firebase.auth),
                             currentUserId = uid,
-                            initialRoleHint = selectedRoleHint
+                            initialRoleHint = effectiveRoleHint
                         )
                     }
                 }

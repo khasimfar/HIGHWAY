@@ -5,14 +5,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,10 +29,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -34,7 +45,9 @@ import com.example.data.DomainAppLinkRouter
 import com.example.data.HighwayEyeRepository
 import com.example.data.UserRole
 import com.example.data.attemptAutoSignIn
+import com.example.data.createAccountWithEmailPassword
 import com.example.data.onGoogleSignInClicked
+import com.example.data.signInWithEmailPassword
 import com.example.ui.theme.IndianGreen
 import com.example.ui.theme.IndianWhite
 import com.example.ui.theme.NavyBlue
@@ -48,11 +61,18 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isEmailLoading by remember { mutableStateOf(false) }
+    var isSignUpLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var emailInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    val anyLoading = isLoading || isEmailLoading || isSignUpLoading
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -300,7 +320,7 @@ fun AuthScreen(
                                     }
                                 )
                             },
-                            enabled = !isLoading,
+                            enabled = !anyLoading,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = NavyBlue,
                                 contentColor = Color.White
@@ -324,6 +344,180 @@ fun AuthScreen(
                                     text = stringResource(R.string.sign_in_with_google),
                                     style = MaterialTheme.typography.labelLarge
                                 )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                            Text(
+                                text = stringResource(R.string.or_divider),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                        }
+
+                        OutlinedTextField(
+                            value = emailInput,
+                            onValueChange = {
+                                emailInput = it
+                                errorMessage = null
+                            },
+                            label = { Text(stringResource(R.string.email_or_amc_id_label)) },
+                            placeholder = { Text("you@example.com or amc_id") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Email, contentDescription = null)
+                            },
+                            singleLine = true,
+                            enabled = !anyLoading,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("email_auth_input")
+                        )
+
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = {
+                                passwordInput = it
+                                errorMessage = null
+                            },
+                            label = { Text(stringResource(R.string.password_label)) },
+                            placeholder = { Text("Min 6 characters") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Lock, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showPassword = !showPassword },
+                                    modifier = Modifier.testTag("password_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showPassword) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            enabled = !anyLoading,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focusManager.clearFocus()
+                                    if (!anyLoading) {
+                                        isEmailLoading = true
+                                        errorMessage = null
+                                        signInWithEmailPassword(
+                                            rawEmailOrId = emailInput,
+                                            password = passwordInput,
+                                            scope = scope,
+                                            onAuthSuccess = {
+                                                isEmailLoading = false
+                                                onRoleSelected(UserRole.CUSTOMER)
+                                                onAuthSuccess()
+                                            },
+                                            onAuthError = { msg ->
+                                                isEmailLoading = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    }
+                                }
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("password_auth_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    isEmailLoading = true
+                                    errorMessage = null
+                                    signInWithEmailPassword(
+                                        rawEmailOrId = emailInput,
+                                        password = passwordInput,
+                                        scope = scope,
+                                        onAuthSuccess = {
+                                            isEmailLoading = false
+                                            onRoleSelected(UserRole.CUSTOMER)
+                                            onAuthSuccess()
+                                        },
+                                        onAuthError = { msg ->
+                                            isEmailLoading = false
+                                            errorMessage = msg
+                                        }
+                                    )
+                                },
+                                enabled = !anyLoading,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("email_sign_in_button")
+                            ) {
+                                if (isEmailLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text(stringResource(R.string.sign_in_email), maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    isSignUpLoading = true
+                                    errorMessage = null
+                                    createAccountWithEmailPassword(
+                                        rawEmail = emailInput,
+                                        password = passwordInput,
+                                        scope = scope,
+                                        onAuthSuccess = {
+                                            isSignUpLoading = false
+                                            onRoleSelected(UserRole.CUSTOMER)
+                                            onAuthSuccess()
+                                        },
+                                        onAuthError = { msg ->
+                                            isSignUpLoading = false
+                                            errorMessage = msg
+                                        }
+                                    )
+                                },
+                                enabled = !anyLoading,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("email_sign_up_button")
+                            ) {
+                                if (isSignUpLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text(stringResource(R.string.create_account_email), maxLines = 1)
+                                }
                             }
                         }
                     }
