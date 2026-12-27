@@ -24,6 +24,7 @@ import com.example.camscanner.data.CameraScanPorts
 import com.example.camscanner.data.DiscoveredDevice
 import com.example.camscanner.data.SavedCameraEntity
 import com.example.camscanner.data.ScanConfig
+import com.example.camscanner.scanner.CameraMacVendorLookup
 import com.example.camscanner.security.CredentialVault
 import com.example.camscanner.security.NetworkSafetyValidator
 import com.example.camscanner.vendor.VendorAdapterRegistry
@@ -33,12 +34,23 @@ internal fun NetworkScanView(
     uiState: CameraScannerUiState,
     onUpdateConfig: ((ScanConfig) -> ScanConfig) -> Unit,
     onStartScan: () -> Unit,
+    onStartAllIpSeriesScan: () -> Unit,
+    onFindByMac: (String) -> Unit,
     onCancelScan: () -> Unit,
     onSelectDevice: (DiscoveredDevice) -> Unit,
     onExportCsv: () -> Unit
 ) {
     val cfg = uiState.scanConfig
     var maxLimitText by remember(cfg.maxAddresses) { mutableStateOf(cfg.maxAddresses.toString()) }
+    var macInput by remember(cfg.macLookupQuery) { mutableStateOf(cfg.macLookupQuery) }
+    val macQueryHex = remember(cfg.macLookupQuery) { CameraMacVendorLookup.normalizeHex(cfg.macLookupQuery) }
+    val displayedDevices = remember(uiState.discoveredDevices, macQueryHex) {
+        if (macQueryHex.isEmpty()) {
+            uiState.discoveredDevices
+        } else {
+            uiState.discoveredDevices.filter { CameraMacVendorLookup.matchesQuery(it.macAddress, macQueryHex) }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -199,6 +211,64 @@ internal fun NetworkScanView(
                         }
                     }
 
+                    FilledTonalButton(
+                        onClick = onStartAllIpSeriesScan,
+                        enabled = !uiState.isScanning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("scan_all_ip_series_btn")
+                    ) {
+                        Icon(Icons.Default.Hub, contentDescription = "Scan all IP series")
+                        Spacer(Modifier.width(8.dp))
+                        Text("Scan All IP Series (192.168 / 10.0 / 172.16)")
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    Text("Find IP Camera by MAC Address", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = macInput,
+                            onValueChange = { next ->
+                                macInput = next
+                                onUpdateConfig { it.copy(macLookupQuery = next) }
+                            },
+                            label = { Text("MAC (e.g. 44:19:B6 or partial)") },
+                            singleLine = true,
+                            trailingIcon = {
+                                if (macInput.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            macInput = ""
+                                            onUpdateConfig { it.copy(macLookupQuery = "") }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear MAC filter")
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mac_lookup_input")
+                        )
+                        Button(
+                            onClick = { onFindByMac(macInput) },
+                            enabled = !uiState.isScanning && macInput.isNotBlank(),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("mac_lookup_btn")
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Find camera by MAC")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Find")
+                        }
+                    }
+
                     if (uiState.isScanning || uiState.totalHostsCount > 0) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             LinearProgressIndicator(
@@ -218,26 +288,30 @@ internal fun NetworkScanView(
 
         item {
             Text(
-                text = "Discovered Devices (${uiState.discoveredDevices.size})",
+                text = if (macQueryHex.isNotEmpty()) {
+                    "MAC Matches (${displayedDevices.size} of ${uiState.discoveredDevices.size})"
+                } else {
+                    "Discovered Devices (${uiState.discoveredDevices.size})"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        if (uiState.discoveredDevices.isEmpty()) {
+        if (displayedDevices.isEmpty()) {
             item {
                 Text(
-                    text = if (uiState.isScanning) {
-                        "Scanning local network hosts..."
-                    } else {
-                        "No responding hosts yet. Tap Start Scan on an authorized Wi-Fi or Ethernet network."
+                    text = when {
+                        uiState.isScanning -> "Scanning local & common CCTV IP series..."
+                        macQueryHex.isNotEmpty() -> "No device matched MAC \"$macInput\" yet. Tap Find to scan all IP series."
+                        else -> "No responding hosts yet. Tap Start Scan or Scan All IP Series on an authorized network."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            items(uiState.discoveredDevices, key = { it.ip }) { device ->
+            items(displayedDevices, key = { it.ip }) { device ->
                 DiscoveredDeviceRow(device = device, onClick = { onSelectDevice(device) })
             }
         }
@@ -367,6 +441,12 @@ internal fun DiscoveredDeviceRow(
             Text(
                 text = "${device.manufacturer}${if (device.model.isNotBlank()) " ${device.model}" else ""} (${device.evidenceSource})",
                 style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "MAC: ${device.macAddress}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (device.openPorts.isNotEmpty()) {
                 Text(

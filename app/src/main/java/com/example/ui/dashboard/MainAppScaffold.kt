@@ -1195,6 +1195,9 @@ private fun AuthenticatedWorkspace(
                                         onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
                                         onFeedback = onLocalFeedback,
                                         stockAlerts = liveStockAlerts,
+                                        staffRegistry = staffRegistry,
+                                        users = users,
+                                        onSignOutTempSession = onSignOut,
                                         onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
                                             {
                                                 smartViewModel.clearAlertNotifications(

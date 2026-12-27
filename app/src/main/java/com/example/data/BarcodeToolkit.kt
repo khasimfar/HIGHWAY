@@ -1,6 +1,8 @@
 package com.example.data
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -8,6 +10,14 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -261,6 +271,35 @@ object BarcodeToolkit {
         }
     }
 
+    data class BillPortalLoginInfo(
+        val office: String,
+        val loginId: String,
+        val password: String,
+        val cleanNotes: String
+    )
+
+    private val PORTAL_LOGIN_REGEX = Regex(
+        """\[PORTAL_LOGIN]\s*OFFICE=([^|\n]+)\|\s*ID=([^|\n]+)\|\s*PASS=([^\n]+)"""
+    )
+
+    fun formatPortalLoginMarker(office: String, loginId: String, password: String): String =
+        "[PORTAL_LOGIN] OFFICE=${office.trim()} | ID=${loginId.trim()} | PASS=${password.trim()}"
+
+    fun parsePortalLoginFromNotes(notes: String): BillPortalLoginInfo? {
+        val match = PORTAL_LOGIN_REGEX.find(notes) ?: return null
+        val office = match.groupValues[1].trim()
+        val loginId = match.groupValues[2].trim()
+        val password = match.groupValues[3].trim()
+        if (loginId.isBlank() || password.isBlank()) return null
+        val cleaned = notes.replace(match.value, "").trim()
+        return BillPortalLoginInfo(
+            office = office.ifBlank { "Office 1" },
+            loginId = loginId,
+            password = password,
+            cleanNotes = cleaned
+        )
+    }
+
     fun exportGstDocumentPdf(
         context: Context,
         doc: GstDocument,
@@ -273,6 +312,8 @@ object BarcodeToolkit {
             val file = File(outDir, "Bill_${safeNum}.pdf")
             val lineItems = GstBillingCalculator.decodeItems(doc.itemsJson)
             val docType = GstDocumentType.fromRaw(doc.docType)
+            val portalLogin = parsePortalLoginFromNotes(doc.notes)
+            val displayNotes = portalLogin?.cleanNotes ?: doc.notes
 
             val nativeOk = runCatching {
                 val pdfDoc = PdfDocument()
@@ -412,6 +453,10 @@ object BarcodeToolkit {
                     canvas.drawText("IGST: $sym${fmt2(doc.igstTotal)}", 340f, y, bodyPaint)
                     y += 14f
                 }
+                if (doc.discountAmount > 0.0) {
+                    canvas.drawText("Discount: -$sym${fmt2(doc.discountAmount)}", 340f, y, bodyPaint)
+                    y += 14f
+                }
                 if (doc.roundOff != 0.0) {
                     canvas.drawText("Round Off: $sym${fmt2(doc.roundOff)}", 340f, y, mutedPaint)
                     y += 14f
@@ -419,7 +464,7 @@ object BarcodeToolkit {
                 canvas.drawText("Grand Total: $sym${fmt2(doc.grandTotal)}", 340f, y, navyPaint)
                 y += 16f
                 canvas.drawText(
-                    "Paid (${doc.paymentMode}): $sym${fmt2(doc.paidAmount)}   |   Balance Due: $sym${fmt2(doc.balanceDue)}",
+                    "Paid Amount (${doc.paymentMode}): $sym${fmt2(doc.paidAmount)}   |   Balance Amount: $sym${fmt2(doc.balanceDue)}",
                     margin,
                     y,
                     headerPaint
@@ -487,13 +532,50 @@ object BarcodeToolkit {
                     canvas.drawText(companyConfig.bankDetails.take(56), margin, y, mutedPaint)
                     y += 14f
                 }
-                if (doc.notes.isNotBlank()) {
-                    canvas.drawText("Notes: ${doc.notes.take(56)}", margin, y, mutedPaint)
+                if (displayNotes.isNotBlank()) {
+                    canvas.drawText("Notes: ${displayNotes.take(56)}", margin, y, mutedPaint)
                     y += 14f
                 }
                 if (qrBmp != null) {
                     val dst = RectF(pageWidth - margin - 102f, qrTopY - 8f, pageWidth - margin, qrTopY + 94f)
                     canvas.drawBitmap(qrBmp, null, dst, null)
+                }
+
+                if (portalLogin != null) {
+                    y = maxOf(y + 10f, qrTopY + 102f)
+                    val boxHeight = 82f
+                    if (y + boxHeight > 792f) {
+                        canvas.drawText("Page $pageNum • ${doc.docNumber}", margin, 810f, mutedPaint)
+                        pdfDoc.finishPage(page)
+                        pageNum++
+                        page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                        canvas = page.canvas
+                        y = 44f
+                    }
+                    val bgPaint = Paint().apply {
+                        color = AndroidColor.rgb(240, 246, 255)
+                        style = Paint.Style.FILL
+                    }
+                    val borderPaint = Paint().apply {
+                        color = AndroidColor.rgb(20, 44, 80)
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.4f
+                    }
+                    val boxRect = RectF(margin, y, pageWidth - margin, y + boxHeight)
+                    canvas.drawRoundRect(boxRect, 6f, 6f, bgPaint)
+                    canvas.drawRoundRect(boxRect, 6f, 6f, borderPaint)
+                    var py = y + 16f
+                    canvas.drawText("Customer Portal Login & CCTV Installation Ticket Access", margin + 10f, py, headerPaint)
+                    py += 15f
+                    canvas.drawText("Purchase Office: ${portalLogin.office}", margin + 10f, py, bodyPaint)
+                    py += 14f
+                    canvas.drawText("Login ID: ${portalLogin.loginId}     |     Password: ${portalLogin.password}", margin + 10f, py, navyPaint.apply { textSize = 11f })
+                    navyPaint.textSize = 16f
+                    py += 14f
+                    canvas.drawText("Portal: https://tickets.anamnetworks.com/customer.html", margin + 10f, py, mutedPaint)
+                    py += 12f
+                    canvas.drawText("Sign in with this ID & password to raise your New CCTV Installation ticket.", margin + 10f, py, mutedPaint)
+                    y += boxHeight + 10f
                 }
 
                 if (!isEstimateOrQuotation) {
@@ -526,9 +608,20 @@ object BarcodeToolkit {
                     add("${companyConfig.companyName} - ${docType.label} (${doc.docNumber})")
                     add("Party: ${doc.partyName} | Status: ${doc.status}")
                     add("Taxable: $sym${fmt2(doc.taxableTotal)} | CGST: $sym${fmt2(doc.cgstTotal)} | SGST: $sym${fmt2(doc.sgstTotal)} | IGST: $sym${fmt2(doc.igstTotal)}")
-                    add("Grand Total: $sym${fmt2(doc.grandTotal)} | Paid: $sym${fmt2(doc.paidAmount)} | Due: $sym${fmt2(doc.balanceDue)}")
+                    if (doc.discountAmount > 0.0) {
+                        add("Discount: -$sym${fmt2(doc.discountAmount)}")
+                    }
+                    add("Grand Total: $sym${fmt2(doc.grandTotal)} | Paid Amount: $sym${fmt2(doc.paidAmount)} | Balance Amount: $sym${fmt2(doc.balanceDue)}")
                     lineItems.forEachIndexed { i, it ->
                         add(" ${i + 1}. ${it.name} [BC:${it.barcode.ifBlank { it.sku }}] x${trimQty(it.qty)} @ $sym${fmt2(it.rate)} = $sym${fmt2(it.lineTotal)}")
+                    }
+                    if (portalLogin != null) {
+                        add("")
+                        add("Customer Portal Login & CCTV Installation Ticket Access")
+                        add("Purchase Office: ${portalLogin.office}")
+                        add("Login ID: ${portalLogin.loginId} | Password: ${portalLogin.password}")
+                        add("Portal: https://tickets.anamnetworks.com/customer.html")
+                        add("Sign in to raise your New CCTV Installation ticket.")
                     }
                     add("")
                     addAll(DocumentTermsPolicy.asPlainTextLines())
@@ -599,6 +692,86 @@ object BarcodeToolkit {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Share PDF"))
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+    /**
+     * Opens the native Android Print dialog for a generated invoice PDF
+     * (supports Wi-Fi/Mopria/Bluetooth/USB printers and Save as PDF).
+     */
+    fun printPdfFile(
+        context: Context,
+        file: File,
+        jobName: String = "Invoice"
+    ): Result<Unit> = runCatching {
+        if (!file.exists() || file.length() == 0L) {
+            error("Invoice PDF could not be generated for printing.")
+        }
+        val printHost = context.findActivity() ?: context
+        val printManager = printHost.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            ?: error("Printing service is not available on this device.")
+        val safeJobName = jobName.replace(Regex("[^a-zA-Z0-9 _-]"), "").trim().ifBlank { "Invoice" }
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes?,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback?,
+                extras: Bundle?
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback?.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder(file.name)
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .build()
+                callback?.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>?,
+                destination: ParcelFileDescriptor?,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback?
+            ) {
+                if (destination == null) {
+                    callback?.onWriteFailed("No print destination available.")
+                    return
+                }
+                try {
+                    file.inputStream().use { input ->
+                        FileOutputStream(destination.fileDescriptor).use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                if (cancellationSignal?.isCanceled == true) {
+                                    callback?.onWriteCancelled()
+                                    return
+                                }
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                    callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    callback?.onWriteFailed(e.message ?: "Failed to send invoice to printer.")
+                }
+            }
+        }
+        val attrs = PrintAttributes.Builder()
+            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+            .build()
+        printManager.print(safeJobName, adapter, attrs)
     }
 }
 

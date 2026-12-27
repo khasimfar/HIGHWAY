@@ -331,7 +331,8 @@ class BarcodeBillingRepository(
         notes: String = "",
         companyPrefix: String = "HEN",
         creatorName: String = "",
-        officeId: String = "office_1"
+        officeId: String = "office_1",
+        discountAmount: Double = 0.0
     ): Result<GstDocument> {
         return try {
             val uid = requireUid()
@@ -343,7 +344,9 @@ class BarcodeBillingRepository(
             val cgstTotal = round2(items.sumOf { it.cgst })
             val sgstTotal = round2(items.sumOf { it.sgst })
             val igstTotal = round2(items.sumOf { it.igst })
-            val rawGrand = round2(taxableTotal + cgstTotal + sgstTotal + igstTotal)
+            val subTotalBeforeDiscount = round2(taxableTotal + cgstTotal + sgstTotal + igstTotal)
+            val cleanDiscount = round2(discountAmount.coerceIn(0.0, subTotalBeforeDiscount))
+            val rawGrand = round2((subTotalBeforeDiscount - cleanDiscount).coerceAtLeast(0.0))
             val roundOff = GstBillingCalculator.computeRoundOff(rawGrand)
             val grandTotal = round2((rawGrand + roundOff).coerceAtLeast(0.0))
             val cleanPaid = round2(paidAmount.coerceIn(0.0, grandTotal))
@@ -600,7 +603,7 @@ class BarcodeBillingRepository(
                     "cgstTotal" to cgstTotal,
                     "sgstTotal" to sgstTotal,
                     "igstTotal" to igstTotal,
-                    "discountAmount" to 0.0,
+                    "discountAmount" to cleanDiscount,
                     "transportCharges" to 0.0,
                     "roundOff" to roundOff,
                     "grandTotal" to grandTotal,
@@ -641,6 +644,7 @@ class BarcodeBillingRepository(
                     cgstTotal = cgstTotal,
                     sgstTotal = sgstTotal,
                     igstTotal = igstTotal,
+                    discountAmount = cleanDiscount,
                     roundOff = roundOff,
                     grandTotal = grandTotal,
                     paidAmount = cleanPaid,

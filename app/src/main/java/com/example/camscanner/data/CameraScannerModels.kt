@@ -15,15 +15,37 @@ enum class CameraScannerSubScreen(val title: String) {
 }
 
 object CameraScanPorts {
-    val DEFAULT_PORTS = listOf(80, 443, 554, 8000, 8080, 8899, 37777)
+    val DEFAULT_PORTS = listOf(80, 81, 88, 443, 554, 8000, 8080, 8081, 8443, 8554, 8899, 34567, 37777, 9000)
+
+    /**
+     * Common CCTV/NVR factory-default IPv4 /24 prefixes (in addition to the active local subnet).
+     */
+    val COMMON_CAMERA_SUBNETS = listOf(
+        "192.168.0",
+        "192.168.1",
+        "192.168.2",
+        "192.168.10",
+        "192.168.100",
+        "192.168.254",
+        "10.0.0",
+        "10.0.1",
+        "172.16.0"
+    )
 
     fun describe(port: Int): String = when (port) {
         80 -> "HTTP Web"
+        81 -> "Alt HTTP (CCTV)"
+        88 -> "Alt HTTP (IP Cam)"
         443 -> "HTTPS Web"
         554 -> "RTSP Stream"
         8000 -> "SDK / Control (e.g. Hikvision)"
         8080 -> "Alt HTTP"
+        8081 -> "Alt HTTP / Stream"
+        8443 -> "Alt HTTPS Web"
+        8554 -> "Alt RTSP Stream"
         8899 -> "ONVIF / Device Service"
+        9000 -> "Media / SDK (Uniview/Generic)"
+        34567 -> "TCP SDK (Xiongmai / XMeye)"
         37777 -> "TCP SDK (e.g. Dahua/CP Plus)"
         else -> "TCP/$port"
     }
@@ -53,7 +75,9 @@ data class ScanConfig(
     val maxAddresses: Int = 1024,
     val ports: List<Int> = CameraScanPorts.DEFAULT_PORTS,
     val timeoutMs: Int = 380,
-    val concurrency: Int = 36
+    val concurrency: Int = 36,
+    val scanAllIpSeries: Boolean = false,
+    val macLookupQuery: String = ""
 )
 
 data class OnvifDeviceInfo(

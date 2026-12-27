@@ -134,15 +134,29 @@ fun buildWhatsAppInvoiceMessage(
         }
         if (lines.size > 6) appendLine("+ ${lines.size - 6} more item(s)")
     }
+    if (doc.discountAmount > 0.0) {
+        appendLine("Discount: -$sym${String.format(Locale.US, "%.2f", doc.discountAmount)}")
+    }
     appendLine("Grand Total: $sym${String.format(Locale.US, "%.2f", doc.grandTotal)}")
+    appendLine("Paid Amount (${doc.paymentMode}): $sym${String.format(Locale.US, "%.2f", doc.paidAmount)}")
     if (doc.balanceDue > 0.0) {
-        appendLine("Balance Due: $sym${String.format(Locale.US, "%.2f", doc.balanceDue)}")
+        appendLine("Balance Amount: $sym${String.format(Locale.US, "%.2f", doc.balanceDue)}")
     } else {
-        appendLine("Payment Status: PAID (${doc.paymentMode})")
+        appendLine("Balance Amount: ${sym}0.00 (PAID)")
     }
     val effectiveUpi = com.example.data.UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
     if (effectiveUpi.isNotBlank() && doc.balanceDue > 0.0) {
         appendLine("Pay via UPI: $effectiveUpi (SYED KHASIM)")
+    }
+    val portalLogin = com.example.data.BarcodeToolkit.parsePortalLoginFromNotes(doc.notes)
+    if (portalLogin != null) {
+        appendLine()
+        appendLine("*CCTV Installation Portal Login*")
+        appendLine("Office: ${portalLogin.office}")
+        appendLine("Login ID: ${portalLogin.loginId}")
+        appendLine("Password: ${portalLogin.password}")
+        appendLine("Portal: https://tickets.anamnetworks.com/customer.html")
+        appendLine("Sign in to raise your New CCTV Installation ticket.")
     }
     append("View bills online: https://tickets.anamnetworks.com/bill")
 }

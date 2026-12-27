@@ -157,7 +157,7 @@ fun SmartModuleRouter(
                     docId, docType, partyUid, partyName, partyPhone, partyGstin,
                     partyAddress, placeOfSupply, isInterState, items, paidAmount, paymentMode, finalize,
                     deductStoreStock, usedFromStaffUid, usedFromStaffEmpId, usedFromStaffName,
-                    linkedTicketId, notes, companyPrefix, creatorName, "office_1", onSaved
+                    linkedTicketId, notes, companyPrefix, creatorName, "office_1", 0.0, onSaved
                 )
             },
             onSaveOrFinalizeBillAtOffice = billingIspViewModel::saveOrFinalizeGstBill,

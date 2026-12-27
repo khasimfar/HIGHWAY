@@ -113,6 +113,8 @@ fun CameraScannerScreen(
                     uiState = uiState,
                     onUpdateConfig = viewModel::updateScanConfig,
                     onStartScan = viewModel::startSubnetScan,
+                    onStartAllIpSeriesScan = { viewModel.startAllIpSeriesScan() },
+                    onFindByMac = viewModel::findCameraByMac,
                     onCancelScan = viewModel::cancelScan,
                     onSelectDevice = viewModel::openDeviceDetails,
                     onExportCsv = { viewModel.exportCurrentScanCsv(context) }

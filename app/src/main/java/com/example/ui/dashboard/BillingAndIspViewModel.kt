@@ -956,6 +956,7 @@ class BillingAndIspViewModel(
         companyPrefix: String = "HEN",
         creatorName: String = "",
         officeId: String = "office_1",
+        discountAmount: Double = 0.0,
         onSaved: (GstDocument) -> Unit = {}
     ) {
         val repo = barcodeRepo ?: return
@@ -984,7 +985,8 @@ class BillingAndIspViewModel(
                     notes = notes,
                     companyPrefix = companyPrefix,
                     creatorName = creatorName,
-                    officeId = officeId
+                    officeId = officeId,
+                    discountAmount = discountAmount
                 ).onSuccess { doc ->
                     _feedback.value = if (finalize) {
                         "Finalized ${doc.docNumber} (Total ₹${String.format(java.util.Locale.US, "%.2f", doc.grandTotal)})."

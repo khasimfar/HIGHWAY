@@ -16,18 +16,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.*
 import com.example.ui.theme.*
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private fun generateOfficeLoginId(officeId: String): String {
+    val prefix = if (officeId == "office_2") "off2" else "off1"
+    val suffix = 1000 + SecureRandom().nextInt(9000)
+    return "${prefix}_$suffix"
+}
 
 private val BILL_DOC_TYPES = listOf(
     GstDocumentType.GST_TAX_INVOICE,
@@ -104,6 +118,7 @@ fun BarcodeBillingScreen(
         companyPrefix: String,
         creatorName: String,
         officeId: String,
+        discountAmount: Double,
         onSaved: (GstDocument) -> Unit
     ) -> Unit)? = null
 ) {
@@ -142,6 +157,8 @@ fun BarcodeBillingScreen(
     var barcodeInput by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
     var cartItems by remember { mutableStateOf<List<GstLineItem>>(emptyList()) }
+    var discountMode by remember { mutableStateOf("FLAT") } // FLAT | PERCENT
+    var discountInputText by remember { mutableStateOf("") }
     var paidAmountText by remember { mutableStateOf("") }
     var paymentMode by remember { mutableStateOf("UPI") }
     var notes by remember { mutableStateOf("") }
@@ -149,6 +166,111 @@ fun BarcodeBillingScreen(
     var selectedOfficeId by remember { mutableStateOf("office_1") }
     var cancelTargetDoc by remember { mutableStateOf<GstDocument?>(null) }
     var cancelReason by remember { mutableStateOf("") }
+
+    // CCTV Material Purchase — Customer Portal Login generation
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var generateCustomerLogin by remember { mutableStateOf(false) }
+    var portalLoginId by remember { mutableStateOf(generateOfficeLoginId("office_1")) }
+    var portalPassword by remember { mutableStateOf(generateAmcPassword()) }
+    var isCreatingPortalLogin by remember { mutableStateOf(false) }
+    var createdBillLoginInfo by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var createdBillLoginPhone by remember { mutableStateOf("") }
+    var createdBillLoginDocNumber by remember { mutableStateOf("") }
+    var createdBillLoginDoc by remember { mutableStateOf<GstDocument?>(null) }
+
+    LaunchedEffect(selectedOfficeId) {
+        val wantedPrefix = if (selectedOfficeId == "office_2") "off2_" else "off1_"
+        if (portalLoginId.startsWith("off1_") || portalLoginId.startsWith("off2_")) {
+            val digits = portalLoginId.substringAfter("_")
+            portalLoginId = wantedPrefix + digits
+        }
+    }
+
+    createdBillLoginInfo?.let { (officeLabel, loginId, pass) ->
+        val shareText = """
+            ${companyConfig.companyName} — CCTV Material Purchase Login
+            Bill No: $createdBillLoginDocNumber
+            Purchase Office: $officeLabel
+            Login ID: $loginId
+            Password: $pass
+            Portal: ${DomainAppLinkRouter.CUSTOMER_PORTAL_URL}
+            Log in using this ID & Password to raise your New CCTV Installation ticket.
+        """.trimIndent()
+        AlertDialog(
+            onDismissRequest = { createdBillLoginInfo = null },
+            title = { Text("Customer Portal Login Ready") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Credentials have been printed on Bill PDF ($createdBillLoginDocNumber). Share them with the customer so they can log in and raise a New CCTV Installation ticket.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Office: $officeLabel", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Login ID: $loginId", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("Password: $pass", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    createdBillLoginDoc?.let { printableDoc ->
+                        OutlinedButton(
+                            onClick = {
+                                BarcodeToolkit.exportGstDocumentPdf(context, printableDoc, companyConfig)
+                                    .onSuccess { file ->
+                                        BarcodeToolkit.printPdfFile(context, file, "Invoice ${printableDoc.docNumber}")
+                                            .onFailure { onFeedback(it.message ?: "Print failed.") }
+                                    }
+                                    .onFailure { onFeedback(it.message ?: "PDF export failed.") }
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("bill_login_print_btn")
+                        ) {
+                            Icon(Icons.Default.Print, contentDescription = "Print invoice", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Print")
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            launchWhatsAppShareText(
+                                context = context,
+                                phone = createdBillLoginPhone,
+                                message = shareText,
+                                onError = onFeedback
+                            )
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("bill_login_wa_share_btn")
+                    ) { Text("WhatsApp") }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(shareText))
+                            onFeedback("Login ID & Password copied!")
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("bill_login_copy_btn")
+                    ) { Text("Copy") }
+                    TextButton(
+                        onClick = { createdBillLoginInfo = null },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) { Text("Done") }
+                }
+            }
+        )
+    }
 
     val liveStockById = remember(stockProducts) { stockProducts.associateBy { it.id } }
     val legacyStockById = remember(products) { products.associateBy { it.id } }
@@ -314,9 +436,19 @@ fun BarcodeBillingScreen(
     val cgstTotal = remember(cartItems) { GstBillingCalculator.round2(cartItems.sumOf { it.cgst }) }
     val sgstTotal = remember(cartItems) { GstBillingCalculator.round2(cartItems.sumOf { it.sgst }) }
     val igstTotal = remember(cartItems) { GstBillingCalculator.round2(cartItems.sumOf { it.igst }) }
-    val rawGrand = taxableTotal + cgstTotal + sgstTotal + igstTotal
+    val subTotalBeforeDiscount = GstBillingCalculator.round2(taxableTotal + cgstTotal + sgstTotal + igstTotal)
+    val parsedDiscountRaw = discountInputText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val discountAmount = GstBillingCalculator.round2(
+        when (discountMode) {
+            "PERCENT" -> (subTotalBeforeDiscount * (parsedDiscountRaw.coerceIn(0.0, 100.0) / 100.0))
+            else -> parsedDiscountRaw.coerceAtMost(subTotalBeforeDiscount)
+        }
+    )
+    val rawGrand = GstBillingCalculator.round2((subTotalBeforeDiscount - discountAmount).coerceAtLeast(0.0))
     val roundOff = GstBillingCalculator.computeRoundOff(rawGrand)
     val grandTotal = GstBillingCalculator.round2((rawGrand + roundOff).coerceAtLeast(0.0))
+    val livePaidAmount = GstBillingCalculator.round2((paidAmountText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, grandTotal))
+    val liveBalanceAmount = GstBillingCalculator.round2((grandTotal - livePaidAmount).coerceAtLeast(0.0))
 
     val filteredDocs = remember(documents, docFilter) {
         when (docFilter) {
@@ -744,6 +876,41 @@ fun BarcodeBillingScreen(
                                         SummaryRow("CGST + SGST", "$sym${fmt2(cgstTotal)} + $sym${fmt2(sgstTotal)}")
                                     }
                                 }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = discountInputText,
+                                        onValueChange = { discountInputText = it.filter { c -> c.isDigit() || c == '.' } },
+                                        label = { Text(if (discountMode == "PERCENT") "Discount (%)" else "Discount ($sym)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("billing_discount_input")
+                                    )
+                                    FilterChip(
+                                        selected = discountMode == "FLAT",
+                                        onClick = { discountMode = "FLAT" },
+                                        label = { Text(sym) },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("billing_discount_flat_chip")
+                                    )
+                                    FilterChip(
+                                        selected = discountMode == "PERCENT",
+                                        onClick = { discountMode = "PERCENT" },
+                                        label = { Text("%") },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("billing_discount_percent_chip")
+                                    )
+                                }
+                                if (discountAmount > 0.0) {
+                                    SummaryRow("Subtotal (Before Discount)", "$sym${fmt2(subTotalBeforeDiscount)}")
+                                    SummaryRow("Discount", "-$sym${fmt2(discountAmount)}")
+                                }
                                 if (roundOff != 0.0) {
                                     SummaryRow("Round Off", "$sym${fmt2(roundOff)}")
                                 }
@@ -766,8 +933,49 @@ fun BarcodeBillingScreen(
                                     )
                                     OutlinedButton(
                                         onClick = { paidAmountText = fmt2(grandTotal) },
-                                        modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("billing_full_paid_btn")
                                     ) { Text("Full Paid") }
+                                    OutlinedButton(
+                                        onClick = { paidAmountText = "0" },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("billing_unpaid_btn")
+                                    ) { Text("0") }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (liveBalanceAmount > 0.0) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        IndianGreenContainer.copy(alpha = 0.65f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        SummaryRow("Paid Amount", "$sym${fmt2(livePaidAmount)}")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Balance Amount",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "$sym${fmt2(liveBalanceAmount)}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (liveBalanceAmount > 0.0) MaterialTheme.colorScheme.error else IndianGreen,
+                                                modifier = Modifier.testTag("billing_balance_amount_text")
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Row(
@@ -792,6 +1000,113 @@ fun BarcodeBillingScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (generateCustomerLogin) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("billing_gen_login_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "CCTV Material Purchase Login",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    "Generate ID & password on Bill PDF for installation ticket",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = generateCustomerLogin,
+                                                onCheckedChange = { checked ->
+                                                    generateCustomerLogin = checked
+                                                    if (checked && portalLoginId.isBlank()) {
+                                                        portalLoginId = generateOfficeLoginId(selectedOfficeId)
+                                                        portalPassword = generateAmcPassword()
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("billing_gen_login_switch")
+                                            )
+                                        }
+                                        if (generateCustomerLogin) {
+                                            val officeLabel = StockDefaultShops.labelFor(selectedOfficeId)
+                                            Text(
+                                                "Purchase Office: $officeLabel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = portalLoginId,
+                                                    onValueChange = { portalLoginId = normalizeAmcLoginId(it) },
+                                                    label = { Text("Login ID") },
+                                                    singleLine = true,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("billing_portal_login_id_input")
+                                                )
+                                                OutlinedTextField(
+                                                    value = portalPassword,
+                                                    onValueChange = { portalPassword = it.take(24) },
+                                                    label = { Text("Password") },
+                                                    singleLine = true,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("billing_portal_password_input")
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    "Customer signs in & raises New CCTV Installation ticket.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        portalLoginId = generateOfficeLoginId(selectedOfficeId)
+                                                        portalPassword = generateAmcPassword()
+                                                    },
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("billing_regen_login_btn")
+                                                ) {
+                                                    Icon(Icons.Default.Refresh, contentDescription = "Regenerate login credentials", modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Regenerate")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 UpiQrCollectionCard(
                                     companyConfig = companyConfig,
                                     amount = grandTotal,
@@ -809,6 +1124,7 @@ fun BarcodeBillingScreen(
                                             val afterSave: (GstDocument) -> Unit = {
                                                 editingDocId = null
                                                 cartItems = emptyList()
+                                                discountInputText = ""
                                                 paidAmountText = ""
                                                 notes = ""
                                                 selectedTab = 1
@@ -818,7 +1134,7 @@ fun BarcodeBillingScreen(
                                                     editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
                                                     partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
                                                     false, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
-                                                    "", notes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, afterSave
+                                                    "", notes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, discountAmount, afterSave
                                                 )
                                             } else {
                                                 onSaveOrFinalizeBill(
@@ -829,7 +1145,7 @@ fun BarcodeBillingScreen(
                                                 )
                                             }
                                         },
-                                        enabled = !isBusy,
+                                        enabled = !isBusy && !isCreatingPortalLogin,
                                         modifier = Modifier
                                             .weight(1f)
                                             .defaultMinSize(minHeight = 48.dp)
@@ -839,36 +1155,127 @@ fun BarcodeBillingScreen(
                                     Button(
                                         onClick = {
                                             val paid = paidAmountText.toDoubleOrNull() ?: grandTotal
-                                            val afterSave: (GstDocument) -> Unit = { savedDoc ->
-                                                editingDocId = null
-                                                cartItems = emptyList()
-                                                paidAmountText = ""
-                                                notes = ""
-                                                selectedTab = 1
-                                                BarcodeToolkit.exportGstDocumentPdf(context, savedDoc, companyConfig)
+                                            val officeLabel = StockDefaultShops.labelFor(selectedOfficeId)
+                                            val captureLoginId = normalizeAmcLoginId(portalLoginId)
+                                            val capturePass = portalPassword.trim()
+                                            val capturePhone = partyPhone.trim()
+                                            val capturePartyName = partyName.trim().ifBlank { "Walk-in Customer" }
+                                            val captureAddress = partyAddress.trim()
+
+                                            fun commitFinalizeBill(finalNotes: String, createdCreds: Triple<String, String, String>?) {
+                                                val afterSave: (GstDocument) -> Unit = { savedDoc ->
+                                                    editingDocId = null
+                                                    cartItems = emptyList()
+                                                    discountInputText = ""
+                                                    paidAmountText = ""
+                                                    notes = ""
+                                                    selectedTab = 1
+                                                    BarcodeToolkit.exportGstDocumentPdf(context, savedDoc, companyConfig)
+                                                    if (createdCreds != null) {
+                                                        createdBillLoginDoc = savedDoc
+                                                        createdBillLoginDocNumber = savedDoc.docNumber
+                                                        createdBillLoginPhone = capturePhone
+                                                        createdBillLoginInfo = createdCreds
+                                                        generateCustomerLogin = false
+                                                        portalLoginId = generateOfficeLoginId(selectedOfficeId)
+                                                        portalPassword = generateAmcPassword()
+                                                    }
+                                                }
+                                                if (onSaveOrFinalizeBillAtOffice != null) {
+                                                    onSaveOrFinalizeBillAtOffice(
+                                                        editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                        partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                        true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                        "", finalNotes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, discountAmount, afterSave
+                                                    )
+                                                } else {
+                                                    onSaveOrFinalizeBill(
+                                                        editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
+                                                        partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
+                                                        true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
+                                                        "", finalNotes, companyConfig.invoicePrefix, profile.name, afterSave
+                                                    )
+                                                }
                                             }
-                                            if (onSaveOrFinalizeBillAtOffice != null) {
-                                                onSaveOrFinalizeBillAtOffice(
-                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
-                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
-                                                    true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
-                                                    "", notes, companyConfig.invoicePrefix, profile.name, selectedOfficeId, afterSave
-                                                )
+
+                                            if (!generateCustomerLogin) {
+                                                commitFinalizeBill(notes, null)
                                             } else {
-                                                onSaveOrFinalizeBill(
-                                                    editingDocId, docType, partyUid, partyName, partyPhone, partyGstin,
-                                                    partyAddress, placeOfSupply, isInterState, cartItems, paid, paymentMode,
-                                                    true, deductStoreStock, chosenStaff.userId, chosenStaff.employeeId, chosenStaff.name,
-                                                    "", notes, companyConfig.invoicePrefix, profile.name, afterSave
-                                                )
+                                                if (captureLoginId.length < 3) {
+                                                    onFeedback("Customer Login ID must be at least 3 letters/numbers.")
+                                                    return@Button
+                                                }
+                                                if (capturePass.length < 6) {
+                                                    onFeedback("Customer Password must be at least 6 characters.")
+                                                    return@Button
+                                                }
+                                                scope.launch {
+                                                    isCreatingPortalLogin = true
+                                                    val authEmail = "$captureLoginId@$AMC_AUTH_DOMAIN"
+                                                    val createResult = runCatching {
+                                                        val secondaryAuth = getOrCreateSecondaryAuth(context)
+                                                        val cred = secondaryAuth.createUserWithEmailAndPassword(authEmail, capturePass).await()
+                                                        val newUid = cred.user?.uid.orEmpty()
+                                                        secondaryAuth.signOut()
+
+                                                        if (profile.userRole == UserRole.ADMIN && capturePhone.length >= 6) {
+                                                            val db = FirebaseFirestore.getInstance(
+                                                                context.applicationContext.getString(R.string.firestore_database_id)
+                                                            )
+                                                            val payload = hashMapOf(
+                                                                "loginId" to captureLoginId,
+                                                                "authEmail" to authEmail,
+                                                                "authUid" to newUid,
+                                                                "customerName" to capturePartyName.take(100),
+                                                                "phone" to capturePhone.take(30),
+                                                                "plan" to "Monthly Maintenance",
+                                                                "address" to "$officeLabel • $captureAddress".trim().take(200),
+                                                                "active" to true,
+                                                                "createdBy" to profile.userId.ifBlank { profile.id },
+                                                                "createdAt" to FieldValue.serverTimestamp(),
+                                                                "updatedAt" to FieldValue.serverTimestamp()
+                                                            )
+                                                            runCatching {
+                                                                db.collection("amc_customers").document(captureLoginId).set(payload).await()
+                                                            }
+                                                        }
+                                                    }
+                                                    isCreatingPortalLogin = false
+                                                    createResult.onSuccess {
+                                                        val marker = BarcodeToolkit.formatPortalLoginMarker(officeLabel, captureLoginId, capturePass)
+                                                        val combinedNotes = if (notes.isBlank()) marker else "${notes.trim()}\n$marker"
+                                                        commitFinalizeBill(combinedNotes, Triple(officeLabel, captureLoginId, capturePass))
+                                                    }.onFailure { err ->
+                                                        val msg = err.message ?: "Could not create customer login account."
+                                                        onFeedback(
+                                                            if (msg.contains("already in use", ignoreCase = true)) {
+                                                                "Login ID \"$captureLoginId\" already exists. Tap Regenerate and try again."
+                                                            } else {
+                                                                msg
+                                                            }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         },
-                                        enabled = !isBusy,
+                                        enabled = !isBusy && !isCreatingPortalLogin,
                                         modifier = Modifier
                                             .weight(1.2f)
                                             .defaultMinSize(minHeight = 48.dp)
                                             .testTag("finalize_bill_button")
-                                    ) { Text("Finalize Bill") }
+                                    ) {
+                                        if (isCreatingPortalLogin) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Creating ID...")
+                                        } else {
+                                            Text(if (generateCustomerLogin) "Finalize & Print ID" else "Finalize Bill")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -920,6 +1327,14 @@ fun BarcodeBillingScreen(
                                     .onSuccess { file ->
                                         BarcodeToolkit.openPdfFile(context, file, "Invoice ${doc.docNumber}")
                                             .onFailure { onFeedback("Saved PDF: ${file.name}") }
+                                    }
+                                    .onFailure { onFeedback(it.message ?: "PDF export failed.") }
+                            },
+                            onPrintPdf = {
+                                BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
+                                    .onSuccess { file ->
+                                        BarcodeToolkit.printPdfFile(context, file, "Invoice ${doc.docNumber}")
+                                            .onFailure { onFeedback(it.message ?: "Print failed.") }
                                     }
                                     .onFailure { onFeedback(it.message ?: "PDF export failed.") }
                             },
@@ -1010,6 +1425,14 @@ private fun CustomerBillsOnlyList(
                             }
                             .onFailure { onFeedback(it.message ?: "PDF export failed.") }
                     },
+                    onPrintPdf = {
+                        BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
+                            .onSuccess { file ->
+                                BarcodeToolkit.printPdfFile(context, file, "Invoice ${doc.docNumber}")
+                                    .onFailure { onFeedback(it.message ?: "Print failed.") }
+                            }
+                            .onFailure { onFeedback(it.message ?: "PDF export failed.") }
+                    },
                     onSharePdf = {
                         BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
                             .onSuccess { file ->
@@ -1044,6 +1467,7 @@ private fun InvoiceCard(
     onMarkPaid: () -> Unit,
     onOpenUpiQr: () -> Unit,
     onOpenPdf: () -> Unit,
+    onPrintPdf: () -> Unit,
     onSharePdf: () -> Unit,
     onSendWhatsApp: () -> Unit,
     canCancelBill: Boolean = false,
@@ -1091,6 +1515,15 @@ private fun InvoiceCard(
                 Text("+ ${lines.size - 4} more item(s)", style = MaterialTheme.typography.labelSmall)
             }
 
+            if (doc.discountAmount > 0.0) {
+                Text(
+                    "Discount: -$sym${fmt2(doc.discountAmount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IndianGreen,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1102,10 +1535,26 @@ private fun InvoiceCard(
                     color = NavyBlue
                 )
                 Text(
-                    if (doc.balanceDue > 0.0) "Due: $sym${fmt2(doc.balanceDue)}" else "Paid (${doc.paymentMode})",
+                    "Paid: $sym${fmt2(doc.paidAmount)} (${doc.paymentMode})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IndianGreen,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Balance Amount",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (doc.balanceDue > 0.0) "$sym${fmt2(doc.balanceDue)}" else "${sym}0.00 (Paid)",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (doc.balanceDue > 0.0) MaterialTheme.colorScheme.error else IndianGreen,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 )
             }
 
@@ -1117,23 +1566,36 @@ private fun InvoiceCard(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(
+                    onClick = onPrintPdf,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("invoice_print_button_${doc.docNumber}")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = "Print invoice", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Print", maxLines = 1)
+                }
                 OutlinedButton(
                     onClick = onOpenPdf,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = "Open PDF", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("PDF", maxLines = 1)
                 }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = onSharePdf,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Share, contentDescription = "Share PDF", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Share", maxLines = 1)
                 }
@@ -1148,7 +1610,7 @@ private fun InvoiceCard(
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("invoice_wa_send_button_${doc.docNumber}")
                 ) {
-                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Forum, contentDescription = "Send bill on WhatsApp", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("WA Bill", maxLines = 1)
                 }

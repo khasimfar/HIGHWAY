@@ -3,9 +3,11 @@ package com.example.ui.modules
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import com.example.data.DomainAppLinkRouter
 import com.example.data.SHIFT_DURATION_MS
 import com.example.data.ServiceTicket
 import com.example.data.SpeedAlertPolicy
+import com.example.data.StaffRegistryEntry
 import com.example.data.StockAlert
 import com.example.data.UserProfile
 import com.example.data.UserRole
@@ -113,7 +116,10 @@ fun OverviewScreen(
     onFeedback: (String) -> Unit = {},
     stockAlerts: List<StockAlert> = emptyList(),
     onClearGpsDisabledLogs: (() -> Unit)? = null,
-    onClearOverspeedLogs: (() -> Unit)? = null
+    onClearOverspeedLogs: (() -> Unit)? = null,
+    staffRegistry: List<StaffRegistryEntry> = emptyList(),
+    users: List<UserProfile> = emptyList(),
+    onSignOutTempSession: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -363,6 +369,141 @@ fun OverviewScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     TricolourAccentBar(height = 4.dp)
+                }
+            }
+        }
+
+        // Separate Temporary Employee Login Section on Dashboard
+        if (role == UserRole.ADMIN) {
+            item {
+                val tempEntries = remember(staffRegistry) { staffRegistry.filter { it.isTemporary } }
+                val activeTempCount = remember(tempEntries) { tempEntries.count { it.isTempAccessCurrentlyValid() } }
+                val activeTempUsersCount = remember(users) {
+                    users.count { it.isTemporary && it.role != "ADMIN" && it.isTempAccessCurrentlyValid() }
+                }
+                val liveActiveTemp = maxOf(activeTempCount, activeTempUsersCount)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SaffronContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("overview_temp_employee_login_card")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.Badge,
+                                    contentDescription = "Temporary Employee Login",
+                                    tint = OnSaffronContainer
+                                )
+                                Column {
+                                    Text(
+                                        text = "Temporary Employee Login (Separate)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OnSaffronContainer
+                                    )
+                                    Text(
+                                        text = "Active: $liveActiveTemp • Registered: ${tempEntries.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OnSaffronContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onOpenModule(AppModule.EMPLOYEES) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("overview_temp_employee_login_btn")
+                            ) {
+                                Text("Manage")
+                            }
+                        }
+                        if (tempEntries.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                tempEntries.take(8).forEach { entry ->
+                                    val valid = entry.isTempAccessCurrentlyValid()
+                                    AssistChip(
+                                        onClick = { onOpenModule(AppModule.EMPLOYEES) },
+                                        label = {
+                                            Text(
+                                                "${entry.name.ifBlank { entry.email }} • ${if (valid) "ON" else "OFF"}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Create time-limited logins for temporary staff with instant Admin logout control.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnSaffronContainer.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (profile.isTemporary) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SaffronContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("overview_temp_session_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Temporary Employee Session",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OnSaffronContainer
+                            )
+                            Text(
+                                text = profile.tempSessionLabel.ifBlank { "Time-limited staff access enabled by Admin" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OnSaffronContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        if (onSignOutTempSession != null) {
+                            OutlinedButton(
+                                onClick = onSignOutTempSession,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("overview_temp_sign_out_btn")
+                            ) {
+                                Text("Log Out")
+                            }
+                        }
+                    }
                 }
             }
         }

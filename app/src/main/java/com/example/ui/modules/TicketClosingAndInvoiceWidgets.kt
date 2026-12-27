@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -524,8 +525,22 @@ fun TicketLinkedInvoiceCard(
                         fontWeight = FontWeight.Bold,
                         color = NavyBlue
                     )
+                    if (doc.discountAmount > 0.0) {
+                        Text(
+                            text = "Discount: -$sym${String.format(Locale.US, "%.2f", doc.discountAmount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IndianGreen,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Text(
-                        text = "Total: $sym${String.format(Locale.US, "%.2f", doc.grandTotal)} • ${if (doc.balanceDue > 0.0) "Due: $sym${String.format(Locale.US, "%.2f", doc.balanceDue)}" else "PAID (${doc.paymentMode})"}",
+                        text = "Total: $sym${String.format(Locale.US, "%.2f", doc.grandTotal)} • Paid: $sym${String.format(Locale.US, "%.2f", doc.paidAmount)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NavyBlue,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Balance Amount: ${if (doc.balanceDue > 0.0) "$sym${String.format(Locale.US, "%.2f", doc.balanceDue)}" else "${sym}0.00 (PAID)"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (doc.balanceDue > 0.0) StatusRed else IndianGreen,
                         fontWeight = FontWeight.SemiBold
@@ -563,6 +578,26 @@ fun TicketLinkedInvoiceCard(
                     Spacer(Modifier.width(4.dp))
                     Text("UPI QR", maxLines = 1)
                 }
+                FilledTonalButton(
+                    onClick = {
+                        BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
+                            .onSuccess { file ->
+                                BarcodeToolkit.printPdfFile(context, file, "Invoice ${doc.docNumber}")
+                                    .onFailure { onFeedback(it.message ?: "Print failed.") }
+                            }
+                            .onFailure { onFeedback(it.message ?: "PDF export failed.") }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("ticket_invoice_print_button_${doc.docNumber}")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = "Print invoice", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Print", maxLines = 1)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
                         BarcodeToolkit.exportGstDocumentPdf(context, doc, companyConfig)
@@ -576,7 +611,7 @@ fun TicketLinkedInvoiceCard(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = "Open PDF", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("PDF", maxLines = 1)
                 }
@@ -593,7 +628,7 @@ fun TicketLinkedInvoiceCard(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Forum, contentDescription = "Send on WhatsApp", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("WA", maxLines = 1)
                 }

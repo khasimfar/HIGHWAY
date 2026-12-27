@@ -33,7 +33,7 @@ import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
 import java.util.Locale
 
-private const val AMC_AUTH_DOMAIN = "amc.anamnetworks.com"
+internal const val AMC_AUTH_DOMAIN = "amc.anamnetworks.com"
 private const val AMC_CREATOR_APP_NAME = "amcCreator"
 
 data class AmcCustomerAccount(
@@ -46,10 +46,10 @@ data class AmcCustomerAccount(
     val active: Boolean
 )
 
-private fun normalizeAmcLoginId(raw: String): String =
+internal fun normalizeAmcLoginId(raw: String): String =
     raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]"), "")
 
-private fun generateAmcPassword(): String {
+internal fun generateAmcPassword(): String {
     val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
     val rng = SecureRandom()
     return buildString {
@@ -57,7 +57,7 @@ private fun generateAmcPassword(): String {
     }
 }
 
-private fun getOrCreateSecondaryAuth(context: Context): FirebaseAuth {
+internal fun getOrCreateSecondaryAuth(context: Context): FirebaseAuth {
     val existing = FirebaseApp.getApps(context).firstOrNull { it.name == AMC_CREATOR_APP_NAME }
     val app = existing ?: FirebaseApp.initializeApp(
         context.applicationContext,

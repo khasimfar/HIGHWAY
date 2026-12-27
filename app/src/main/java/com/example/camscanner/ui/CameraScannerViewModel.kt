@@ -4,9 +4,11 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.camscanner.data.CameraScanPorts
 import com.example.camscanner.data.CameraScannerDatabase
 import com.example.camscanner.data.CameraScannerRepository
 import com.example.camscanner.data.CameraScannerSubScreen
+import com.example.camscanner.data.DeviceCategory
 import com.example.camscanner.data.DiscoveredDevice
 import com.example.camscanner.data.NetworkInterfaceInfo
 import com.example.camscanner.data.NvrEnumerationResult
@@ -16,6 +18,7 @@ import com.example.camscanner.data.ScanHistoryEntity
 import com.example.camscanner.reports.ScanReportExporter
 import com.example.camscanner.rtsp.RtspPlaybackState
 import com.example.camscanner.rtsp.RtspPlayerController
+import com.example.camscanner.scanner.CameraMacVendorLookup
 import com.example.camscanner.scanner.NetworkInfoHelper
 import com.example.camscanner.scanner.OnvifDiscoveryClient
 import com.example.camscanner.scanner.SubnetScanner
@@ -259,6 +262,181 @@ class CameraScannerViewModel(application: Application) : AndroidViewModel(applic
                 showMessage(msg, isError = true)
             }
         }
+    }
+
+    fun startAllIpSeriesScan(filterMacAfter: String = "") {
+        if (_uiState.value.isScanning) return
+        val net = NetworkInfoHelper.detectActiveNetwork(getApplication())
+        val config = _uiState.value.scanConfig.copy(
+            scanAllIpSeries = true,
+            macLookupQuery = filterMacAfter.ifBlank { _uiState.value.scanConfig.macLookupQuery }
+        )
+        if (config.ports.isEmpty()) {
+            showMessage("Select at least one TCP port to scan.", isError = true)
+            return
+        }
+        val activePrefix = net.localIp.takeIf { it.count { ch -> ch == '.' } == 3 }
+            ?.substringBeforeLast('.')
+        val subnetPrefixes = buildList {
+            if (!activePrefix.isNullOrBlank()) add(activePrefix)
+            addAll(CameraScanPorts.COMMON_CAMERA_SUBNETS)
+        }.distinct()
+        val totalHosts = subnetPrefixes.size * 254
+        val targetLabel = "All IP Series (${subnetPrefixes.size} subnets: ${subnetPrefixes.joinToString(", ") { "$it.x" }})"
+
+        _uiState.update {
+            it.copy(
+                networkInfo = net,
+                scanConfig = config,
+                isScanning = true,
+                scanStatusText = "Scanning $targetLabel",
+                scanProgressFraction = 0f,
+                scannedHostsCount = 0,
+                totalHostsCount = totalHosts,
+                scanCurrentHost = "${subnetPrefixes.first()}.1",
+                discoveredDevices = emptyList()
+            )
+        }
+
+        activeScanJob = viewModelScope.launch {
+            try {
+                val results = subnetScanner.scanMultipleSubnets(
+                    config = config,
+                    subnetPrefixes = subnetPrefixes,
+                    onProgress = { progress ->
+                        val frac = if (progress.totalHosts > 0) {
+                            progress.scannedHosts.toFloat() / progress.totalHosts.toFloat()
+                        } else {
+                            0f
+                        }
+                        _uiState.update {
+                            it.copy(
+                                scanProgressFraction = frac,
+                                scannedHostsCount = progress.scannedHosts,
+                                totalHostsCount = progress.totalHosts,
+                                scanCurrentHost = progress.currentHost,
+                                scanStatusText = "All-series ${progress.scannedHosts}/${progress.totalHosts} (${progress.foundDevices} found)"
+                            )
+                        }
+                    },
+                    onDeviceFound = { device ->
+                        _uiState.update { current ->
+                            val merged = (current.discoveredDevices.filterNot { it.ip == device.ip } + device)
+                                .sortedBy { NetworkSafetyValidator.parseIpv4ToLong(it.ip) ?: Long.MAX_VALUE }
+                            current.copy(discoveredDevices = merged)
+                        }
+                    }
+                )
+                repository.recordScanHistory(
+                    scanType = "ALL_IP_SERIES_SCAN",
+                    networkType = net.transportType,
+                    targetRange = targetLabel,
+                    devices = results,
+                    notes = "Ports: ${config.ports.joinToString(" ")}"
+                )
+                val macQ = CameraMacVendorLookup.normalizeHex(config.macLookupQuery)
+                val macMatchCount = if (macQ.isNotEmpty()) {
+                    results.count { CameraMacVendorLookup.matchesQuery(it.macAddress, macQ) }
+                } else {
+                    0
+                }
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        scanProgressFraction = 1f,
+                        discoveredDevices = results,
+                        scanStatusText = if (macQ.isNotEmpty()) {
+                            "All-series scan done: $macMatchCount MAC match(es) out of ${results.size} device(s)"
+                        } else {
+                            "All-series scan complete: ${results.size} device(s) found"
+                        }
+                    )
+                }
+                showMessage(
+                    if (macQ.isNotEmpty()) {
+                        "All-series scan finished: $macMatchCount match(es) for MAC ${config.macLookupQuery}."
+                    } else {
+                        "All-series scan finished. Found ${results.size} device(s) across ${subnetPrefixes.size} IP series."
+                    }
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        scanStatusText = "All-series scan cancelled (${it.discoveredDevices.size} found)"
+                    )
+                }
+                showMessage("All-series scan cancelled.")
+            } catch (e: Exception) {
+                val msg = NetworkSafetyValidator.redactSecrets(e.message ?: "Scan failed.")
+                _uiState.update {
+                    it.copy(isScanning = false, scanStatusText = "Scan error")
+                }
+                showMessage(msg, isError = true)
+            }
+        }
+    }
+
+    fun findCameraByMac(rawMac: String) {
+        val cleanedHex = CameraMacVendorLookup.normalizeHex(rawMac)
+        _uiState.update { it.copy(scanConfig = it.scanConfig.copy(macLookupQuery = rawMac.trim())) }
+        if (cleanedHex.length < 4) {
+            showMessage("Enter at least 4 hex characters of the camera MAC address.", isError = true)
+            return
+        }
+
+        val currentMatch = _uiState.value.discoveredDevices.firstOrNull {
+            CameraMacVendorLookup.matchesQuery(it.macAddress, cleanedHex)
+        }
+        if (currentMatch != null) {
+            showMessage("Found ${currentMatch.ip} (${currentMatch.manufacturer}) matching MAC ${currentMatch.macAddress}.")
+            return
+        }
+
+        val savedMatch = savedCameras.value.firstOrNull {
+            CameraMacVendorLookup.matchesQuery(it.macAddress, cleanedHex)
+        }
+        if (savedMatch != null) {
+            val dev = savedMatch.toDiscoveredDevice()
+            _uiState.update { state ->
+                val merged = (state.discoveredDevices.filterNot { it.ip == dev.ip } + dev)
+                    .sortedBy { NetworkSafetyValidator.parseIpv4ToLong(it.ip) ?: Long.MAX_VALUE }
+                state.copy(discoveredDevices = merged)
+            }
+            showMessage("Found saved camera ${dev.ip} matching MAC ${dev.macAddress}.")
+            return
+        }
+
+        val arpMatches = subnetScanner.readArpTable().entries.filter { (_, mac) ->
+            CameraMacVendorLookup.matchesQuery(mac, cleanedHex)
+        }
+        if (arpMatches.isNotEmpty()) {
+            val added = arpMatches.map { (ip, mac) ->
+                val oui = CameraMacVendorLookup.lookup(mac)
+                DiscoveredDevice(
+                    ip = ip,
+                    manufacturer = oui?.vendor ?: "Unknown",
+                    deviceType = if (oui?.likelyCamera == true) DeviceCategory.IP_CAMERA else DeviceCategory.POSSIBLE_CAMERA,
+                    evidenceSource = "ARP table MAC lookup",
+                    adapterKey = oui?.adapterKey ?: "GENERIC",
+                    macAddress = mac,
+                    notes = "Matched directly from local ARP table by MAC query."
+                )
+            }
+            _uiState.update { state ->
+                val merged = (state.discoveredDevices.filterNot { existing -> added.any { it.ip == existing.ip } } + added)
+                    .sortedBy { NetworkSafetyValidator.parseIpv4ToLong(it.ip) ?: Long.MAX_VALUE }
+                state.copy(
+                    discoveredDevices = merged,
+                    scanStatusText = "MAC match found in ARP cache: ${added.joinToString { it.ip }}"
+                )
+            }
+            showMessage("Matched ${added.size} device(s) in ARP table for MAC $rawMac.")
+            return
+        }
+
+        showMessage("MAC not in current cache. Scanning all IP camera series...")
+        startAllIpSeriesScan(filterMacAfter = rawMac.trim())
     }
 
     fun startOnvifDiscovery() {
