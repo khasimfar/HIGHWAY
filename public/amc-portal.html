@@ -454,9 +454,9 @@
               class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
             >
               <option value="All">Status: All</option>
-              <option value="Open">Open</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Resolved">Resolved</option>
+              <option value="Open">New (Open)</option>
+              <option value="In Progress">Pending (In Progress)</option>
+              <option value="Resolved">Closed (Resolved)</option>
             </select>
           </div>
           <div class="sm:col-span-3">
@@ -471,8 +471,16 @@
           </div>
         </div>
 
+        <!-- Separate New / Pending / Closed Tabs -->
+        <div id="amc-bucket-tabs" class="flex flex-wrap items-center gap-2 mb-4" role="tablist" aria-label="Separate ticket sections">
+          <button type="button" data-status-tab="All" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-indigo-500 bg-indigo-600/25 text-indigo-200 transition cursor-pointer">All (0)</button>
+          <button type="button" data-status-tab="Open" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 text-amber-300 hover:bg-slate-800 transition cursor-pointer">New (0)</button>
+          <button type="button" data-status-tab="In Progress" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 text-indigo-300 hover:bg-slate-800 transition cursor-pointer">Pending (0)</button>
+          <button type="button" data-status-tab="Resolved" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 text-emerald-300 hover:bg-slate-800 transition cursor-pointer">Closed (0)</button>
+        </div>
+
         <!-- Tickets List -->
-        <div id="tickets-list" class="space-y-3 overflow-y-auto max-h-[680px] pr-1">
+        <div id="tickets-list" class="space-y-4 overflow-y-auto max-h-[680px] pr-1">
           <!-- Dynamically populated -->
         </div>
 
@@ -878,14 +886,13 @@
       updateLiveVisitCounterUI();
     }
 
-    // Render tickets list with active filters
+    // Render tickets list with active filters and separate New / Pending / Closed sections
     function renderTickets() {
       const q = searchInput.value.trim().toLowerCase();
       const sFilter = filterStatus.value;
       const pFilter = filterPlan.value;
 
-      const filtered = tickets.filter(t => {
-        const matchStatus = sFilter === 'All' || t.status === sFilter;
+      const baseFiltered = tickets.filter(t => {
         const matchPlan = pFilter === 'All' || t.plan === pFilter;
         const matchQuery = !q ||
           t.id.toLowerCase().includes(q) ||
@@ -893,8 +900,32 @@
           t.contactNumber.toLowerCase().includes(q) ||
           t.category.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q);
-        return matchStatus && matchPlan && matchQuery;
+        return matchPlan && matchQuery;
       });
+
+      const newList = baseFiltered.filter(t => t.status === 'Open');
+      const pendingList = baseFiltered.filter(t => t.status === 'In Progress');
+      const closedList = baseFiltered.filter(t => t.status === 'Resolved');
+
+      const tabWrap = document.getElementById('amc-bucket-tabs');
+      if (tabWrap) {
+        const labels = {
+          'All': `All (${baseFiltered.length})`,
+          'Open': `New (${newList.length})`,
+          'In Progress': `Pending (${pendingList.length})`,
+          'Resolved': `Closed (${closedList.length})`
+        };
+        tabWrap.querySelectorAll('button[data-status-tab]').forEach(btn => {
+          const val = btn.dataset.statusTab;
+          btn.textContent = labels[val] || val;
+          const active = sFilter === val;
+          btn.className = active
+            ? 'px-3 py-1.5 rounded-lg text-xs font-semibold border border-indigo-500 bg-indigo-600/25 text-white transition cursor-pointer'
+            : 'px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition cursor-pointer';
+        });
+      }
+
+      const filtered = sFilter === 'All' ? baseFiltered : baseFiltered.filter(t => t.status === sFilter);
 
       if (filtered.length === 0) {
         ticketsList.innerHTML = '';
@@ -917,7 +948,7 @@
         'Critical': 'text-rose-300 bg-rose-500/15'
       };
 
-      ticketsList.innerHTML = filtered.map(t => {
+      const renderCard = (t) => {
         const safeId = escapeHtml(t.id);
         const visitBadge = t.petrolExtra
           ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">Extra Visit #${Number(t.visitNumber) || 1} - Petrol Extra</span>`
@@ -929,7 +960,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-xs font-mono font-bold text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded-lg">${safeId}</span>
-                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${statusStyles[t.status] || statusStyles['Open']}">${escapeHtml(t.status)}</span>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${statusStyles[t.status] || statusStyles['Open']}">${escapeHtml(t.status === 'Open' ? 'New' : t.status === 'In Progress' ? 'Pending' : 'Closed')}</span>
                 ${visitBadge}
               </div>
               <span class="text-[11px] text-slate-500">${escapeHtml(formatDateTime(t.createdAt))}</span>
@@ -958,11 +989,11 @@
             <div class="flex flex-wrap items-center gap-2">
               ${t.status !== 'In Progress' ? `
                 <button data-action="status" data-id="${safeId}" data-status="In Progress" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/30 transition cursor-pointer">
-                  Mark In Progress
+                  Mark Pending
                 </button>` : ''}
               ${t.status !== 'Resolved' ? `
                 <button data-action="status" data-id="${safeId}" data-status="Resolved" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/30 transition cursor-pointer">
-                  Resolve
+                  Close Ticket
                 </button>` : ''}
               <button data-action="whatsapp-open" data-id="${safeId}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/30 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-500/40 transition cursor-pointer">
                 Open in WhatsApp
@@ -980,8 +1011,31 @@
             </div>
           </article>
         `;
-      }).join('');
+      };
+
+      const sections = [
+        { key: 'Open', title: 'New Tickets', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30', items: newList },
+        { key: 'In Progress', title: 'Pending Tickets', badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30', items: pendingList },
+        { key: 'Resolved', title: 'Closed Tickets', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', items: closedList }
+      ].filter(sec => (sFilter === 'All' ? sec.items.length > 0 : sec.key === sFilter));
+
+      ticketsList.innerHTML = sections.map(sec => `
+        <div class="space-y-3">
+          <div class="flex items-center justify-between px-1">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">${sec.title}</h3>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${sec.badge}">${sec.items.length}</span>
+          </div>
+          ${sec.items.map(renderCard).join('')}
+        </div>
+      `).join('');
     }
+
+    document.getElementById('amc-bucket-tabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-status-tab]');
+      if (!btn) return;
+      filterStatus.value = btn.dataset.statusTab;
+      renderTickets();
+    });
 
     // Event delegation for ticket card actions
     ticketsList.addEventListener('click', (e) => {

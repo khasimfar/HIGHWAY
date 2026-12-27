@@ -288,7 +288,7 @@ fun AmcSupportPortalScreen(
     var description by remember { mutableStateOf("") }
 
     var searchQuery by remember { mutableStateOf("") }
-    var statusFilter by remember { mutableStateOf("All") }
+    var selectedBucket by remember { mutableStateOf(TicketBucket.ALL) }
     var planFilter by remember { mutableStateOf("All") }
     var pendingDeleteTicket by remember { mutableStateOf<AmcServiceTicket?>(null) }
 
@@ -367,11 +367,10 @@ fun AmcSupportPortalScreen(
         anyPetrolThisMonth
     }
 
-    val filteredTickets = remember(tickets, searchQuery, statusFilter, planFilter) {
+    val baseFilteredTickets = remember(tickets, searchQuery, planFilter) {
         val q = searchQuery.trim().lowercase(Locale.US)
         tickets.filter { t ->
-            (statusFilter == "All" || t.status == statusFilter) &&
-                (planFilter == "All" || t.plan == planFilter) &&
+            (planFilter == "All" || t.plan == planFilter) &&
                 (q.isEmpty() ||
                     t.id.lowercase(Locale.US).contains(q) ||
                     t.customerName.lowercase(Locale.US).contains(q) ||
@@ -379,6 +378,34 @@ fun AmcSupportPortalScreen(
                     t.category.lowercase(Locale.US).contains(q) ||
                     t.description.lowercase(Locale.US).contains(q))
         }
+    }
+    val newCount = remember(baseFilteredTickets) {
+        baseFilteredTickets.count { amcTicketBucket(it.status) == TicketBucket.NEW }
+    }
+    val pendingCount = remember(baseFilteredTickets) {
+        baseFilteredTickets.count { amcTicketBucket(it.status) == TicketBucket.PENDING }
+    }
+    val closedCount = remember(baseFilteredTickets) {
+        baseFilteredTickets.count { amcTicketBucket(it.status) == TicketBucket.CLOSED }
+    }
+    val filteredTickets = remember(baseFilteredTickets, selectedBucket) {
+        val grouped = groupSortByBucket(baseFilteredTickets) { amcTicketBucket(it.status) }
+        if (selectedBucket == TicketBucket.ALL) grouped.map { it.first }
+        else grouped.filter { it.second == selectedBucket }.map { it.first }
+    }
+    val firstAmcIdByBucket = remember(filteredTickets, newCount, pendingCount, closedCount) {
+        val map = mutableMapOf<String, Pair<TicketBucket, Int>>()
+        val seen = mutableSetOf<TicketBucket>()
+        val counts = mapOf(
+            TicketBucket.NEW to newCount,
+            TicketBucket.PENDING to pendingCount,
+            TicketBucket.CLOSED to closedCount
+        )
+        filteredTickets.forEach { t ->
+            val b = amcTicketBucket(t.status)
+            if (seen.add(b)) map[t.id] = b to (counts[b] ?: 0)
+        }
+        map
     }
 
     pendingDeleteTicket?.let { toDelete ->
@@ -846,18 +873,14 @@ fun AmcSupportPortalScreen(
                         modifier = Modifier.fillMaxWidth().testTag("amc_search_input")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AMC_STATUS_FILTERS.forEach { status ->
-                            FilterChip(
-                                selected = statusFilter == status,
-                                onClick = { statusFilter = status },
-                                label = { Text(status) }
-                            )
-                        }
-                    }
+                    TicketBucketFilterBar(
+                        selectedBucket = selectedBucket,
+                        newCount = newCount,
+                        pendingCount = pendingCount,
+                        closedCount = closedCount,
+                        onSelectBucket = { selectedBucket = it },
+                        testTagPrefix = "amc_bucket"
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -898,6 +921,10 @@ fun AmcSupportPortalScreen(
             }
         } else {
             items(filteredTickets, key = { it.id }) { ticket ->
+                firstAmcIdByBucket[ticket.id]?.let { (sectionBucket, sectionCount) ->
+                    TicketBucketSectionHeader(bucket = sectionBucket, count = sectionCount)
+                    Spacer(Modifier.height(6.dp))
+                }
                 AmcTicketCard(
                     ticket = ticket,
                     canDelete = profile.userRole == UserRole.ADMIN,

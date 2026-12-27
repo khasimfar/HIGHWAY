@@ -253,9 +253,43 @@ fun CustomerServiceDeskScreen(
     var aiConsent by remember { mutableStateOf(true) }
     var detailHistoryTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var replyTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
-    val displayedTickets = remember(serviceTickets, role) {
+    var selectedTicketBucket by remember { mutableStateOf(TicketBucket.ALL) }
+    val baseSortedTickets = remember(serviceTickets, role) {
         if (role == UserRole.STAFF) TicketScheduling.sortTicketsByVisitTime(serviceTickets)
         else serviceTickets
+    }
+    val newTicketCount = remember(baseSortedTickets) {
+        baseSortedTickets.count { serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.NEW }
+    }
+    val pendingTicketCount = remember(baseSortedTickets) {
+        baseSortedTickets.count { serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.PENDING }
+    }
+    val closedTicketCount = remember(baseSortedTickets) {
+        baseSortedTickets.count { serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.CLOSED }
+    }
+    val displayedTickets = remember(baseSortedTickets, selectedTicketBucket) {
+        val grouped = groupSortByBucket(baseSortedTickets) {
+            serviceTicketBucket(it.status, it.assignedStaffUid)
+        }
+        if (selectedTicketBucket == TicketBucket.ALL) {
+            grouped.map { it.first }
+        } else {
+            grouped.filter { it.second == selectedTicketBucket }.map { it.first }
+        }
+    }
+    val firstTicketIdByBucket = remember(displayedTickets) {
+        val map = mutableMapOf<String, Pair<TicketBucket, Int>>()
+        val seen = mutableSetOf<TicketBucket>()
+        val counts = mapOf(
+            TicketBucket.NEW to newTicketCount,
+            TicketBucket.PENDING to pendingTicketCount,
+            TicketBucket.CLOSED to closedTicketCount
+        )
+        displayedTickets.forEach { t ->
+            val b = serviceTicketBucket(t.status, t.assignedStaffUid)
+            if (seen.add(b)) map[t.id] = b to (counts[b] ?: 0)
+        }
+        map
     }
 
     var activeAiDialog by remember { mutableStateOf<Pair<CustomerServiceTicket, String>?>(null) }
@@ -1602,13 +1636,30 @@ fun CustomerServiceDeskScreen(
             }
         }
 
-        if (displayedTickets.isEmpty()) {
+        if (baseSortedTickets.isNotEmpty()) {
+            item {
+                TicketBucketFilterBar(
+                    selectedBucket = selectedTicketBucket,
+                    newCount = newTicketCount,
+                    pendingCount = pendingTicketCount,
+                    closedCount = closedTicketCount,
+                    onSelectBucket = { selectedTicketBucket = it },
+                    testTagPrefix = "service_desk_bucket"
+                )
+            }
+        }
+
+        if (baseSortedTickets.isEmpty()) {
             item {
                 EmptyStateView(
                     icon = Icons.Default.SupportAgent,
                     title = "No Customer Service Tickets",
                     subtitle = "Raise a complaint to generate a sequential HEN ticket available for staff pickup."
                 )
+            }
+        } else if (displayedTickets.isEmpty()) {
+            item {
+                TicketBucketEmptyCard(bucket = selectedTicketBucket)
             }
         } else {
             if (role == UserRole.STAFF) {
@@ -1637,6 +1688,10 @@ fun CustomerServiceDeskScreen(
                 }
             }
             items(displayedTickets, key = { it.id }) { ticket ->
+                firstTicketIdByBucket[ticket.id]?.let { (sectionBucket, sectionCount) ->
+                    TicketBucketSectionHeader(bucket = sectionBucket, count = sectionCount)
+                    Spacer(Modifier.height(6.dp))
+                }
                 val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE", "OPEN")
                 val isUrgent = ticket.isUrgentTicket()
                 val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }

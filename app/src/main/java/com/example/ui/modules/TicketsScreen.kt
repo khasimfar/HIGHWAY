@@ -93,6 +93,35 @@ fun TicketsScreen(
     val closePhotos = remember { mutableStateListOf<String>() }
     var captureClosePhoto by remember { mutableStateOf(false) }
     var dailyWorkTicket by remember { mutableStateOf<ServiceTicket?>(null) }
+    var selectedTicketBucket by remember { mutableStateOf(TicketBucket.ALL) }
+    val newTicketCount = remember(tickets) {
+        tickets.count { legacyTicketBucket(it.status, it.employeeId) == TicketBucket.NEW }
+    }
+    val pendingTicketCount = remember(tickets) {
+        tickets.count { legacyTicketBucket(it.status, it.employeeId) == TicketBucket.PENDING }
+    }
+    val closedTicketCount = remember(tickets) {
+        tickets.count { legacyTicketBucket(it.status, it.employeeId) == TicketBucket.CLOSED }
+    }
+    val displayedTickets = remember(tickets, selectedTicketBucket) {
+        val grouped = groupSortByBucket(tickets) { legacyTicketBucket(it.status, it.employeeId) }
+        if (selectedTicketBucket == TicketBucket.ALL) grouped.map { it.first }
+        else grouped.filter { it.second == selectedTicketBucket }.map { it.first }
+    }
+    val firstTicketIdByBucket = remember(displayedTickets, newTicketCount, pendingTicketCount, closedTicketCount) {
+        val map = mutableMapOf<String, Pair<TicketBucket, Int>>()
+        val seen = mutableSetOf<TicketBucket>()
+        val counts = mapOf(
+            TicketBucket.NEW to newTicketCount,
+            TicketBucket.PENDING to pendingTicketCount,
+            TicketBucket.CLOSED to closedTicketCount
+        )
+        displayedTickets.forEach { t ->
+            val b = legacyTicketBucket(t.status, t.employeeId)
+            if (seen.add(b)) map[t.id] = b to (counts[b] ?: 0)
+        }
+        map
+    }
 
     captureRaiseSlot?.let { slot ->
         CameraXPhotoCaptureDialog(
@@ -453,6 +482,19 @@ fun TicketsScreen(
             }
         }
 
+        if (tickets.isNotEmpty()) {
+            item {
+                TicketBucketFilterBar(
+                    selectedBucket = selectedTicketBucket,
+                    newCount = newTicketCount,
+                    pendingCount = pendingTicketCount,
+                    closedCount = closedTicketCount,
+                    onSelectBucket = { selectedTicketBucket = it },
+                    testTagPrefix = "legacy_ticket_bucket"
+                )
+            }
+        }
+
         if (tickets.isEmpty()) {
             item {
                 EmptyStateView(
@@ -462,8 +504,16 @@ fun TicketsScreen(
                     else "Create a service ticket to track highway network maintenance."
                 )
             }
+        } else if (displayedTickets.isEmpty()) {
+            item {
+                TicketBucketEmptyCard(bucket = selectedTicketBucket)
+            }
         } else {
-            items(tickets, key = { it.id }) { ticket ->
+            items(displayedTickets, key = { it.id }) { ticket ->
+                firstTicketIdByBucket[ticket.id]?.let { (sectionBucket, sectionCount) ->
+                    TicketBucketSectionHeader(bucket = sectionBucket, count = sectionCount)
+                    Spacer(Modifier.height(6.dp))
+                }
                 val isUrgent = ticket.priority.equals("URGENT", ignoreCase = true) ||
                     ticket.priority.equals("CRITICAL", ignoreCase = true)
                 Card(

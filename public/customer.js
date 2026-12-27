@@ -96,6 +96,7 @@ const state = {
   recaptchaVerifier: null,
   customer: null,
   tickets: [],
+  ticketBucket: "ALL",
   latitude: 0,
   longitude: 0,
   gpsCaptured: false,
@@ -705,66 +706,124 @@ async function loadCustomerTickets() {
   }
 }
 
+function getCustomerTicketBucket(t) {
+  const s = String(t.rawStatus || t.status || "OPEN").trim().toUpperCase();
+  const assigned = Boolean(String(t.assignedEmployee || "").trim());
+  if (s === "CLOSED" || s === "COMPLETED" || s === "RESOLVED") return "CLOSED";
+  if ((s === "NEW" || s === "AVAILABLE" || s === "OPEN") && !assigned) return "NEW";
+  return "PENDING";
+}
+
+function buildCustomerTicketCard(t) {
+  const prioRaw = String(t.priority || "MEDIUM").toUpperCase();
+  const isUrgent = prioRaw === "URGENT" || String(t.rawStatus || "").toUpperCase() === "URGENT";
+  const card = el("div", isUrgent ? "list-row ticket-card-row ticket-urgent-highlight" : "list-row ticket-card-row");
+  const left = el("div");
+  const empLabel = t.assignedEmployee
+    ? `Assigned: ${t.assignedEmployee}`
+    : "Assigned Employee: Pending assignment";
+  const remarksLabel = t.resolutionRemarks
+    ? ` • Remarks: ${t.resolutionRemarks}`
+    : "";
+  if (isUrgent) {
+    left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY"));
+  }
+  const reachLabel = t.preferredAppointmentTime ? ` • Tech Reaching: ${t.preferredAppointmentTime}` : "";
+  const chargeEst = computeChargeEstimate(
+    t.category,
+    t.latitude,
+    t.longitude,
+    Boolean(t.freeServiceApplied)
+  );
+  left.append(
+    el("strong", "", `${t.ticketId} • ${t.category}`),
+    el("div", "muted", `${t.description}`),
+    el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)}${reachLabel} • ${empLabel}${remarksLabel}`),
+    createChargeTicketBadge(chargeEst)
+  );
+
+  const right = el("div", "form-actions");
+  right.append(
+    el("span", `pill ${priorityPillClass(prioRaw)}`, prioRaw === "NORMAL" ? "MEDIUM" : prioRaw),
+    el("span", `pill ${statusPillClass(t.status)}`, t.status)
+  );
+  const waStatusUrl = `https://tickets.anamnetworks.com/customer.html?view=status&tid=${encodeURIComponent(t.ticketId)}`;
+  const waSummary =
+    `HIGHWAY EYE NETWORK — Ticket ${t.ticketId}\n` +
+    `Status: ${t.status}\n` +
+    `Category: ${t.category}\n` +
+    `Check Status: ${waStatusUrl}`;
+  const waBtn = el("a", "btn btn-green", "WhatsApp");
+  waBtn.href = `https://wa.me/917300100108?text=${encodeURIComponent(waSummary)}`;
+  waBtn.target = "_blank";
+  waBtn.rel = "noopener noreferrer";
+  right.append(waBtn);
+
+  const viewBtn = el("button", "btn btn-outline", "View Status");
+  viewBtn.type = "button";
+  viewBtn.addEventListener("click", () => openTicketDetailModal(t));
+  right.append(viewBtn);
+
+  card.append(left, right);
+  return card;
+}
+
+function updateCustomerBucketTabs(newList, pendingList, closedList) {
+  const total = newList.length + pendingList.length + closedList.length;
+  if ($("custTabAll")) $("custTabAll").textContent = `All (${total})`;
+  if ($("custTabNew")) $("custTabNew").textContent = `New (${newList.length})`;
+  if ($("custTabPending")) $("custTabPending").textContent = `Pending (${pendingList.length})`;
+  if ($("custTabClosed")) $("custTabClosed").textContent = `Closed (${closedList.length})`;
+  const tabsWrap = $("myTicketsBucketTabs");
+  if (tabsWrap) {
+    tabsWrap.querySelectorAll("button[data-bucket]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.bucket === state.ticketBucket);
+    });
+  }
+}
+
 function renderMyTickets() {
   const list = $("myTicketsList");
   if (!list) return;
   list.replaceChildren();
+
+  const newTickets = state.tickets.filter((t) => getCustomerTicketBucket(t) === "NEW");
+  const pendingTickets = state.tickets.filter((t) => getCustomerTicketBucket(t) === "PENDING");
+  const closedTickets = state.tickets.filter((t) => getCustomerTicketBucket(t) === "CLOSED");
+  updateCustomerBucketTabs(newTickets, pendingTickets, closedTickets);
+
   if (state.tickets.length === 0) {
     list.append(el("p", "muted", "You have not raised any service tickets yet."));
     return;
   }
-  for (const t of state.tickets) {
-    const prioRaw = String(t.priority || "MEDIUM").toUpperCase();
-    const isUrgent = prioRaw === "URGENT" || String(t.rawStatus || "").toUpperCase() === "URGENT";
-    const card = el("div", isUrgent ? "list-row ticket-card-row ticket-urgent-highlight" : "list-row ticket-card-row");
-    const left = el("div");
-    const empLabel = t.assignedEmployee
-      ? `Assigned: ${t.assignedEmployee}`
-      : "Assigned Employee: Pending assignment";
-    const remarksLabel = t.resolutionRemarks
-      ? ` • Remarks: ${t.resolutionRemarks}`
-      : "";
-    if (isUrgent) {
-      left.append(el("div", "urgent-priority-banner", "URGENT PRIORITY"));
+
+  const sections = [
+    { key: "NEW", title: "New Tickets", pillClass: "pill-blue", items: newTickets, emptyText: "No new tickets." },
+    { key: "PENDING", title: "Pending Tickets", pillClass: "pill-saffron", items: pendingTickets, emptyText: "No pending tickets." },
+    { key: "CLOSED", title: "Closed Tickets", pillClass: "pill-green", items: closedTickets, emptyText: "No closed tickets." }
+  ].filter((sec) => state.ticketBucket === "ALL" || state.ticketBucket === sec.key);
+
+  let renderedAny = false;
+  for (const sec of sections) {
+    if (state.ticketBucket === "ALL" && sec.items.length === 0) continue;
+    renderedAny = true;
+    const header = el("div", "section-head");
+    header.style.margin = "8px 0 4px";
+    header.append(
+      el("strong", "", sec.title),
+      el("span", `pill ${sec.pillClass}`, `${sec.items.length}`)
+    );
+    list.append(header);
+    if (sec.items.length === 0) {
+      list.append(el("p", "muted", sec.emptyText));
+    } else {
+      for (const t of sec.items) {
+        list.append(buildCustomerTicketCard(t));
+      }
     }
-    const reachLabel = t.preferredAppointmentTime ? ` • Tech Reaching: ${t.preferredAppointmentTime}` : "";
-    const chargeEst = computeChargeEstimate(
-      t.category,
-      t.latitude,
-      t.longitude,
-      Boolean(t.freeServiceApplied)
-    );
-    left.append(
-      el("strong", "", `${t.ticketId} • ${t.category}`),
-      el("div", "muted", `${t.description}`),
-      el("div", "muted", `Created: ${formatDateTime(t.createdAtMs)}${reachLabel} • ${empLabel}${remarksLabel}`),
-      createChargeTicketBadge(chargeEst)
-    );
-
-    const right = el("div", "form-actions");
-    right.append(
-      el("span", `pill ${priorityPillClass(prioRaw)}`, prioRaw === "NORMAL" ? "MEDIUM" : prioRaw),
-      el("span", `pill ${statusPillClass(t.status)}`, t.status)
-    );
-    const waStatusUrl = `https://tickets.anamnetworks.com/customer.html?view=status&tid=${encodeURIComponent(t.ticketId)}`;
-    const waSummary =
-      `HIGHWAY EYE NETWORK — Ticket ${t.ticketId}\n` +
-      `Status: ${t.status}\n` +
-      `Category: ${t.category}\n` +
-      `Check Status: ${waStatusUrl}`;
-    const waBtn = el("a", "btn btn-green", "WhatsApp");
-    waBtn.href = `https://wa.me/917300100108?text=${encodeURIComponent(waSummary)}`;
-    waBtn.target = "_blank";
-    waBtn.rel = "noopener noreferrer";
-    right.append(waBtn);
-
-    const viewBtn = el("button", "btn btn-outline", "View Status");
-    viewBtn.type = "button";
-    viewBtn.addEventListener("click", () => openTicketDetailModal(t));
-    right.append(viewBtn);
-
-    card.append(left, right);
-    list.append(card);
+  }
+  if (!renderedAny) {
+    list.append(el("p", "muted", "No tickets found in this category."));
   }
 }
 
@@ -1202,6 +1261,12 @@ function bindEvents() {
   $("tabBtnMyTickets")?.addEventListener("click", () => switchPortalView("status"));
   $("viewMyTicketsAfterSubmitBtn")?.addEventListener("click", () => switchPortalView("status"));
   $("refreshMyTicketsBtn")?.addEventListener("click", loadCustomerTickets);
+  $("myTicketsBucketTabs")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-bucket]");
+    if (!btn) return;
+    state.ticketBucket = btn.dataset.bucket || "ALL";
+    renderMyTickets();
+  });
   $("portalCaptureGpsBtn")?.addEventListener("click", capturePortalGpsLocation);
   $("portalTicketForm")?.addEventListener("submit", handleSubmitTicket);
   $("portalCategory")?.addEventListener("change", (ev) => {

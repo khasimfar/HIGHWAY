@@ -287,6 +287,12 @@
             <button id="refreshMyTicketsBtn" class="btn btn-outline" type="button">Refresh</button>
           </div>
         </div>
+        <div class="form-actions" id="myTicketsBucketTabs" style="flex-wrap:wrap;margin:10px 0 14px;" role="tablist" aria-label="Filter tickets by status group">
+          <button type="button" class="tab active" data-bucket="ALL" id="custTabAll">All (0)</button>
+          <button type="button" class="tab" data-bucket="NEW" id="custTabNew">New (0)</button>
+          <button type="button" class="tab" data-bucket="PENDING" id="custTabPending">Pending (0)</button>
+          <button type="button" class="tab" data-bucket="CLOSED" id="custTabClosed">Closed (0)</button>
+        </div>
         <div id="myTicketsList" class="stack-list"></div>
       </section>
     </section>
