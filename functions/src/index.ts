@@ -406,30 +406,140 @@ export const staffDutyRemindersScheduler = onSchedule(
       }).format(new Date())
     );
 
+    const istDateKey = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    // 1:00 PM (13:00 IST) — Auto-mark active STAFF members ABSENT if not checked in today
+    if (istHour === 13) {
+      const usersSnap = await db.collection("users")
+        .where("role", "==", "STAFF")
+        .where("active", "==", true)
+        .get();
+      const todayAttSnap = await db.collection("attendance")
+        .where("dateKey", "==", istDateKey)
+        .get();
+      const checkedInUids = new Set(todayAttSnap.docs.map((d) => String(d.data().userId || "")));
+      const nowMs = Date.now();
+      const batch = db.batch();
+      let autoAbsentCount = 0;
+      for (const userDoc of usersSnap.docs) {
+        const uid = userDoc.id;
+        if (!uid || checkedInUids.has(uid)) continue;
+        const u = userDoc.data();
+        const absentRef = db.collection("attendance").doc(`auto_absent_${uid}_${istDateKey}`);
+        batch.set(absentRef, {
+          userId: uid,
+          employeeId: String(u.employeeId || `EMP-${uid.slice(0, 5).toUpperCase()}`).slice(0, 40),
+          employeeName: String(u.name || "Staff Member").slice(0, 100),
+          dateKey: istDateKey,
+          checkInTimeMs: nowMs,
+          checkOutTimeMs: 0,
+          checkInLat: 0,
+          checkInLng: 0,
+          checkInAddress: "Auto Absent (No check-in by 1:00 PM IST)",
+          checkOutLat: 0,
+          checkOutLng: 0,
+          checkOutAddress: "",
+          selfieNote: "Auto Absent (13:00 IST)",
+          status: "ABSENT",
+          locationType: "OFFICE_1",
+          targetSiteId: "office_1",
+          distanceMeters: 0,
+          geofenceStatus: "AUTO_ABSENT",
+          mockLocationFlagged: false,
+          adminCorrectionNote: "Auto-marked Absent (no check-in by 13:00 / 1:00 PM IST)",
+          startOdometerKm: 0,
+          gpsDistanceKm: 0,
+          liveLatitude: 0,
+          liveLongitude: 0,
+          lastSpeedKmh: 0,
+          maxSpeedKmh: 0,
+          overspeedCount: 0,
+          lastTelemetryAtMs: nowMs,
+          approvalStatus: "APPROVED",
+          approvedBy: "AUTO_SCHEDULER",
+          approvedAtMs: nowMs,
+          markedByUid: "AUTO_SCHEDULER",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        autoAbsentCount++;
+      }
+      if (autoAbsentCount > 0) {
+        await batch.commit();
+      }
+    }
+
+    // 9:00 PM (21:00 IST) — Auto check-out all still CHECKED_IN staff shifts
+    if (istHour === 21) {
+      const openSnap = await db.collection("attendance")
+        .where("status", "==", "CHECKED_IN")
+        .get();
+      if (!openSnap.empty) {
+        const nowMs = Date.now();
+        const batch = db.batch();
+        for (const docSnap of openSnap.docs) {
+          const d = docSnap.data();
+          const outLat = Number(d.liveLatitude || d.checkInLat || 0);
+          const outLng = Number(d.liveLongitude || d.checkInLng || 0);
+          batch.update(docSnap.ref, {
+            checkOutTimeMs: nowMs,
+            checkOutLat: outLat,
+            checkOutLng: outLng,
+            checkOutAddress: "Auto Check-Out (9:00 PM IST)",
+            lastSpeedKmh: 0,
+            lastTelemetryAtMs: nowMs,
+            status: "CHECKED_OUT",
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          const uid = String(d.userId || "");
+          if (uid) {
+            batch.set(
+              db.collection("staff_locations").doc(uid),
+              {
+                speedKmh: 0,
+                trackingActive: false,
+                checkOutLat: outLat,
+                checkOutLng: outLng,
+                timestampMs: nowMs,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            );
+          }
+        }
+        await batch.commit();
+      }
+    }
+
     const scheduleMap: Record<number, { title: string; message: string; type: string }> = {
       8: {
         title: "08:00 AM — Wake Up Alarm",
-        message: "Good morning! Prepare for HIGHWAY EYE NETWORK duty. Check-in starts at 9:00 AM.",
+        message: "Good morning! Prepare for HIGHWAY EYE NETWORK duty. Check-in starts at 9:00 AM (auto absent after 1:00 PM).",
         type: "ALARM_PUSH",
       },
       9: {
         title: "09:00 AM — Check-In & Office Call",
-        message: "Time for GPS & selfie attendance check-in (auto check-out after 10 hours) and office duty confirmation.",
+        message: "Time for GPS & selfie check-in. No check-in by 1:00 PM marks Absent; active shifts auto check-out at 9:00 PM daily.",
         type: "REMINDER_PUSH",
       },
       13: {
-        title: "01:00 PM — Lunch Break Reminder",
-        message: "Take your lunch break and log Start/End Lunch in Duty Reminders.",
+        title: "01:00 PM — Lunch Break & Auto-Absent Cutoff",
+        message: "Take your lunch break. Staff without check-in by 1:00 PM (13:00 IST) are automatically marked Absent.",
         type: "REMINDER_PUSH",
       },
       19: {
         title: "07:00 PM — Shift Check-Out Reminder",
-        message: "Complete your field check-out or let 10-hour auto check-out close your active shift.",
+        message: "Complete your field check-out before 9:00 PM daily auto check-out closes active shifts.",
         type: "REMINDER_PUSH",
       },
       21: {
-        title: "09:00 PM — Home Arrival Safety Check",
-        message: "Have you reached home safely? Tap YES in Daily Duty Reminders.",
+        title: "09:00 PM — Auto Check-Out & Home Safety",
+        message: "All active shifts have been automatically checked out at 9:00 PM IST. Have you reached home safely?",
         type: "REMINDER_PUSH",
       },
     };

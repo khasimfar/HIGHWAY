@@ -861,6 +861,70 @@ class CustomerServiceRepository(
         }
     }
 
+    suspend fun saveDailySiteMaterialLog(
+        ticket: CustomerServiceTicket,
+        staffProfile: UserProfile,
+        entry: DailySiteMaterialEntry
+    ): Result<Unit> {
+        val path = "service_tickets/${ticket.id}"
+        return try {
+            requireUid()
+            require(ticket.id.isNotBlank()) { "Ticket ID missing." }
+            require(entry.usedItems.isNotEmpty() || entry.pendingItems.isNotEmpty() || entry.note.isNotBlank()) {
+                "Add at least one used item, pending material, or work note."
+            }
+            val enrichedEntry = entry.copy(
+                dateKey = entry.dateKey.trim().ifBlank { todayIstDateKey() },
+                updatedBy = staffProfile.name.ifBlank { "Staff" }
+            )
+            val encoded = DailySiteMaterialHelper.encodeLogEntry(enrichedEntry)
+            val mergedLogs = (ticket.dailyWorkLogs + encoded).takeLast(30)
+            val nextStatus = if (ticket.status in listOf("ASSIGNED", "OPEN", "NEW", "AVAILABLE", "REOPENED")) {
+                "IN_PROGRESS"
+            } else {
+                ticket.status
+            }
+            val shortNote = buildString {
+                if (enrichedEntry.usedItems.isNotEmpty()) append("Used ${enrichedEntry.usedItems.size} item(s)")
+                if (enrichedEntry.pendingItems.isNotEmpty()) {
+                    if (isNotEmpty()) append(" • ")
+                    append("Pending ${enrichedEntry.pendingItems.size} item(s)")
+                }
+                if (enrichedEntry.note.isNotBlank()) {
+                    if (isNotEmpty()) append(": ")
+                    append(enrichedEntry.note.trim())
+                }
+            }.take(950)
+
+            db.collection("service_tickets").document(ticket.id).update(
+                mapOf(
+                    "status" to nextStatus,
+                    "dailyWorkLogs" to mergedLogs,
+                    "dailyWorkNotes" to shortNote,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                postAlert(
+                    targetUid = "ADMIN_BROADCAST",
+                    targetRole = "ADMIN",
+                    ticketId = ticket.id,
+                    ticketNumber = ticket.ticketNumber,
+                    title = "Site Material Updated: ${ticket.ticketNumber}",
+                    message = "${enrichedEntry.dateKey} (${enrichedEntry.updatedBy}): $shortNote",
+                    type = "TICKET_PROGRESS"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun completeServiceTicket(
         ticket: CustomerServiceTicket,
         technicianProfile: UserProfile,

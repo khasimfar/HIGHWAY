@@ -600,6 +600,7 @@ private fun AuthenticatedWorkspace(
     var focusedStaffUid by remember { mutableStateOf<String?>(null) }
     var focusedTicketId by remember { mutableStateOf<String?>(null) }
     var pendingQrTicketPrefill by remember { mutableStateOf<ScannedQrTicketData?>(null) }
+    var pendingBillingDocType by remember { mutableStateOf<GstDocumentType?>(null) }
     val companyConfig by smartViewModel.companyConfigState.collectAsStateWithLifecycle()
     val speedAlertPolicy by viewModel.speedAlertPolicyState.collectAsStateWithLifecycle()
 
@@ -734,7 +735,8 @@ private fun AuthenticatedWorkspace(
     LaunchedEffect(activeMyShift?.id, activeMyShift?.checkInTimeMs) {
         val shift = activeMyShift ?: return@LaunchedEffect
         if (shift.checkInTimeMs <= 0L || autoCheckedOutShiftId == shift.id) return@LaunchedEffect
-        val remainingMs = (shift.checkInTimeMs + SHIFT_DURATION_MS) - System.currentTimeMillis()
+        val targetOutMs = nextDailyAutoCheckoutTimeMs(shift.checkInTimeMs)
+        val remainingMs = targetOutMs - System.currentTimeMillis()
         if (remainingMs > 0L) {
             kotlinx.coroutines.delay(remainingMs)
         }
@@ -762,12 +764,17 @@ private fun AuthenticatedWorkspace(
             ReminderAlarmReceiver.showPushAlertNotification(
                 context = context,
                 notifId = 8100 + (shift.id.hashCode() and 0x0FFF),
-                title = "10-Hour Shift Complete — Auto Checked Out",
-                message = "${profile.name}, your 10-hour shift ended and was automatically checked out.",
+                title = "9:00 PM Daily Auto Check-Out",
+                message = "${profile.name}, your shift was automatically checked out at 9:00 PM IST.",
                 route = "ATTENDANCE",
                 isAlarm = false
             )
-            onLocalFeedback("10-hour shift complete — Auto Checked Out safely.")
+            onLocalFeedback("9:00 PM IST reached — Auto Checked Out safely.")
+        }
+    }
+    LaunchedEffect(profile?.userId, profile?.userRole, staffUsers.size, attendance.size) {
+        if (profile?.userRole == UserRole.ADMIN && staffUsers.isNotEmpty()) {
+            viewModel.runDailyAttendanceAutomation(staffUsers, attendance)
         }
     }
     val notificationsState by smartViewModel.notificationsState.collectAsStateWithLifecycle()
@@ -941,7 +948,9 @@ private fun AuthenticatedWorkspace(
                                                     onClearPrefillQr = { pendingQrTicketPrefill = null },
                                                     onShowTicketOnMap = onShowTicketOnMap,
                                                     stockViewModel = stockViewModel,
-                                                    onCloseModule = { activeModule = null }
+                                                    onCloseModule = { activeModule = null },
+                                                    initialBillingDocType = pendingBillingDocType,
+                                                    onClearInitialBillingDocType = { pendingBillingDocType = null }
                                                 )
                                             }
                                         }
@@ -962,7 +971,9 @@ private fun AuthenticatedWorkspace(
                                             onClearPrefillQr = { pendingQrTicketPrefill = null },
                                             onShowTicketOnMap = onShowTicketOnMap,
                                             stockViewModel = stockViewModel,
-                                            onCloseModule = { activeModule = null }
+                                            onCloseModule = { activeModule = null },
+                                            initialBillingDocType = pendingBillingDocType,
+                                            onClearInitialBillingDocType = { pendingBillingDocType = null }
                                         )
                                     }
                                 }
@@ -1166,6 +1177,10 @@ private fun AuthenticatedWorkspace(
                             when (currentTab) {
                                 MainTab.OVERVIEW -> {
                                     val liveStockAlerts = stockViewModel?.activeAlerts?.collectAsStateWithLifecycle()?.value.orEmpty()
+                                    val liveGstDocsState by billingIspViewModel.gstDocumentsState.collectAsStateWithLifecycle()
+                                    val liveGstDocs = remember(liveGstDocsState) {
+                                        (liveGstDocsState as? UiState.Success)?.data.orEmpty()
+                                    }
                                     OverviewScreen(
                                         profile = profile,
                                         metrics = metrics,
@@ -1198,6 +1213,16 @@ private fun AuthenticatedWorkspace(
                                         staffRegistry = staffRegistry,
                                         users = users,
                                         onSignOutTempSession = onSignOut,
+                                        onGenerateEstimation = {
+                                            pendingBillingDocType = GstDocumentType.ESTIMATE_QUOTATION
+                                            activeModule = AppModule.BARCODE_BILLING
+                                        },
+                                        onGenerateInvoice = {
+                                            pendingBillingDocType = GstDocumentType.GST_TAX_INVOICE
+                                            activeModule = AppModule.BARCODE_BILLING
+                                        },
+                                        gstDocuments = liveGstDocs,
+                                        payments = payments,
                                         onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
                                             {
                                                 smartViewModel.clearAlertNotifications(

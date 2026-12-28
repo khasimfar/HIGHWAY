@@ -302,14 +302,20 @@ fun ActiveGpsOdometerCard(
             if (activeShift != null) {
                 if (activeShift.checkInTimeMs > 0L) {
                     val elapsedMs = (nowMs - activeShift.checkInTimeMs).coerceAtLeast(0L)
-                    val progress = (elapsedMs.toFloat() / SHIFT_DURATION_MS.toFloat()).coerceIn(0f, 1f)
-                    val shiftCompleted = elapsedMs >= SHIFT_DURATION_MS
-                    val outTargetFmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
-                    val targetOutTime = outTargetFmt.format(Date(activeShift.checkInTimeMs + SHIFT_DURATION_MS))
+                    val targetOutMs = nextDailyAutoCheckoutTimeMs(activeShift.checkInTimeMs)
+                    val totalShiftSpanMs = (targetOutMs - activeShift.checkInTimeMs).coerceAtLeast(1L)
+                    val progress = (elapsedMs.toFloat() / totalShiftSpanMs.toFloat()).coerceIn(0f, 1f)
+                    val shiftCompleted = nowMs >= targetOutMs
+                    val outTargetFmt = remember {
+                        SimpleDateFormat("hh:mm a", Locale.US).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+                        }
+                    }
+                    val targetOutTime = outTargetFmt.format(Date(targetOutMs))
                     val remainingOrOver = if (shiftCompleted) {
-                        "10h Complete — Auto Check-Out Due"
+                        "9:00 PM Reached — Auto Check-Out Due"
                     } else {
-                        "Auto Out in ${formatShiftDuration(SHIFT_DURATION_MS - elapsedMs)} • $targetOutTime"
+                        "Auto Out in ${formatShiftDuration(targetOutMs - nowMs)} • $targetOutTime"
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -326,7 +332,7 @@ fun ActiveGpsOdometerCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "10h Shift: ${formatShiftDuration(elapsedMs)} / 10h 00m",
+                                    text = "Shift: ${formatShiftDuration(elapsedMs)} (Auto Out 9 PM)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (overspeedActive) StatusRed else IndianWhite
@@ -1439,7 +1445,7 @@ fun AdminLiveFleetOdometerCard(
                     val isSelected = selectedStaffUid == rec.userId
                     val totalOdoKm = rec.startOdometerKm.toDouble() + rec.gpsDistanceKm
                     val elapsedMs = if (rec.checkInTimeMs > 0L) (nowMs - rec.checkInTimeMs).coerceAtLeast(0L) else 0L
-                    val shiftDone = elapsedMs >= SHIFT_DURATION_MS
+                    val shiftDone = isShiftAutoCheckoutDue(rec.checkInTimeMs, nowMs)
                     val freshnessSec = if (rec.lastTelemetryAtMs > 0L) {
                         ((nowMs - rec.lastTelemetryAtMs).coerceAtLeast(0L) / 1000L)
                     } else -1L

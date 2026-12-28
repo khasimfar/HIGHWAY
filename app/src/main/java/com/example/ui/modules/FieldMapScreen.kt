@@ -283,9 +283,11 @@ fun FieldMapScreen(
     val effectiveCenterLat = focusedTicket?.latitude?.takeIf { it != 0.0 }
         ?: focusedTarget?.lat?.takeIf { it != 0.0 }
         ?: currentGpsLat.takeIf { it != 0.0 }
+        ?: 18.0453
     val effectiveCenterLng = focusedTicket?.longitude?.takeIf { it != 0.0 }
         ?: focusedTarget?.lng?.takeIf { it != 0.0 }
         ?: currentGpsLng.takeIf { it != 0.0 }
+        ?: 78.2608
     val effectiveStyleUrl = remember(isOnline, packs, mapConfig.styleUrl, effectiveCenterLat, effectiveCenterLng) {
         offlineMapRepo?.resolveEffectiveStyleUrl(
             configuredRemoteUrl = mapConfig.styleUrl,
@@ -531,6 +533,8 @@ fun FieldMapScreen(
                 } else {
                     OutlinedButton(
                         onClick = {
+                            onClearFocusedTicket()
+                            onClearFocusedStaff()
                             fetchCurrentLocation(
                                 context = context,
                                 onResult = { lat, lng, _ ->
@@ -547,7 +551,7 @@ fun FieldMapScreen(
                     ) {
                         Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Refresh GPS")
+                        Text("My Location")
                     }
                 }
                 offlineMapRepo?.connectivityObserver?.let { obs ->

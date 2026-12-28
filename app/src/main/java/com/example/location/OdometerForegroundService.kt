@@ -24,7 +24,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.AttendanceRecord
 import com.example.data.HighwayEyeRepository
-import com.example.data.SHIFT_DURATION_MS
+import com.example.data.nextDailyAutoCheckoutTimeMs
 import com.example.data.SpeedAlertPolicy
 import com.example.data.UserProfile
 import com.example.reminders.ReminderAlarmReceiver
@@ -352,7 +352,8 @@ class OdometerForegroundService : Service() {
         val shiftIdAtSchedule = activeShiftId
         val checkInAtSchedule = activeCheckInTimeMs
         autoCheckOutJob = serviceScope.launch {
-            val remainingMs = (checkInAtSchedule + SHIFT_DURATION_MS) - System.currentTimeMillis()
+            val targetMs = nextDailyAutoCheckoutTimeMs(checkInAtSchedule)
+            val remainingMs = targetMs - System.currentTimeMillis()
             if (remainingMs > 0L) {
                 delay(remainingMs)
             }
@@ -369,7 +370,7 @@ class OdometerForegroundService : Service() {
             attendanceId = shiftId,
             lat = lastKnownLat,
             lng = lastKnownLng,
-            address = "Auto Check-Out (10h Shift Complete)",
+            address = "Auto Check-Out (9:00 PM IST)",
             gpsDistanceKm = finalDist,
             maxSpeedKmh = finalMaxSpd
         )
@@ -377,8 +378,8 @@ class OdometerForegroundService : Service() {
             ReminderAlarmReceiver.showPushAlertNotification(
                 context = this@OdometerForegroundService,
                 notifId = 8100 + (shiftId.hashCode() and 0x0FFF),
-                title = "10-Hour Shift Auto Checked Out",
-                message = "$activeEmployeeName ($activeEmployeeId) completed 10h shift and was automatically checked out.",
+                title = "9:00 PM Daily Auto Check-Out",
+                message = "$activeEmployeeName ($activeEmployeeId) was automatically checked out at 9:00 PM IST.",
                 route = "ATTENDANCE",
                 isAlarm = false
             )

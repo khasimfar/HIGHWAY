@@ -36,6 +36,9 @@ import com.example.data.CustomerNotification
 import com.example.data.CustomerServiceTicket
 import com.example.data.DashboardMetrics
 import com.example.data.DomainAppLinkRouter
+import com.example.data.GstDocument
+import com.example.data.GstDocumentType
+import com.example.data.PaymentRecord
 import com.example.data.SHIFT_DURATION_MS
 import com.example.data.ServiceTicket
 import com.example.data.SpeedAlertPolicy
@@ -119,7 +122,11 @@ fun OverviewScreen(
     onClearOverspeedLogs: (() -> Unit)? = null,
     staffRegistry: List<StaffRegistryEntry> = emptyList(),
     users: List<UserProfile> = emptyList(),
-    onSignOutTempSession: (() -> Unit)? = null
+    onSignOutTempSession: (() -> Unit)? = null,
+    onGenerateEstimation: () -> Unit = {},
+    onGenerateInvoice: () -> Unit = {},
+    gstDocuments: List<GstDocument> = emptyList(),
+    payments: List<PaymentRecord> = emptyList()
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -297,6 +304,47 @@ fun OverviewScreen(
         it.status !in listOf("CLOSED", "COMPLETED")
     }
     val combinedPendingTickets = metrics.pendingTickets + unassignedService.size
+    val billableInvoices = remember(gstDocuments) {
+        gstDocuments.filter {
+            it.docType != GstDocumentType.ESTIMATE_QUOTATION.name &&
+                it.status != "CANCELLED"
+        }
+    }
+    val totalBilledAmount = remember(billableInvoices) { billableInvoices.sumOf { it.grandTotal } }
+    val totalPaidAmount = remember(billableInvoices) { billableInvoices.sumOf { it.paidAmount } }
+    val totalDueAmount = remember(billableInvoices) { billableInvoices.sumOf { it.balanceDue.coerceAtLeast(0.0) } }
+    val pendingInvoices = remember(billableInvoices) {
+        billableInvoices.filter { it.balanceDue > 0.01 }.sortedByDescending { it.balanceDue }
+    }
+    val pendingLegacyPayments = remember(payments) {
+        payments.filter { it.status !in listOf("PAID", "COMPLETED", "CANCELLED") }
+    }
+    val combinedPendingPaymentsCount = pendingInvoices.size + pendingLegacyPayments.size
+    data class CustomerPaymentSummary(
+        val customerName: String,
+        val phone: String,
+        val billCount: Int,
+        val totalBilled: Double,
+        val totalPaid: Double,
+        val totalDue: Double
+    )
+    val customerPaymentSummaries = remember(billableInvoices) {
+        billableInvoices
+            .groupBy { it.partyName.trim().ifBlank { "Walk-in Customer" }.lowercase(Locale.US) }
+            .values
+            .map { docs ->
+                val first = docs.first()
+                CustomerPaymentSummary(
+                    customerName = first.partyName.trim().ifBlank { "Walk-in Customer" },
+                    phone = docs.firstOrNull { it.partyPhone.isNotBlank() }?.partyPhone.orEmpty(),
+                    billCount = docs.size,
+                    totalBilled = docs.sumOf { it.grandTotal },
+                    totalPaid = docs.sumOf { it.paidAmount },
+                    totalDue = docs.sumOf { it.balanceDue.coerceAtLeast(0.0) }
+                )
+            }
+            .sortedWith(compareByDescending<CustomerPaymentSummary> { it.totalDue }.thenByDescending { it.totalBilled })
+    }
     val staffTodayAttendance = metrics.todayAttendance.takeIf { it > 0 }
         ?: attendance.count { it.userId == profile.userId && it.dateKey == todayKey }
     val staffMyActiveJobs = serviceTickets.count {
@@ -575,6 +623,39 @@ fun OverviewScreen(
             }
         }
 
+        if (role == UserRole.ADMIN || role == UserRole.ACCOUNTS) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onGenerateEstimation,
+                        colors = ButtonDefaults.buttonColors(containerColor = Saffron, contentColor = NavyBlue),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dashboard_generate_estimation_btn")
+                    ) {
+                        Icon(Icons.Default.RequestQuote, contentDescription = "Generate Estimation", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Generate Estimation", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = onGenerateInvoice,
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dashboard_generate_invoice_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = "Generate Invoice", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Generate Invoice", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
         if ((role == UserRole.ADMIN || role == UserRole.STAFF) && scrollingAlertText.isNotBlank()) {
             item {
                 Card(
@@ -730,13 +811,15 @@ fun OverviewScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricCard(
                             title = "Pending Payments",
-                            value = metrics.pendingPayments.toString(),
+                            value = combinedPendingPaymentsCount.toString(),
                             icon = Icons.Default.AccountBalanceWallet,
                             accentColor = StatusRed,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("metric_card_pending_payments"),
-                            onClick = { onOpenModule(AppModule.PAYMENTS) }
+                            onClick = {
+                                onOpenModule(if (pendingInvoices.isNotEmpty()) AppModule.BARCODE_BILLING else AppModule.PAYMENTS)
+                            }
                         )
                         MetricCard(
                             title = "Today's Attendance",
@@ -748,6 +831,232 @@ fun OverviewScreen(
                                 .testTag("metric_card_today_attendance"),
                             onClick = { onOpenModule(AppModule.ATTENDANCE) }
                         )
+                    }
+                }
+            }
+
+            if (billableInvoices.isNotEmpty() || pendingLegacyPayments.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_customer_paid_due_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Customer Payments (Paid & Due)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                                TextButton(
+                                    onClick = { onOpenModule(AppModule.BARCODE_BILLING) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("View Bills") }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = NavyContainer,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        Text("Billed", style = MaterialTheme.typography.labelSmall, color = NavyBlue)
+                                        Text(
+                                            "₹${String.format(Locale.US, "%.0f", totalBilledAmount)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyBlue
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = IndianGreenContainer,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        Text("Paid", style = MaterialTheme.typography.labelSmall, color = OnIndianGreenContainer)
+                                        Text(
+                                            "₹${String.format(Locale.US, "%.0f", totalPaidAmount)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IndianGreen
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (totalDueAmount > 0.01) StatusRedContainer else IndianGreenContainer,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        Text(
+                                            "Due",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (totalDueAmount > 0.01) StatusRed else OnIndianGreenContainer
+                                        )
+                                        Text(
+                                            "₹${String.format(Locale.US, "%.0f", totalDueAmount)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (totalDueAmount > 0.01) StatusRed else IndianGreen
+                                        )
+                                    }
+                                }
+                            }
+                            customerPaymentSummaries.take(6).forEach { row ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = row.customerName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${row.billCount} bill(s)" + if (row.phone.isNotBlank()) " • ${row.phone}" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Paid: ₹${String.format(Locale.US, "%.0f", row.totalPaid)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = IndianGreen,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = if (row.totalDue > 0.01) "Due: ₹${String.format(Locale.US, "%.0f", row.totalDue)}" else "PAID",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (row.totalDue > 0.01) StatusRed else IndianGreen,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingInvoices.isNotEmpty() || pendingLegacyPayments.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = StatusRedContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_pending_payments_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Pending Payments ($combinedPendingPaymentsCount)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StatusRed
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        onOpenModule(if (pendingInvoices.isNotEmpty()) AppModule.BARCODE_BILLING else AppModule.PAYMENTS)
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) { Text("Collect") }
+                            }
+                            pendingInvoices.take(5).forEach { inv ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = IndianWhite,
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenModule(AppModule.BARCODE_BILLING) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${inv.partyName.ifBlank { "Customer" }} • ${inv.docNumber}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "Total ₹${String.format(Locale.US, "%.0f", inv.grandTotal)} • Paid ₹${String.format(Locale.US, "%.0f", inv.paidAmount)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            "Due ₹${String.format(Locale.US, "%.0f", inv.balanceDue)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusRed
+                                        )
+                                    }
+                                }
+                            }
+                            pendingLegacyPayments.take(3).forEach { pay ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = IndianWhite,
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenModule(AppModule.PAYMENTS) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${pay.customerName.ifBlank { pay.customerId }} (${pay.status})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            "₹${String.format(Locale.US, "%.0f", pay.amountInr)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusRed
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1192,7 +1501,7 @@ fun OverviewScreen(
                             } else 0L
                             Text(
                                 text = if (openCheckIn != null) {
-                                    "10h Shift Active (${formatShiftDuration(elapsedMs)} / 10h)"
+                                    "Shift Active (${formatShiftDuration(elapsedMs)} • Auto Out 9 PM)"
                                 } else {
                                     "Ready to Check In"
                                 },
@@ -1210,9 +1519,9 @@ fun OverviewScreen(
                             Text(
                                 text = if (openCheckIn != null) {
                                     "Checked in at ${openCheckIn.checkInAddress} • GPS +${"%.2f".format(Locale.US, liveTripKm)} km • ${"%.0f".format(Locale.US, liveSpeedKmh)} km/h" +
-                                        if (isOverspeed) " (OVERSPEED >60!)" else " • Auto Check-Out at 10h"
+                                        if (isOverspeed) " (OVERSPEED >60!)" else " • Auto Out 9:00 PM"
                                 } else {
-                                    "Check in once with GPS & camera — auto check-out after 10 hours"
+                                    "Check in before 1:00 PM (auto absent at 13:00) • Auto check-out at 9:00 PM daily"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = when {

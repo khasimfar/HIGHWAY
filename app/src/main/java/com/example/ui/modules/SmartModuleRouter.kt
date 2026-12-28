@@ -31,7 +31,9 @@ fun SmartModuleRouter(
     onClearPrefillQr: () -> Unit = {},
     onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {},
     stockViewModel: StockViewModel? = null,
-    onCloseModule: () -> Unit = {}
+    onCloseModule: () -> Unit = {},
+    initialBillingDocType: GstDocumentType? = null,
+    onClearInitialBillingDocType: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val remindersState by smartViewModel.remindersState.collectAsStateWithLifecycle()
@@ -194,7 +196,9 @@ fun SmartModuleRouter(
                     collectorProfile = collector,
                     note = note
                 )
-            }
+            },
+            initialDocType = initialBillingDocType,
+            onConsumeInitialDocType = onClearInitialBillingDocType
         )
         AppModule.WHATSAPP_BUSINESS_TICKET -> WhatsAppBusinessTicketScreen(
             profile = profile,
@@ -397,7 +401,7 @@ fun SmartModuleRouter(
             businessProducts = businessProducts,
             linkedInvoices = gstDocuments,
             companyConfig = companyConfig,
-            onGenerateTicketInvoice = { docType, ticket, items, paidAmt, payMode, finalize, deductStock, billNotes, onSaved ->
+            onGenerateTicketInvoice = { docType, ticket, items, paidAmt, payMode, finalize, deductStock, billNotes, discountAmt, onSaved ->
                 val resolvedPartyName = ticket.customerName.trim().ifBlank { "Customer" }.let {
                     if (it.length < 2) "Customer" else it
                 }
@@ -423,9 +427,12 @@ fun SmartModuleRouter(
                     notes = billNotes,
                     companyPrefix = companyConfig.invoicePrefix,
                     creatorName = profile.name,
+                    officeId = "office_1",
+                    discountAmount = discountAmt,
                     onSaved = onSaved
                 )
             },
+            onSaveDailySiteMaterialLog = smartViewModel::saveDailySiteMaterialLog,
             onRecordInvoicePayment = billingIspViewModel::recordGstBillPayment,
             onShowTicketOnMap = onShowTicketOnMap,
             waConfig = waConfig,

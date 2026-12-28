@@ -264,6 +264,7 @@ fun TicketInvoiceGeneratorDialog(
         finalize: Boolean,
         deductStoreStock: Boolean,
         notes: String,
+        discountAmount: Double,
         onSaved: (GstDocument) -> Unit
     ) -> Unit,
     onFeedback: (String) -> Unit
@@ -285,8 +286,17 @@ fun TicketInvoiceGeneratorDialog(
         )
     }
     var paidAmountText by remember { mutableStateOf("") }
+    var discountMode by remember { mutableStateOf("FLAT") } // FLAT | PERCENT
+    var discountInputText by remember { mutableStateOf("") }
     var paymentMode by remember { mutableStateOf("UPI") }
     var deductStoreStock by remember { mutableStateOf(false) }
+
+    val dailyMaterialEntries = remember(ticket.dailyWorkLogs) {
+        DailySiteMaterialHelper.parseTicketMaterialLogs(ticket)
+    }
+    val dailyMaterialSummary = remember(dailyMaterialEntries) {
+        DailySiteMaterialHelper.formatInvoiceDailyMaterialSummary(dailyMaterialEntries)
+    }
 
     val recomputedItems = remember(items, docType) {
         items.map {
@@ -297,11 +307,25 @@ fun TicketInvoiceGeneratorDialog(
             )
         }
     }
-    val grandTotal = remember(recomputedItems) {
-        val raw = recomputedItems.sumOf { it.lineTotal }
-        val roundOff = GstBillingCalculator.computeRoundOff(raw)
-        kotlin.math.round((raw + roundOff) * 100.0) / 100.0
+    val subTotalBeforeDiscount = remember(recomputedItems) {
+        kotlin.math.round(recomputedItems.sumOf { it.lineTotal } * 100.0) / 100.0
     }
+    val discountAmount = remember(subTotalBeforeDiscount, discountMode, discountInputText) {
+        val rawVal = discountInputText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        val computed = if (discountMode == "PERCENT") {
+            subTotalBeforeDiscount * (rawVal.coerceIn(0.0, 100.0) / 100.0)
+        } else {
+            rawVal
+        }
+        kotlin.math.round(computed.coerceIn(0.0, subTotalBeforeDiscount) * 100.0) / 100.0
+    }
+    val grandTotal = remember(subTotalBeforeDiscount, discountAmount) {
+        val afterDisc = (subTotalBeforeDiscount - discountAmount).coerceAtLeast(0.0)
+        val roundOff = GstBillingCalculator.computeRoundOff(afterDisc)
+        kotlin.math.round((afterDisc + roundOff) * 100.0) / 100.0
+    }
+    val previewPaid = (paidAmountText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, grandTotal)
+    val previewBalance = kotlin.math.round((grandTotal - previewPaid).coerceAtLeast(0.0) * 100.0) / 100.0
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -419,18 +443,91 @@ fun TicketInvoiceGeneratorDialog(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(if (isEstimate) "Estimate Total" else "Invoice Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "$sym${String.format(Locale.US, "%.2f", grandTotal)}",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = NavyBlue
+                    if (dailyMaterialSummary.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SaffronContainer,
+                            modifier = Modifier.fillMaxWidth().testTag("invoice_daily_material_summary")
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Included Daily Site Material (Used & Pending)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OnSaffronContainer
+                                )
+                                Text(
+                                    text = dailyMaterialSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OnSaffronContainer
+                                )
+                            }
+                        }
+                    }
+
+                    // Discount Option (Flat ₹ or %)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = discountMode == "FLAT",
+                            onClick = { discountMode = "FLAT" },
+                            label = { Text("Flat $sym") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("ticket_invoice_discount_flat")
                         )
+                        FilterChip(
+                            selected = discountMode == "PERCENT",
+                            onClick = { discountMode = "PERCENT" },
+                            label = { Text("Discount %") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("ticket_invoice_discount_percent")
+                        )
+                        OutlinedTextField(
+                            value = discountInputText,
+                            onValueChange = { discountInputText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text(if (discountMode == "PERCENT") "Disc %" else "Disc ($sym)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("ticket_invoice_discount_input")
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Subtotal", style = MaterialTheme.typography.bodySmall)
+                                Text("$sym${String.format(Locale.US, "%.2f", subTotalBeforeDiscount)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (discountAmount > 0.0) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Discount", style = MaterialTheme.typography.bodySmall, color = IndianGreen)
+                                    Text("-$sym${String.format(Locale.US, "%.2f", discountAmount)}", style = MaterialTheme.typography.bodySmall, color = IndianGreen, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (isEstimate) "Estimate Total" else "Invoice Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "$sym${String.format(Locale.US, "%.2f", grandTotal)}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyBlue
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Paid: $sym${String.format(Locale.US, "%.2f", previewPaid)}", style = MaterialTheme.typography.labelSmall, color = IndianGreen)
+                                Text(
+                                    "Balance Due: $sym${String.format(Locale.US, "%.2f", previewBalance)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (previewBalance > 0.0) StatusRed else IndianGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -505,6 +602,10 @@ fun TicketInvoiceGeneratorDialog(
                                     else append(if (isEstimate) "Direct Estimation" else "Direct Invoice")
                                     if (doneWorkNote.isNotBlank()) append(" | ${if (isEstimate) "Scope" else "Done Work"}: ${doneWorkNote.trim()}")
                                     append(" | By: ${profile.name}")
+                                    if (dailyMaterialSummary.isNotBlank()) {
+                                        append("\n")
+                                        append(dailyMaterialSummary)
+                                    }
                                 }
                                 onGenerateInvoice(
                                     docType,
@@ -514,7 +615,8 @@ fun TicketInvoiceGeneratorDialog(
                                     paymentMode,
                                     true,
                                     if (isEstimate) false else deductStoreStock,
-                                    combinedNotes
+                                    combinedNotes,
+                                    discountAmount
                                 ) { savedDoc ->
                                     BarcodeToolkit.exportGstDocumentPdf(context, savedDoc, companyConfig)
                                     onDismiss()

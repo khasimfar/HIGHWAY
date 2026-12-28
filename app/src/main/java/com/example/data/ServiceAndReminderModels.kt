@@ -88,18 +88,9 @@ enum class CustomerServiceCategory(val label: String) {
     OTHER_COMPLAINTS("Other complaints");
 
     val requiresPhotos: Boolean
-        get() = when (this) {
-            NEW_CCTV_INSTALLATION,
-            NEW_INTERNET_CONNECTION,
-            CCTV_INSTALLATION,
-            INTERNET_PROBLEM,
-            INTERNET_NOT_WORKING,
-            SLOW_INTERNET,
-            FREQUENT_DISCONNECTION,
-            WIFI_PROBLEM,
-            ROUTER_PROBLEM -> false
-            else -> true
-        }
+        get() = this == SITE_VISIT_MAINTENANCE ||
+            this == CAMERAS_PROBLEM ||
+            this == CCTV_CAMERA_PROBLEM
 
     companion object {
         val HIGHLIGHTED_CATEGORIES: List<CustomerServiceCategory> = listOf(

@@ -19,20 +19,70 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 const val SHIFT_DURATION_MS = 36_000_000L
+const val AUTO_CHECKOUT_HOUR_IST = 21 // 9:00 PM IST daily auto check-out
+const val AUTO_ABSENT_HOUR_IST = 13 // 1:00 PM (13:00 IST) daily auto absent cutoff
+
+private val IST_TIME_ZONE: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
+
+fun todayIstDateKey(nowMs: Long = System.currentTimeMillis()): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = IST_TIME_ZONE
+    }
+    return fmt.format(Date(nowMs))
+}
+
+fun currentIstHour(nowMs: Long = System.currentTimeMillis()): Int =
+    Calendar.getInstance(IST_TIME_ZONE).apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+
+fun istTimeMillisForHour(dateKey: String, hourOfDay: Int, minute: Int = 0): Long {
+    val parts = dateKey.split("-")
+    if (parts.size != 3) return System.currentTimeMillis()
+    val y = parts[0].toIntOrNull() ?: return System.currentTimeMillis()
+    val m = (parts[1].toIntOrNull() ?: return System.currentTimeMillis()) - 1
+    val d = parts[2].toIntOrNull() ?: return System.currentTimeMillis()
+    return Calendar.getInstance(IST_TIME_ZONE).apply {
+        set(y, m, d, hourOfDay, minute, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+/**
+ * Returns the next 9:00 PM IST daily auto check-out timestamp for a shift checked in at [checkInTimeMs].
+ * If checked in before 21:00 IST that day, auto check-out triggers at 21:00 IST the same day.
+ * If checked in at or after 21:00 IST, auto check-out triggers at 21:00 IST the following day.
+ */
+fun nextDailyAutoCheckoutTimeMs(checkInTimeMs: Long): Long {
+    val cal = Calendar.getInstance(IST_TIME_ZONE).apply {
+        timeInMillis = checkInTimeMs
+        set(Calendar.HOUR_OF_DAY, AUTO_CHECKOUT_HOUR_IST)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    if (checkInTimeMs >= cal.timeInMillis) {
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+    }
+    return cal.timeInMillis
+}
 
 fun isShiftAutoCheckoutDue(
     checkInTimeMs: Long,
     nowMs: Long = System.currentTimeMillis(),
     shiftDurationMs: Long = SHIFT_DURATION_MS
-): Boolean = checkInTimeMs > 0L && nowMs - checkInTimeMs >= shiftDurationMs
+): Boolean = checkInTimeMs > 0L && nowMs >= nextDailyAutoCheckoutTimeMs(checkInTimeMs)
+
+fun isAutoAbsentDueToday(nowMs: Long = System.currentTimeMillis()): Boolean =
+    currentIstHour(nowMs) >= AUTO_ABSENT_HOUR_IST
 
 fun isStaleOpenShift(
     record: AttendanceRecord,
-    todayKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+    todayKey: String = todayIstDateKey(),
     nowMs: Long = System.currentTimeMillis()
 ): Boolean {
     if (record.status != "CHECKED_IN") return true
@@ -1005,7 +1055,7 @@ class HighwayEyeRepository(
                                 address = if (activeShift.dateKey != todayKey && activeShift.dateKey.isNotBlank()) {
                                     "Auto Check-Out (Previous Day)"
                                 } else {
-                                    "Auto Check-Out (10h Shift Complete)"
+                                    "Auto Check-Out (9:00 PM IST)"
                                 },
                                 gpsDistanceKm = activeShift.gpsDistanceKm,
                                 maxSpeedKmh = activeShift.maxSpeedKmh
@@ -1526,8 +1576,9 @@ class HighwayEyeRepository(
                 )
             ).await()
             runCatching {
+                val targetUserId = targetSnap.getString("userId")?.takeIf { it.isNotBlank() } ?: uid
                 syncStaffLocationDoc(
-                    targetUid = uid,
+                    targetUid = targetUserId,
                     employeeId = targetSnap.getString("employeeId") ?: "EMP",
                     employeeName = targetSnap.getString("employeeName") ?: "Staff Member",
                     shiftId = attendanceId,
@@ -1548,6 +1599,131 @@ class HighwayEyeRepository(
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Auto check-out all open staff shifts that are past 9:00 PM IST (or from a prior day).
+     * Intended to run on Admin dashboard load and idempotently skips already closed shifts.
+     */
+    suspend fun autoCheckOutOpenShiftsAt9PmIst(
+        records: List<AttendanceRecord>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        val todayKey = todayIstDateKey(nowMs)
+        var closedCount = 0
+        val dueShifts = records.filter {
+            it.id.isNotBlank() &&
+                it.status == "CHECKED_IN" &&
+                it.checkOutTimeMs == 0L &&
+                isStaleOpenShift(it, todayKey = todayKey, nowMs = nowMs)
+        }
+        for (shift in dueShifts) {
+            val outLat = shift.liveLatitude.takeIf { it.isFinite() && it != 0.0 }
+                ?: shift.checkInLat.takeIf { it.isFinite() } ?: 0.0
+            val outLng = shift.liveLongitude.takeIf { it.isFinite() && it != 0.0 }
+                ?: shift.checkInLng.takeIf { it.isFinite() } ?: 0.0
+            val label = if (shift.dateKey.isNotBlank() && shift.dateKey != todayKey) {
+                "Auto Check-Out (Previous Day)"
+            } else {
+                "Auto Check-Out (9:00 PM IST)"
+            }
+            val res = runCatching {
+                checkOutAttendance(
+                    attendanceId = shift.id,
+                    lat = outLat,
+                    lng = outLng,
+                    address = label,
+                    gpsDistanceKm = shift.gpsDistanceKm,
+                    maxSpeedKmh = shift.maxSpeedKmh
+                )
+            }.getOrNull()
+            if (res?.isSuccess == true) {
+                closedCount++
+            }
+        }
+        return closedCount
+    }
+
+    /**
+     * Auto-marks active STAFF members ABSENT if current IST time is >= 13:00 (1:00 PM)
+     * and they have no attendance record for today in Firestore.
+     */
+    suspend fun autoMarkAbsentForUncheckedStaff(
+        adminProfile: UserProfile,
+        staffUsers: List<UserProfile>,
+        existingAttendance: List<AttendanceRecord>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (adminProfile.userRole != UserRole.ADMIN || !isAutoAbsentDueToday(nowMs)) return 0
+        val todayKey = todayIstDateKey(nowMs)
+        val cutoffMs = istTimeMillisForHour(todayKey, AUTO_ABSENT_HOUR_IST, 0)
+        val localUidsWithRecordToday = existingAttendance
+            .filter { it.dateKey == todayKey }
+            .map { it.userId }
+            .toSet()
+
+        var markedCount = 0
+        val candidates = staffUsers.filter {
+            it.active && it.userRole == UserRole.STAFF && it.userId.isNotBlank() && it.userId !in localUidsWithRecordToday
+        }
+        for (staff in candidates) {
+            runCatching {
+                val existingTodaySnap = db.collection("attendance")
+                    .whereEqualTo("userId", staff.userId)
+                    .whereEqualTo("dateKey", todayKey)
+                    .limit(1)
+                    .get()
+                    .await()
+                if (!existingTodaySnap.isEmpty) return@runCatching
+
+                val docId = "auto_absent_${staff.userId}_$todayKey"
+                val ref = db.collection("attendance").document(docId)
+                if (ref.get().await().exists()) return@runCatching
+
+                val safeEmpId = staff.employeeId.ifBlank { "EMP-${staff.userId.take(5).uppercase(Locale.US)}" }.take(40)
+                val safeName = staff.name.ifBlank { "Staff Member" }.take(100)
+                ref.set(
+                    mapOf(
+                        "userId" to staff.userId,
+                        "employeeId" to safeEmpId,
+                        "employeeName" to safeName,
+                        "dateKey" to todayKey,
+                        "checkInTimeMs" to cutoffMs,
+                        "checkOutTimeMs" to 0L,
+                        "checkInLat" to 0.0,
+                        "checkInLng" to 0.0,
+                        "checkInAddress" to "Auto Absent (No check-in by 1:00 PM IST)",
+                        "checkOutLat" to 0.0,
+                        "checkOutLng" to 0.0,
+                        "checkOutAddress" to "",
+                        "selfieNote" to "Auto Absent (13:00 IST)",
+                        "status" to "ABSENT",
+                        "locationType" to "OFFICE_1",
+                        "targetSiteId" to "office_1",
+                        "distanceMeters" to 0.0,
+                        "geofenceStatus" to "AUTO_ABSENT",
+                        "mockLocationFlagged" to false,
+                        "adminCorrectionNote" to "Auto-marked Absent (no check-in by 13:00 / 1:00 PM IST)",
+                        "startOdometerKm" to 0L,
+                        "gpsDistanceKm" to 0.0,
+                        "liveLatitude" to 0.0,
+                        "liveLongitude" to 0.0,
+                        "lastSpeedKmh" to 0.0,
+                        "maxSpeedKmh" to 0.0,
+                        "overspeedCount" to 0,
+                        "lastTelemetryAtMs" to nowMs,
+                        "approvalStatus" to "APPROVED",
+                        "approvedBy" to adminProfile.userId,
+                        "approvedAtMs" to nowMs,
+                        "markedByUid" to adminProfile.userId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                markedCount++
+            }
+        }
+        return markedCount
     }
 
     suspend fun updateAttendanceTelemetry(

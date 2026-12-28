@@ -1756,17 +1756,11 @@ service cloud.firestore {
                           (incoming().get('sourceChannel', 'APK') != 'APK' || (
                             (incoming().latitude != 0 || incoming().longitude != 0) &&
                             (
-                              incoming().category in [
-                                'New CCTV Installation',
-                                'New Internet Connection',
-                                'CCTV installation',
-                                'Internet Problem',
-                                'Internet not working',
-                                'Slow internet',
-                                'Frequent Disconnection',
-                                'Wi-Fi Problem',
-                                'Router problem'
-                              ] || (
+                              !(incoming().category in [
+                                'Site Visit & Maintenance',
+                                'Cameras Problem',
+                                'CCTV camera problem'
+                              ]) || (
                                 incoming().get('photoUri1', '').size() >= 10 &&
                                 incoming().get('photoUri2', '').size() >= 10
                               )

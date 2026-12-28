@@ -659,7 +659,7 @@ fun AttendanceScreen(
                         text = if (takingForOtherStaff) {
                             "Admin direct attendance entry for ${adminSelectedStaff?.name}. Auto-approved immediately."
                         } else {
-                            "Office 1 & Office 2 (${office1.radiusMeters.toInt()}m / ${office2.radiusMeters.toInt()}m geofence) accept check-in automatically. Active shifts auto check-out after 10 hours with no 24h re-check-in lock."
+                            "Office 1 & Office 2 (${office1.radiusMeters.toInt()}m / ${office2.radiusMeters.toInt()}m geofence) accept check-in automatically. No check-in by 1:00 PM (13:00 IST) marks Absent. Active shifts auto check-out daily at 9:00 PM IST."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -991,7 +991,7 @@ fun AttendanceScreen(
                         ) {
                             Icon(Icons.Default.Logout, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Check Out & Save ${"%.2f".format(Locale.US, finalTripDist)} km GPS (Auto Check-Out at 10h)")
+                            Text("Check Out & Save ${"%.2f".format(Locale.US, finalTripDist)} km GPS (Auto Out 9:00 PM)")
                         }
                     } else {
                         Button(

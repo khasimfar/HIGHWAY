@@ -462,12 +462,37 @@ function renderOverview() {
 
 function ensureMapInitialized() {
   if (state.map || !window.L) return;
-  state.map = window.L.map("osmMap").setView([28.6139, 77.2090], 11);
+  // Default to Medak HQ (Telangana) instead of New Delhi until browser GPS resolves
+  state.map = window.L.map("osmMap").setView([18.0453, 78.2608], 12);
   window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: "© OpenStreetMap contributors"
   }).addTo(state.map);
   state.mapLayerGroup = window.L.layerGroup().addTo(state.map);
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        state.myLocation = [lat, lng];
+        if (state.map) {
+          state.map.setView([lat, lng], 14);
+          if (state.myLocationMarker) {
+            state.map.removeLayer(state.myLocationMarker);
+          }
+          state.myLocationMarker = window.L.circleMarker([lat, lng], {
+            radius: 9,
+            color: "#003399",
+            fillColor: "#1e88e5",
+            fillOpacity: 0.9,
+            weight: 3
+          }).addTo(state.map).bindPopup("My Current Location");
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+  }
   setTimeout(() => state.map.invalidateSize(), 150);
 }
 
@@ -1459,7 +1484,7 @@ function bindEvents() {
           partyPhone,
           partyGstin: "",
           partyAddress: "",
-          placeOfSupply: "Delhi",
+          placeOfSupply: "Telangana",
           isInterState: false,
           itemsJson: JSON.stringify(lines),
           taxableTotal,

@@ -419,9 +419,9 @@ class HighwayEyeViewModel(
                 (locationType == "OFFICE_1" || locationType == "OFFICE_2") &&
                 (geofenceStatus == "WITHIN_GEOFENCE" || geofenceStatus == "WITHIN_OFFICE_GEOFENCE"))
         val successMsg = if (isOfficeAuto) {
-            "Checked in at Office Location — Accepted (Auto Check-Out after 10h)."
+            "Checked in at Office Location — Accepted (Auto Check-Out at 9:00 PM daily)."
         } else {
-            "Checked in at Site — Sent to Admin for Approval (Auto Check-Out after 10h)."
+            "Checked in at Site — Sent to Admin for Approval (Auto Check-Out at 9:00 PM daily)."
         }
         viewModelScope.launch {
             _isSubmitting.value = true
@@ -592,12 +592,46 @@ class HighwayEyeViewModel(
                 attendanceId = attendanceId,
                 lat = lat,
                 lng = lng,
-                address = "Auto Check-Out (10h Shift Complete)",
+                address = "Auto Check-Out (9:00 PM IST)",
                 gpsDistanceKm = gpsDistanceKm,
                 maxSpeedKmh = maxSpeedKmh
             )
             if (result.isSuccess) {
-                _actionFeedback.value = "10-hour shift complete — Auto Checked Out safely."
+                _actionFeedback.value = "9:00 PM IST reached — Auto Checked Out safely."
+            }
+        }
+    }
+
+    private var lastAutoAbsentRunKey: String = ""
+
+    fun runDailyAttendanceAutomation(
+        staffUsers: List<UserProfile>,
+        existingAttendance: List<AttendanceRecord>
+    ) {
+        val profile = userProfile.value ?: return
+        if (profile.userRole != UserRole.ADMIN || !profile.active) return
+        val nowMs = System.currentTimeMillis()
+        val istDate = com.example.data.todayIstDateKey(nowMs)
+        val istHour = com.example.data.currentIstHour(nowMs)
+        val runKey = "${istDate}_${istHour >= com.example.data.AUTO_ABSENT_HOUR_IST}_${istHour >= com.example.data.AUTO_CHECKOUT_HOUR_IST}"
+        val hasStaleOpen = existingAttendance.any {
+            it.status == "CHECKED_IN" && com.example.data.isStaleOpenShift(it, istDate, nowMs)
+        }
+        val missingTodayStaff = com.example.data.isAutoAbsentDueToday(nowMs) &&
+            staffUsers.any { s ->
+                s.active && s.userRole == UserRole.STAFF && existingAttendance.none { it.userId == s.userId && it.dateKey == istDate }
+            }
+        if (lastAutoAbsentRunKey == runKey && !hasStaleOpen && !missingTodayStaff) return
+        lastAutoAbsentRunKey = runKey
+        viewModelScope.launch {
+            val checkedOut = repository.autoCheckOutOpenShiftsAt9PmIst(existingAttendance, nowMs)
+            val markedAbsent = repository.autoMarkAbsentForUncheckedStaff(profile, staffUsers, existingAttendance, nowMs)
+            if (checkedOut > 0 || markedAbsent > 0) {
+                val parts = buildList {
+                    if (checkedOut > 0) add("$checkedOut auto checked out (9:00 PM)")
+                    if (markedAbsent > 0) add("$markedAbsent auto marked Absent (1:00 PM)")
+                }
+                _actionFeedback.value = "Attendance auto-sync: ${parts.joinToString(" • ")}"
             }
         }
     }

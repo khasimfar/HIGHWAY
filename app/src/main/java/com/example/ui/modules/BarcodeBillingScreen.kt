@@ -160,7 +160,9 @@ fun BarcodeBillingScreen(
         paymentMode: String,
         collectorProfile: UserProfile,
         note: String
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    initialDocType: GstDocumentType? = null,
+    onConsumeInitialDocType: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val sym = companyConfig.currencySymbol
@@ -451,6 +453,15 @@ fun BarcodeBillingScreen(
             addOrIncrementProduct(pendingProduct)
             onFeedback("Added ${pendingProduct.name} (${pendingProduct.barcode.ifBlank { pendingProduct.sku }}) to bill.")
             onConsumePendingProduct()
+        }
+    }
+
+    LaunchedEffect(initialDocType) {
+        if (initialDocType != null) {
+            selectedTab = 0
+            editingDocId = null
+            docType = initialDocType
+            onConsumeInitialDocType()
         }
     }
 

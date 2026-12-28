@@ -533,8 +533,36 @@ object BarcodeToolkit {
                     y += 14f
                 }
                 if (displayNotes.isNotBlank()) {
-                    canvas.drawText("Notes: ${displayNotes.take(56)}", margin, y, mutedPaint)
-                    y += 14f
+                    val noteMaxWidth = if (qrBmp != null) pageWidth - margin * 2f - 114f else pageWidth - margin * 2f
+                    val maxChars = ((noteMaxWidth / 4.9f).toInt()).coerceIn(36, 95)
+                    val wrappedNoteLines = buildList {
+                        displayNotes.lines().forEach { rawLine ->
+                            val clean = rawLine.trim()
+                            if (clean.isBlank()) return@forEach
+                            var remaining = clean
+                            while (remaining.length > maxChars) {
+                                val breakIdx = remaining.lastIndexOf(' ', maxChars).takeIf { it > 16 } ?: maxChars
+                                add(remaining.substring(0, breakIdx).trim())
+                                remaining = remaining.substring(breakIdx).trim()
+                            }
+                            if (remaining.isNotBlank()) add(remaining)
+                        }
+                    }
+                    canvas.drawText("Notes / Daily Site Material:", margin, y, headerPaint)
+                    y += 12f
+                    wrappedNoteLines.take(12).forEach { noteLine ->
+                        if (y > 780f) {
+                            canvas.drawText("Page $pageNum • ${doc.docNumber}", margin, 810f, mutedPaint)
+                            pdfDoc.finishPage(page)
+                            pageNum++
+                            page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                            canvas = page.canvas
+                            y = 44f
+                        }
+                        canvas.drawText(noteLine, margin, y, mutedPaint)
+                        y += 11f
+                    }
+                    y += 4f
                 }
                 if (qrBmp != null) {
                     val dst = RectF(pageWidth - margin - 102f, qrTopY - 8f, pageWidth - margin, qrTopY + 94f)

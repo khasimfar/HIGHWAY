@@ -83,6 +83,33 @@ private fun openCustomerLocationNavigation(
     }
 }
 
+private data class TicketPaymentDueInfo(
+    val totalBilled: Double = 0.0,
+    val totalPaid: Double = 0.0,
+    val totalDue: Double = 0.0,
+    val dueDocs: List<GstDocument> = emptyList()
+) {
+    val hasDue: Boolean get() = totalDue > 0.01 && dueDocs.isNotEmpty()
+}
+
+private fun computeTicketPaymentDue(
+    ticketId: String,
+    invoices: List<GstDocument>
+): TicketPaymentDueInfo {
+    val billable = invoices.filter {
+        it.linkedTicketId == ticketId &&
+            it.docType != GstDocumentType.ESTIMATE_QUOTATION.name &&
+            it.status != "CANCELLED"
+    }
+    if (billable.isEmpty()) return TicketPaymentDueInfo()
+    return TicketPaymentDueInfo(
+        totalBilled = billable.sumOf { it.grandTotal.coerceAtLeast(0.0) },
+        totalPaid = billable.sumOf { it.paidAmount.coerceAtLeast(0.0) },
+        totalDue = billable.sumOf { it.balanceDue.coerceAtLeast(0.0) },
+        dueDocs = billable.filter { it.balanceDue > 0.01 }
+    )
+}
+
 @Composable
 fun CustomerServiceDeskScreen(
     profile: UserProfile,
@@ -145,8 +172,10 @@ fun CustomerServiceDeskScreen(
         finalize: Boolean,
         deductStoreStock: Boolean,
         notes: String,
+        discountAmount: Double,
         onSaved: (GstDocument) -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSaveDailySiteMaterialLog: (CustomerServiceTicket, DailySiteMaterialEntry) -> Unit = { _, _ -> },
     onRecordInvoicePayment: (doc: GstDocument, additionalPaid: Double, mode: String) -> Unit = { _, _, _ -> },
     onShowTicketOnMap: (CustomerServiceTicket) -> Unit = {},
     onCreateTicketWithSchedule: ((
@@ -255,9 +284,25 @@ fun CustomerServiceDeskScreen(
     var detailHistoryTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var replyTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var selectedTicketBucket by remember { mutableStateOf(TicketBucket.ALL) }
+    var showPaymentDueOnly by remember { mutableStateOf(false) }
+    val currencySymbol = remember(companyConfig.currencySymbol) {
+        companyConfig.currencySymbol.ifBlank { "₹" }
+    }
     val baseSortedTickets = remember(serviceTickets, role) {
         if (role == UserRole.STAFF) TicketScheduling.sortTicketsByVisitTime(serviceTickets)
         else serviceTickets
+    }
+    val paymentDueByTicketId = remember(baseSortedTickets, linkedInvoices) {
+        baseSortedTickets.associate { it.id to computeTicketPaymentDue(it.id, linkedInvoices) }
+    }
+    val paymentDueTicketCount = remember(paymentDueByTicketId) {
+        paymentDueByTicketId.values.count { it.hasDue }
+    }
+    val closedWithDueCount = remember(baseSortedTickets, paymentDueByTicketId) {
+        baseSortedTickets.count {
+            serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.CLOSED &&
+                paymentDueByTicketId[it.id]?.hasDue == true
+        }
     }
     val newTicketCount = remember(baseSortedTickets) {
         baseSortedTickets.count { serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.NEW }
@@ -268,14 +313,19 @@ fun CustomerServiceDeskScreen(
     val closedTicketCount = remember(baseSortedTickets) {
         baseSortedTickets.count { serviceTicketBucket(it.status, it.assignedStaffUid) == TicketBucket.CLOSED }
     }
-    val displayedTickets = remember(baseSortedTickets, selectedTicketBucket) {
+    val displayedTickets = remember(baseSortedTickets, selectedTicketBucket, showPaymentDueOnly, paymentDueByTicketId) {
         val grouped = groupSortByBucket(baseSortedTickets) {
             serviceTicketBucket(it.status, it.assignedStaffUid)
         }
-        if (selectedTicketBucket == TicketBucket.ALL) {
+        val bucketFiltered = if (selectedTicketBucket == TicketBucket.ALL) {
             grouped.map { it.first }
         } else {
             grouped.filter { it.second == selectedTicketBucket }.map { it.first }
+        }
+        if (showPaymentDueOnly) {
+            bucketFiltered.filter { paymentDueByTicketId[it.id]?.hasDue == true }
+        } else {
+            bucketFiltered
         }
     }
     val firstTicketIdByBucket = remember(displayedTickets) {
@@ -319,6 +369,7 @@ fun CustomerServiceDeskScreen(
     var statusQrDialogTicketNumber by remember { mutableStateOf<String?>(null) }
     var invoiceTargetTicket by remember { mutableStateOf<Triple<CustomerServiceTicket, List<GstLineItem>, String>?>(null) }
     var invoiceInitialDocType by remember { mutableStateOf(GstDocumentType.INSTALLATION_INVOICE) }
+    var materialLogTargetTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var activeInvoiceQrDoc by remember { mutableStateOf<GstDocument?>(null) }
     var pendingAdminWhatsAppText by remember { mutableStateOf<String?>(null) }
 
@@ -618,6 +669,17 @@ fun CustomerServiceDeskScreen(
         )
     }
 
+    materialLogTargetTicket?.let { ticket ->
+        DailySiteMaterialDialog(
+            ticket = ticket,
+            products = businessProducts,
+            isBusy = isBusy,
+            onDismiss = { materialLogTargetTicket = null },
+            onSave = { entry -> onSaveDailySiteMaterialLog(ticket, entry) },
+            onFeedback = onFeedback
+        )
+    }
+
     invoiceTargetTicket?.let { (ticket, prefillItems, prefillDoneWork) ->
         TicketInvoiceGeneratorDialog(
             ticket = ticket,
@@ -647,6 +709,7 @@ fun CustomerServiceDeskScreen(
     }
 
     adminReviewTicket?.let { ticket ->
+        val reviewDueInfo = paymentDueByTicketId[ticket.id] ?: TicketPaymentDueInfo()
         AlertDialog(
             onDismissRequest = { adminReviewTicket = null },
             title = { Text("Admin Verification (${ticket.ticketNumber})") },
@@ -654,6 +717,22 @@ fun CustomerServiceDeskScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Technician: ${ticket.assignedStaffName}")
                     Text("Work Notes: ${ticket.completionNotes.ifBlank { "-" }}")
+                    if (reviewDueInfo.hasDue) {
+                        Surface(
+                            color = StatusRedContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, StatusRed),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_review_payment_due_note")
+                        ) {
+                            Text(
+                                text = "Work will close now. Payment Due ($currencySymbol${String.format(Locale.US, "%.2f", reviewDueInfo.totalDue)}) will stay visible on this closed ticket until collected.",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusRed,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = sharePdfOnApprove, onCheckedChange = { sharePdfOnApprove = it })
                         Text("Share final PDF (Before/After photos + Signature) with Customer (${ticket.customerName})")
@@ -714,12 +793,29 @@ fun CustomerServiceDeskScreen(
     }
 
     quickResolveTarget?.let { target ->
+        val resolveDueInfo = paymentDueByTicketId[target.id] ?: TicketPaymentDueInfo()
         AlertDialog(
             onDismissRequest = { quickResolveTarget = null },
             title = { Text("Close Ticket (${target.customerName.ifBlank { target.ticketNumber }})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Mark '${target.category}' issue as RESOLVED?")
+                    if (resolveDueInfo.hasDue) {
+                        Surface(
+                            color = StatusRedContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, StatusRed),
+                            modifier = Modifier.fillMaxWidth().testTag("quick_resolve_payment_due_note")
+                        ) {
+                            Text(
+                                text = "Work will close now. Payment Due ($currencySymbol${String.format(Locale.US, "%.2f", resolveDueInfo.totalDue)}) will stay visible on this closed ticket until collected.",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusRed,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = quickResolveNote,
                         onValueChange = { quickResolveNote = it },
@@ -1712,14 +1808,57 @@ fun CustomerServiceDeskScreen(
 
         if (baseSortedTickets.isNotEmpty()) {
             item {
-                TicketBucketFilterBar(
-                    selectedBucket = selectedTicketBucket,
-                    newCount = newTicketCount,
-                    pendingCount = pendingTicketCount,
-                    closedCount = closedTicketCount,
-                    onSelectBucket = { selectedTicketBucket = it },
-                    testTagPrefix = "service_desk_bucket"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TicketBucketFilterBar(
+                        selectedBucket = selectedTicketBucket,
+                        newCount = newTicketCount,
+                        pendingCount = pendingTicketCount,
+                        closedCount = closedTicketCount,
+                        onSelectBucket = { selectedTicketBucket = it },
+                        testTagPrefix = "service_desk_bucket"
+                    )
+                    if (paymentDueTicketCount > 0 || showPaymentDueOnly) {
+                        val chipLabel = if (closedWithDueCount > 0) {
+                            "Payment Due ($paymentDueTicketCount • $closedWithDueCount Closed)"
+                        } else {
+                            "Payment Due ($paymentDueTicketCount)"
+                        }
+                        FilterChip(
+                            selected = showPaymentDueOnly,
+                            onClick = { showPaymentDueOnly = !showPaymentDueOnly },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Payments,
+                                    contentDescription = "Filter payment due tickets",
+                                    tint = if (showPaymentDueOnly) IndianWhite else StatusRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = chipLabel,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (showPaymentDueOnly) IndianWhite else StatusRed
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = StatusRedContainer,
+                                selectedContainerColor = StatusRed,
+                                labelColor = StatusRed,
+                                selectedLabelColor = IndianWhite
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = showPaymentDueOnly,
+                                borderColor = StatusRed.copy(alpha = 0.6f),
+                                selectedBorderColor = StatusRed
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("service_desk_filter_payment_due")
+                        )
+                    }
+                }
             }
         }
 
@@ -1733,7 +1872,32 @@ fun CustomerServiceDeskScreen(
             }
         } else if (displayedTickets.isEmpty()) {
             item {
-                TicketBucketEmptyCard(bucket = selectedTicketBucket)
+                if (showPaymentDueOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No tickets with pending payment due in this filter.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { showPaymentDueOnly = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Show All Tickets")
+                            }
+                        }
+                    }
+                } else {
+                    TicketBucketEmptyCard(bucket = selectedTicketBucket)
+                }
             }
         } else {
             if (role == UserRole.STAFF) {
@@ -1768,6 +1932,8 @@ fun CustomerServiceDeskScreen(
                 }
                 val isPoolTicket = ticket.assignedStaffUid.isBlank() && ticket.status in listOf("NEW", "AVAILABLE", "OPEN")
                 val isUrgent = ticket.isUrgentTicket()
+                val ticketDueInfo = paymentDueByTicketId[ticket.id] ?: TicketPaymentDueInfo()
+                val isTicketClosed = ticket.status.trim().uppercase() in setOf("CLOSED", "COMPLETED", "RESOLVED")
                 val attachedPhotos = remember(ticket) { ServiceCompletionPdfExporter.collectAllTicketPhotos(ticket) }
                 val hasPhotosOrSignature = attachedPhotos.isNotEmpty() || ticket.customerSignatureData.isNotBlank()
                 val canDownloadPdf = when {
@@ -1782,7 +1948,11 @@ fun CustomerServiceDeskScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = if (isUrgent) StatusRedContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
                     ),
-                    border = if (isUrgent) BorderStroke(2.dp, StatusRed) else null,
+                    border = when {
+                        isUrgent -> BorderStroke(2.dp, StatusRed)
+                        ticketDueInfo.hasDue && isTicketClosed -> BorderStroke(1.5.dp, StatusRed.copy(alpha = 0.8f))
+                        else -> null
+                    },
                     elevation = CardDefaults.cardElevation(defaultElevation = if (isUrgent) 4.dp else 1.dp),
                     modifier = Modifier.fillMaxWidth().testTag("service_ticket_card_${ticket.ticketNumber}")
                 ) {
@@ -1832,6 +2002,94 @@ fun CustomerServiceDeskScreen(
                                 }
                                 StatusBadge(text = ticket.priority)
                                 StatusBadge(text = ticket.status)
+                            }
+                        }
+                        if (ticketDueInfo.hasDue) {
+                            Surface(
+                                color = StatusRedContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StatusRed),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ticket_payment_due_banner_${ticket.ticketNumber}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                color = StatusRed,
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.testTag("ticket_payment_due_badge_${ticket.ticketNumber}")
+                                            ) {
+                                                Text(
+                                                    text = "PAYMENT DUE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = IndianWhite,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            if (isTicketClosed) {
+                                                Text(
+                                                    text = "Work Closed",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IndianGreen
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (isTicketClosed) {
+                                                "Closed — Payment Due: $currencySymbol${String.format(Locale.US, "%.2f", ticketDueInfo.totalDue)}"
+                                            } else {
+                                                "Payment Due: $currencySymbol${String.format(Locale.US, "%.2f", ticketDueInfo.totalDue)}"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = StatusRed
+                                        )
+                                        Text(
+                                            text = "Billed: $currencySymbol${String.format(Locale.US, "%.2f", ticketDueInfo.totalBilled)} • Paid: $currencySymbol${String.format(Locale.US, "%.2f", ticketDueInfo.totalPaid)} • ${ticketDueInfo.dueDocs.size} unpaid invoice(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyBlue
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { activeInvoiceQrDoc = ticketDueInfo.dueDocs.first() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = StatusRed,
+                                            contentColor = IndianWhite
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("ticket_payment_due_collect_${ticket.ticketNumber}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCode2,
+                                            contentDescription = if (role == UserRole.CUSTOMER) "Pay due amount via UPI" else "Collect due payment via UPI",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (role == UserRole.CUSTOMER) "Pay Now" else "Collect",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                         Text("${ticket.category} • ${ticket.customerName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -2039,6 +2297,40 @@ fun CustomerServiceDeskScreen(
                                 color = NavyBlue
                             )
                         }
+                        val dailyMaterialLogs = remember(ticket.dailyWorkLogs) {
+                            DailySiteMaterialHelper.parseTicketMaterialLogs(ticket)
+                        }
+                        val latestPendingMats = remember(dailyMaterialLogs) {
+                            DailySiteMaterialHelper.latestPendingMaterials(dailyMaterialLogs)
+                        }
+                        if (latestPendingMats.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = StatusRedContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pending_material_banner_${ticket.ticketNumber}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Pending Site Material (${latestPendingMats.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusRed
+                                    )
+                                    Text(
+                                        text = latestPendingMats.joinToString(", ") {
+                                            "${it.name} x${if (it.qty % 1.0 == 0.0) it.qty.toLong() else it.qty} ${it.unit}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusRed
+                                    )
+                                }
+                            }
+                        }
                         if (ticket.dailyWorkLogs.isNotEmpty() || ticket.dailyWorkNotes.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -2052,12 +2344,12 @@ fun CustomerServiceDeskScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "Daily Work Progress (${ticket.dailyWorkLogs.size} updates • $dailyCount photo(s))",
+                                        text = "Daily Work & Material Progress (${ticket.dailyWorkLogs.size} updates • $dailyCount photo(s))",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = OnSaffronContainer
                                     )
-                                    ticket.dailyWorkLogs.takeLast(3).forEach { entry ->
+                                    ticket.dailyWorkLogs.takeLast(4).forEach { entry ->
                                         Text(
                                             text = "• $entry",
                                             style = MaterialTheme.typography.labelSmall,
@@ -2441,6 +2733,41 @@ fun CustomerServiceDeskScreen(
                         val ticketInvoices = remember(linkedInvoices, ticket.id) {
                             linkedInvoices.filter { it.linkedTicketId == ticket.id }
                         }
+                        val isCctvInstallTicket = remember(ticket.category) {
+                            DailySiteMaterialHelper.isCctvInstallation(ticket.category)
+                        }
+                        val canLogDailyMaterials = role == UserRole.ADMIN ||
+                            (role == UserRole.STAFF && ticket.assignedStaffUid == profile.userId)
+                        if (canLogDailyMaterials && ticket.status != "CLOSED") {
+                            if (isCctvInstallTicket) {
+                                Button(
+                                    onClick = { materialLogTargetTicket = ticket },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Saffron, contentColor = NavyBlue),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("daily_material_btn_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Inventory2, contentDescription = "Daily material used and pending", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Daily Material Used / Pending (CCTV Site)", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { materialLogTargetTicket = ticket },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("daily_material_btn_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Inventory2, contentDescription = "Daily material used and pending", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Log Daily Site Material (Used / Pending)")
+                                }
+                            }
+                        }
                         if (role == UserRole.ADMIN) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2449,7 +2776,11 @@ fun CustomerServiceDeskScreen(
                                 OutlinedButton(
                                     onClick = {
                                         invoiceInitialDocType = GstDocumentType.ESTIMATE_QUOTATION
-                                        invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                        val autoItems = DailySiteMaterialHelper.aggregateUsedAsInvoiceLines(
+                                            DailySiteMaterialHelper.parseTicketMaterialLogs(ticket),
+                                            GstDocumentType.ESTIMATE_QUOTATION.defaultGstEnabled
+                                        )
+                                        invoiceTargetTicket = Triple(ticket, autoItems, ticket.completionNotes)
                                     },
                                     enabled = !isBusy,
                                     modifier = Modifier
@@ -2464,7 +2795,11 @@ fun CustomerServiceDeskScreen(
                                 FilledTonalButton(
                                     onClick = {
                                         invoiceInitialDocType = GstDocumentType.INSTALLATION_INVOICE
-                                        invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                        val autoItems = DailySiteMaterialHelper.aggregateUsedAsInvoiceLines(
+                                            DailySiteMaterialHelper.parseTicketMaterialLogs(ticket),
+                                            GstDocumentType.INSTALLATION_INVOICE.defaultGstEnabled
+                                        )
+                                        invoiceTargetTicket = Triple(ticket, autoItems, ticket.completionNotes)
                                     },
                                     enabled = !isBusy,
                                     modifier = Modifier
@@ -2482,7 +2817,11 @@ fun CustomerServiceDeskScreen(
                             FilledTonalButton(
                                 onClick = {
                                     invoiceInitialDocType = GstDocumentType.INSTALLATION_INVOICE
-                                    invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                    val autoItems = DailySiteMaterialHelper.aggregateUsedAsInvoiceLines(
+                                        DailySiteMaterialHelper.parseTicketMaterialLogs(ticket),
+                                        GstDocumentType.INSTALLATION_INVOICE.defaultGstEnabled
+                                    )
+                                    invoiceTargetTicket = Triple(ticket, autoItems, ticket.completionNotes)
                                 },
                                 enabled = !isBusy,
                                 modifier = Modifier

@@ -9,8 +9,8 @@
   "outputMetadataUrl": "/apk/output-metadata.json",
   "variant": "debug",
   "minSdkVersion": 24,
-  "apkSizeBytes": 102435641,
-  "apkSha256": "e699faa06b9d35596826c1aad2229fcd0b4c35d63ad2c19bbdaaaa1ad061b4d0",
+  "apkSizeBytes": 102532318,
+  "apkSha256": "d647efb8ee94cda12d83efaeaba3e62722c28a9799f18b9b14facc8ba460fa03",
   "sha256Fingerprint": "22:9C:C5:E3:F8:31:50:DF:A2:15:42:89:10:12:3C:1C:67:32:69:3E:9D:AB:82:B6:9D:55:A4:43:99:5C:7E:90",
-  "updatedAt": "2026-12-28T12:45:15Z"
+  "updatedAt": "2026-12-28T15:43:17Z"
 }

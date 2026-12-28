@@ -501,6 +501,16 @@ class SmartOperationsViewModel(
         }
     }
 
+    fun saveDailySiteMaterialLog(
+        ticket: CustomerServiceTicket,
+        entry: com.example.data.DailySiteMaterialEntry
+    ) {
+        val profile = _activeProfile.value ?: return
+        runOp("Daily site material update saved for ${entry.dateKey}.") {
+            serviceRepo.saveDailySiteMaterialLog(ticket, profile, entry)
+        }
+    }
+
     fun completeServiceTicket(
         ticket: CustomerServiceTicket,
         completionNotes: String,
