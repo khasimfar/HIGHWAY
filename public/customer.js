@@ -1123,24 +1123,9 @@ async function handleSubmitTicket(ev) {
     $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
-  if (!state.siteVisitPhotoDataUrl || !state.siteVisitPhotoDataUrl.startsWith("data:image/")) {
-    const msg = "Site Visit & Maintenance photo (1 photo) is mandatory. Please capture or select it first.";
-    setPortalSubmitError(msg);
-    showBanner(msg, true);
-    $("portalSitePhotoInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    return;
-  }
-  if (!state.cameraProblemPhotoDataUrl || !state.cameraProblemPhotoDataUrl.startsWith("data:image/")) {
-    const msg = "Camera Problem photo (1 photo) is mandatory. Please capture or select it first.";
-    setPortalSubmitError(msg);
-    showBanner(msg, true);
-    $("portalCameraPhotoInput")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    return;
-  }
-
   const submitLat = state.latitude;
   const submitLng = state.longitude;
-  const attachedPhotoUrls = [state.siteVisitPhotoDataUrl, state.cameraProblemPhotoDataUrl];
+  const attachedPhotoUrls = [];
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
@@ -1175,8 +1160,8 @@ async function handleSubmitTicket(ev) {
         address: address.slice(0, 250),
         category,
         description: description.slice(0, 1200),
-        photoUri1: state.siteVisitPhotoDataUrl,
-        photoUri2: state.cameraProblemPhotoDataUrl,
+        photoUri1: "",
+        photoUri2: "",
         photoUrls: attachedPhotoUrls,
         beforePhotoUri1: "",
         beforePhotoUri2: "",

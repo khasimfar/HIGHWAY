@@ -25,6 +25,15 @@
         window.location.replace("/amc-portal.html" + s + h);
         return;
       }
+      if (/\.apk$/i.test(p)) {
+        document.addEventListener("DOMContentLoaded", function () {
+          var h1 = document.querySelector("h1");
+          var pm = document.querySelector("main p");
+          if (h1) h1.textContent = "APK File Not Found on Server";
+          if (pm) pm.textContent = "Please upload/deploy public/apk/highway-eye.apk and try downloading again.";
+        });
+        return;
+      }
       window.location.replace(/^\/public(\/|$)/i.test(p) ? "/public/index.html" : "/index.html");
     })();
   </script>

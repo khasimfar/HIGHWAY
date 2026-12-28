@@ -1750,7 +1750,10 @@ service cloud.firestore {
                           incoming().get('railwireSyncStatus', 'NOT_CONNECTED') in ['NOT_CONNECTED', 'PENDING_CREATE'] &&
                           incoming().reopenCount == 0 &&
                           incoming().completedAtMs == 0 &&
-                          (!(incoming().get('sourceChannel', 'APK') in ['APK', 'WEB_PORTAL']) || (
+                          (incoming().get('sourceChannel', 'APK') != 'WEB_PORTAL' || (
+                            incoming().latitude != 0 || incoming().longitude != 0
+                          )) &&
+                          (incoming().get('sourceChannel', 'APK') != 'APK' || (
                             (incoming().latitude != 0 || incoming().longitude != 0) &&
                             (
                               incoming().category in [
