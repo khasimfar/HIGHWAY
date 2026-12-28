@@ -80,9 +80,9 @@ fun TicketsScreen(
     }
     var category by remember { mutableStateOf("FIBER_CUT") }
     var priority by remember { mutableStateOf(TicketPriority.MEDIUM.value) }
-    var locationLabel by remember { mutableStateOf("Highway Corridor") }
-    var lat by remember { mutableStateOf(28.6139) }
-    var lng by remember { mutableStateOf(77.2090) }
+    var locationLabel by remember { mutableStateOf("Medak Service Corridor") }
+    var lat by remember { mutableStateOf(18.0453) }
+    var lng by remember { mutableStateOf(78.2608) }
     var photoUri1 by remember { mutableStateOf("") }
     var photoUri2 by remember { mutableStateOf("") }
     var captureRaiseSlot by remember { mutableStateOf<Int?>(null) }

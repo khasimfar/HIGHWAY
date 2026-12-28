@@ -1026,8 +1026,8 @@ class HighwayEyeRepository(
             var verifiedAtOffice = false
             if (isOfficeType && gpsVerified && hasCoords) {
                 val officeKey = if (locationType == "OFFICE_2") "office_2" else "office_1"
-                val defaultLat = if (officeKey == "office_2") 28.5355 else 28.6139
-                val defaultLng = if (officeKey == "office_2") 77.3910 else 77.2090
+                val defaultLat = if (officeKey == "office_2") ServiceChargePolicy.CHEGUNTA_HUB_LAT else ServiceChargePolicy.MEDAK_HUB_LAT
+                val defaultLng = if (officeKey == "office_2") ServiceChargePolicy.CHEGUNTA_HUB_LNG else ServiceChargePolicy.MEDAK_HUB_LNG
                 val officeSnap = runCatching {
                     db.collection("offices").document(officeKey).get().await()
                 }.getOrNull()

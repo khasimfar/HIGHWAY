@@ -318,6 +318,7 @@ fun CustomerServiceDeskScreen(
     var scannedQrResult by remember { mutableStateOf<ScannedQrTicketData?>(null) }
     var statusQrDialogTicketNumber by remember { mutableStateOf<String?>(null) }
     var invoiceTargetTicket by remember { mutableStateOf<Triple<CustomerServiceTicket, List<GstLineItem>, String>?>(null) }
+    var invoiceInitialDocType by remember { mutableStateOf(GstDocumentType.INSTALLATION_INVOICE) }
     var activeInvoiceQrDoc by remember { mutableStateOf<GstDocument?>(null) }
     var pendingAdminWhatsAppText by remember { mutableStateOf<String?>(null) }
 
@@ -626,6 +627,7 @@ fun CustomerServiceDeskScreen(
             isBusy = isBusy,
             initialItems = prefillItems,
             initialDoneWork = prefillDoneWork,
+            initialDocType = invoiceInitialDocType,
             onDismiss = { invoiceTargetTicket = null },
             onGenerateInvoice = onGenerateTicketInvoice,
             onFeedback = onFeedback
@@ -952,6 +954,48 @@ fun CustomerServiceDeskScreen(
                         Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Customer Web Ticket & Status Check QR")
+                    }
+                    if (role == UserRole.ADMIN) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    invoiceInitialDocType = GstDocumentType.ESTIMATE_QUOTATION
+                                    invoiceTargetTicket = Triple(
+                                        CustomerServiceTicket(id = "", ticketNumber = "EST", category = "Estimation"),
+                                        emptyList(),
+                                        ""
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NavyBlue, contentColor = IndianWhite),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("admin_direct_generate_estimation_btn")
+                            ) {
+                                Icon(Icons.Default.Description, contentDescription = "Generate estimation", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Generate Estimation", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    invoiceInitialDocType = GstDocumentType.GST_TAX_INVOICE
+                                    invoiceTargetTicket = Triple(
+                                        CustomerServiceTicket(id = "", ticketNumber = "INV", category = "Invoice"),
+                                        emptyList(),
+                                        ""
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("admin_direct_generate_invoice_btn")
+                            ) {
+                                Icon(Icons.Default.ReceiptLong, contentDescription = "Generate invoice", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Generate Invoice", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -1420,10 +1464,15 @@ fun CustomerServiceDeskScreen(
                             }
                         }
 
+                        val photosRequired = selectedCategory.requiresPhotos
                         Text(
-                            "Mandatory: Live GPS + Site Visit/Maintenance (1 photo) + Camera Problem (1 photo).",
+                            if (photosRequired) {
+                                "Mandatory: Live GPS + Site Visit/Maintenance (1 photo) + Camera Problem (1 photo)."
+                            } else {
+                                "Mandatory: Live GPS only. Photos are optional for ${selectedCategory.label}."
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = NavyBlue,
+                            color = if (photosRequired) NavyBlue else IndianGreen,
                             fontWeight = FontWeight.SemiBold
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1434,7 +1483,11 @@ fun CustomerServiceDeskScreen(
                                 Icon(Icons.Default.CameraAlt, contentDescription = "Site visit and maintenance photo", modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    if (photoUri1.isBlank()) "Site / Maint. *" else "Site / Maint. ✓",
+                                    when {
+                                        photoUri1.isNotBlank() -> "Site / Maint. ✓"
+                                        photosRequired -> "Site / Maint. *"
+                                        else -> "Site / Maint. (Opt)"
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1446,7 +1499,11 @@ fun CustomerServiceDeskScreen(
                                 Icon(Icons.Default.Videocam, contentDescription = "Camera problem photo", modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    if (photoUri2.isBlank()) "Cam Problem *" else "Cam Problem ✓",
+                                    when {
+                                        photoUri2.isNotBlank() -> "Cam Problem ✓"
+                                        photosRequired -> "Cam Problem *"
+                                        else -> "Cam Problem (Opt)"
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1483,8 +1540,10 @@ fun CustomerServiceDeskScreen(
                         val missingHints = buildList {
                             if (address.trim().length < 2) add("Address")
                             if (description.trim().length < 3) add("Description (3+ chars)")
-                            if (photoUri1.isBlank()) add("Site/Maint. Photo")
-                            if (photoUri2.isBlank()) add("Camera Problem Photo")
+                            if (selectedCategory.requiresPhotos) {
+                                if (photoUri1.isBlank()) add("Site/Maint. Photo")
+                                if (photoUri2.isBlank()) add("Camera Problem Photo")
+                            }
                             if (!gpsCaptured || (lat == 0.0 && lng == 0.0)) add("Live GPS")
                         }
                         if (missingHints.isNotEmpty()) {
@@ -1503,9 +1562,9 @@ fun CustomerServiceDeskScreen(
                                         onFeedback("Enter the service address (at least 2 characters).")
                                     description.trim().length < 3 ->
                                         onFeedback("Enter a problem description (at least 3 characters).")
-                                    photoUri1.isBlank() ->
+                                    selectedCategory.requiresPhotos && photoUri1.isBlank() ->
                                         onFeedback("Capture 1 Site Visit & Maintenance photo before raising the ticket.")
-                                    photoUri2.isBlank() ->
+                                    selectedCategory.requiresPhotos && photoUri2.isBlank() ->
                                         onFeedback("Capture 1 Camera Problem photo before raising the ticket.")
                                     !gpsCaptured || (lat == 0.0 && lng == 0.0) ->
                                         onFeedback("Tap 'Capture GPS *' to lock live location before raising the ticket.")
@@ -2382,10 +2441,47 @@ fun CustomerServiceDeskScreen(
                         val ticketInvoices = remember(linkedInvoices, ticket.id) {
                             linkedInvoices.filter { it.linkedTicketId == ticket.id }
                         }
-                        if ((role == UserRole.STAFF && ticket.assignedStaffUid == profile.userId) || role == UserRole.ADMIN) {
+                        if (role == UserRole.ADMIN) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        invoiceInitialDocType = GstDocumentType.ESTIMATE_QUOTATION
+                                        invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("generate_ticket_estimation_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.Description, contentDescription = "Generate estimation", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Generate Estimation", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        invoiceInitialDocType = GstDocumentType.INSTALLATION_INVOICE
+                                        invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("generate_ticket_invoice_${ticket.ticketNumber}")
+                                ) {
+                                    Icon(Icons.Default.ReceiptLong, contentDescription = "Generate invoice", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Generate Invoice", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        } else if (role == UserRole.STAFF && ticket.assignedStaffUid == profile.userId) {
                             val effectiveUpi = UpiPaymentHelper.resolveCompanyUpiId(companyConfig.upiId)
                             FilledTonalButton(
                                 onClick = {
+                                    invoiceInitialDocType = GstDocumentType.INSTALLATION_INVOICE
                                     invoiceTargetTicket = Triple(ticket, emptyList(), ticket.completionNotes)
                                 },
                                 enabled = !isBusy,

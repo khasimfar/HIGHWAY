@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.*
+import com.example.ui.dashboard.BroadbandBillingCycle
 import com.example.ui.theme.*
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -120,6 +121,45 @@ fun BarcodeBillingScreen(
         officeId: String,
         discountAmount: Double,
         onSaved: (GstDocument) -> Unit
+    ) -> Unit)? = null,
+    broadbandSubscribers: List<RailwireSubscriber> = emptyList(),
+    onSaveBroadbandSubscriber: ((
+        subscriberDocId: String?,
+        internalCustomerId: String,
+        externalSubscriberId: String,
+        connectionId: String,
+        anpId: String,
+        customerName: String,
+        mobile: String,
+        address: String,
+        latitude: Double,
+        longitude: Double,
+        planName: String,
+        monthlyRental: Double,
+        gstRatePercent: Double,
+        activationDate: String,
+        renewalDate: String,
+        connectionStatus: String,
+        paymentStatus: String,
+        assignedStaffUid: String,
+        officeId: String
+    ) -> Unit)? = null,
+    onAutoGenerateBroadbandBills: ((
+        targetSubscribers: List<RailwireSubscriber>,
+        cycle: BroadbandBillingCycle,
+        existingDocs: List<GstDocument>,
+        officeId: String,
+        placeOfSupply: String,
+        companyPrefix: String,
+        creatorName: String
+    ) -> Unit)? = null,
+    onCollectBroadbandPayment: ((
+        doc: GstDocument,
+        subscriber: RailwireSubscriber?,
+        amount: Double,
+        paymentMode: String,
+        collectorProfile: UserProfile,
+        note: String
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -146,7 +186,10 @@ fun BarcodeBillingScreen(
     var partyPhone by remember { mutableStateOf("") }
     var partyGstin by remember { mutableStateOf("") }
     var partyAddress by remember { mutableStateOf("") }
-    var placeOfSupply by remember { mutableStateOf(companyConfig.businessState.ifBlank { "Delhi" }) }
+    var placeOfSupply by remember(companyConfig.businessState) {
+        val raw = companyConfig.businessState.trim()
+        mutableStateOf(if (raw.isBlank() || raw.equals("Delhi", ignoreCase = true)) "Telangana" else raw)
+    }
     var isInterState by remember { mutableStateOf(false) }
 
     var deductStoreStock by remember { mutableStateOf(true) }
@@ -468,7 +511,7 @@ fun BarcodeBillingScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("New Barcode Bill (${cartItems.size})") },
+                text = { Text("New Bill (${cartItems.size})") },
                 modifier = Modifier.testTag("tab_new_barcode_bill")
             )
             Tab(
@@ -476,6 +519,12 @@ fun BarcodeBillingScreen(
                 onClick = { selectedTab = 1 },
                 text = { Text("Invoices (${documents.size})") },
                 modifier = Modifier.testTag("tab_saved_invoices")
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Broadband") },
+                modifier = Modifier.testTag("tab_broadband_billing")
             )
         }
 
@@ -1366,6 +1415,30 @@ fun BarcodeBillingScreen(
                     }
                 }
             }
+            2 -> BroadbandBillingPanel(
+                profile = profile,
+                subscribers = broadbandSubscribers,
+                documents = documents,
+                staffUsers = staffUsers,
+                companyConfig = companyConfig,
+                isBusy = isBusy,
+                onSaveSubscriber = { subId, intId, extId, connId, anpId, cName, mob, addr, lat, lng, plan, rental, gst, act, ren, cStatus, pStatus, staffUid, offId ->
+                    onSaveBroadbandSubscriber?.invoke(
+                        subId, intId, extId, connId, anpId, cName, mob, addr, lat, lng,
+                        plan, rental, gst, act, ren, cStatus, pStatus, staffUid, offId
+                    ) ?: onFeedback("Broadband subscriber save unavailable.")
+                },
+                onAutoGenerateBills = { subs, cycle, docs, offId, place, prefix, creator ->
+                    onAutoGenerateBroadbandBills?.invoke(subs, cycle, docs, offId, place, prefix, creator)
+                        ?: onFeedback("Broadband auto-billing unavailable.")
+                },
+                onCollectPayment = { doc, sub, amt, mode, collector, note ->
+                    onCollectBroadbandPayment?.invoke(doc, sub, amt, mode, collector, note)
+                        ?: onRecordPayment(doc, amt, mode)
+                },
+                onFeedback = onFeedback,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

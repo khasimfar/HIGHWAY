@@ -69,10 +69,10 @@ fun OfficeGeofenceSettingsScreen(
     val office1 = offices.firstOrNull { it.officeKey == "office_1" } ?: OfficeLocationConfig(officeKey = "office_1")
     val office2 = offices.firstOrNull { it.officeKey == "office_2" } ?: OfficeLocationConfig(
         officeKey = "office_2",
-        name = "Office 2 - Fiber Depot",
-        address = "Regional Splicing & Dispatch Branch",
-        latitude = 28.5355,
-        longitude = 77.3910
+        name = "Office 2 - Chegunta Depot",
+        address = "Chegunta, Medak District, Telangana",
+        latitude = 17.9713,
+        longitude = 78.4618
     )
 
     var o1Name by remember(office1) { mutableStateOf(office1.name) }

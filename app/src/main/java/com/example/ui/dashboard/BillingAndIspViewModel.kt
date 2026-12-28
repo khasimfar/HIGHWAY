@@ -1038,11 +1038,247 @@ class BillingAndIspViewModel(
     fun recordGstBillPayment(
         doc: GstDocument,
         additionalPaidAmount: Double,
-        paymentMode: String
+        paymentMode: String,
+        appendNote: String = ""
     ) {
         val repo = barcodeRepo ?: return
         runOp("Recorded payment on ${doc.docNumber}.") {
-            repo.recordGstPayment(doc, additionalPaidAmount, paymentMode)
+            repo.recordGstPayment(doc, additionalPaidAmount, paymentMode, appendNote)
         }
+    }
+
+    fun autoGenerateBroadbandBills(
+        subscribers: List<RailwireSubscriber>,
+        cycle: BroadbandBillingCycle,
+        existingDocs: List<GstDocument>,
+        officeId: String = "office_1",
+        placeOfSupply: String = "Telangana",
+        companyPrefix: String = "HEN",
+        creatorName: String = "",
+        onDone: (generatedCount: Int, skippedCount: Int) -> Unit = { _, _ -> }
+    ) {
+        val repo = barcodeRepo ?: run {
+            _feedback.value = "Billing service unavailable."
+            return
+        }
+        val eligible = subscribers.filter {
+            it.connectionStatus != "TERMINATED" && it.connectionStatus != "SUSPENDED" && it.monthlyRental > 0.0
+        }
+        if (eligible.isEmpty()) {
+            _feedback.value = "No active broadband subscribers with a monthly rental > ₹0."
+            onDone(0, 0)
+            return
+        }
+        val resolvedPlace = placeOfSupply.trim().let {
+            if (it.isBlank() || it.equals("Delhi", ignoreCase = true)) "Telangana" else it
+        }
+        val periodKey = cycle.currentPeriodKey()
+        val nextRenewalDate = cycle.computeNextRenewalDate()
+        val activeDocs = existingDocs.filter { it.status != "CANCELLED" }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var generated = 0
+            var skipped = 0
+            var lastError: String? = null
+            try {
+                eligible.forEach { sub ->
+                    val marker = "[BB_CYCLE:${sub.id}:${cycle.shortLabel}:$periodKey]"
+                    val alreadyExists = activeDocs.any { it.notes.contains(marker) }
+                    if (alreadyExists) {
+                        skipped++
+                        return@forEach
+                    }
+                    val item = GstBillingCalculator.computeLine(
+                        productId = "",
+                        sku = "BB-${cycle.shortLabel}",
+                        name = "${sub.planName.ifBlank { "Broadband Plan" }} (${cycle.label})",
+                        hsnSac = "998422",
+                        qty = cycle.months.toDouble(),
+                        unit = "Months",
+                        rate = sub.monthlyRental,
+                        discountPercent = 0.0,
+                        gstRatePercent = sub.gstRatePercent,
+                        isInterState = false,
+                        taxEnabled = sub.gstRatePercent > 0.0,
+                        barcode = sub.connectionId.ifBlank { sub.externalSubscriberId }
+                    )
+                    val note = "$marker Period: $periodKey | Renewal: $nextRenewalDate" +
+                        if (sub.connectionId.isNotBlank()) " | Conn: ${sub.connectionId}" else ""
+                    val resolvedOffice = sub.officeId.ifBlank { officeId }
+                    val billRes = repo.saveOrFinalizeGstDocument(
+                        docId = null,
+                        docType = GstDocumentType.BROADBAND_MONTHLY,
+                        partyUid = sub.internalCustomerId,
+                        partyName = sub.customerName.trim().ifBlank { "Broadband Subscriber" },
+                        partyPhone = sub.mobile,
+                        partyGstin = "",
+                        partyAddress = sub.address,
+                        placeOfSupply = resolvedPlace,
+                        isInterState = false,
+                        items = listOf(item),
+                        paidAmount = 0.0,
+                        paymentMode = "UPI",
+                        finalize = true,
+                        deductStoreStock = false,
+                        notes = note,
+                        companyPrefix = companyPrefix,
+                        creatorName = creatorName,
+                        officeId = resolvedOffice,
+                        discountAmount = 0.0
+                    )
+                    billRes.onSuccess {
+                        generated++
+                        ispRepo.saveRailwireSubscriber(
+                            subscriberDocId = sub.id,
+                            internalCustomerId = sub.internalCustomerId,
+                            externalSubscriberId = sub.externalSubscriberId,
+                            connectionId = sub.connectionId,
+                            anpId = sub.anpId,
+                            customerName = sub.customerName,
+                            mobile = sub.mobile,
+                            address = sub.address,
+                            latitude = sub.latitude,
+                            longitude = sub.longitude,
+                            planName = sub.planName,
+                            monthlyRental = sub.monthlyRental,
+                            gstRatePercent = sub.gstRatePercent,
+                            activationDate = sub.activationDate,
+                            renewalDate = nextRenewalDate,
+                            connectionStatus = sub.connectionStatus,
+                            paymentStatus = "DUE",
+                            assignedStaffUid = sub.assignedStaffUid,
+                            officeId = resolvedOffice,
+                            syncedSource = sub.syncedSource
+                        )
+                    }.onFailure { err ->
+                        lastError = err.message
+                    }
+                }
+                _feedback.value = when {
+                    generated > 0 && skipped > 0 ->
+                        "Generated $generated ${cycle.shortLabel} broadband bill(s), skipped $skipped duplicate(s)."
+                    generated > 0 ->
+                        "Generated $generated ${cycle.label} broadband bill(s) for Telangana circle."
+                    skipped > 0 && lastError == null ->
+                        "All $skipped subscriber(s) already have a ${cycle.shortLabel} bill for $periodKey."
+                    else ->
+                        lastError ?: "Could not generate broadband bills."
+                }
+                onDone(generated, skipped)
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun collectBroadbandPayment(
+        doc: GstDocument,
+        subscriber: RailwireSubscriber?,
+        amount: Double,
+        paymentMode: String,
+        collectorProfile: UserProfile,
+        note: String = "",
+        onDone: () -> Unit = {}
+    ) {
+        val repo = barcodeRepo ?: return
+        if (amount <= 0.0) {
+            _feedback.value = "Enter a valid collection amount."
+            return
+        }
+        val cleanAmt = amount.coerceAtMost(doc.balanceDue)
+        val empLabel = collectorProfile.employeeId.ifBlank { collectorProfile.userRole.name }
+        val cleanNote = note.trim()
+        val collectorMarker = buildString {
+            append("[COLLECTED_BY: ${collectorProfile.name} ($empLabel) ")
+            append("₹${String.format(java.util.Locale.US, "%.2f", cleanAmt)} $paymentMode")
+            if (cleanNote.isNotBlank()) append(" • $cleanNote")
+            append("]")
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val payRes = repo.recordGstPayment(
+                    doc = doc,
+                    additionalPaidAmount = cleanAmt,
+                    paymentMode = paymentMode,
+                    appendNote = collectorMarker
+                )
+                payRes.onSuccess {
+                    val txnNotes = "Bill ${doc.docNumber} collected by ${collectorProfile.name} ($empLabel)" +
+                        if (cleanNote.isNotBlank()) " • $cleanNote" else ""
+                    ispRepo.recordRailwireTransaction(
+                        subscriberId = subscriber?.id.orEmpty(),
+                        subscriberName = subscriber?.customerName?.ifBlank { doc.partyName } ?: doc.partyName,
+                        externalTxnId = doc.docNumber,
+                        txnType = "CUSTOMER_RECHARGE",
+                        amountInr = cleanAmt,
+                        commissionInr = 0.0,
+                        paymentMode = paymentMode,
+                        notes = txnNotes
+                    )
+                    if (subscriber != null && (doc.balanceDue - cleanAmt) <= 0.01) {
+                        ispRepo.saveRailwireSubscriber(
+                            subscriberDocId = subscriber.id,
+                            internalCustomerId = subscriber.internalCustomerId,
+                            externalSubscriberId = subscriber.externalSubscriberId,
+                            connectionId = subscriber.connectionId,
+                            anpId = subscriber.anpId,
+                            customerName = subscriber.customerName,
+                            mobile = subscriber.mobile,
+                            address = subscriber.address,
+                            latitude = subscriber.latitude,
+                            longitude = subscriber.longitude,
+                            planName = subscriber.planName,
+                            monthlyRental = subscriber.monthlyRental,
+                            gstRatePercent = subscriber.gstRatePercent,
+                            activationDate = subscriber.activationDate,
+                            renewalDate = subscriber.renewalDate,
+                            connectionStatus = subscriber.connectionStatus,
+                            paymentStatus = "PAID",
+                            assignedStaffUid = subscriber.assignedStaffUid,
+                            officeId = subscriber.officeId,
+                            syncedSource = subscriber.syncedSource
+                        )
+                    }
+                    _feedback.value = "Collected ₹${String.format(java.util.Locale.US, "%.2f", cleanAmt)} on ${doc.docNumber} by ${collectorProfile.name}."
+                    onDone()
+                }.onFailure { err ->
+                    _feedback.value = err.message ?: "Payment collection failed."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+}
+
+enum class BroadbandBillingCycle(val months: Int, val label: String, val shortLabel: String) {
+    MONTHLY(1, "Monthly (1 Month)", "1M"),
+    QUARTERLY(3, "3 Months (Quarterly)", "3M"),
+    HALF_YEARLY(6, "6 Months (Half-Yearly)", "6M"),
+    YEARLY(12, "12 Months (Yearly)", "12M");
+
+    fun currentPeriodKey(): String {
+        val cal = java.util.Calendar.getInstance()
+        val year = cal.get(java.util.Calendar.YEAR)
+        val month = cal.get(java.util.Calendar.MONTH) + 1
+        return when (this) {
+            MONTHLY -> String.format(java.util.Locale.US, "%04d-%02d", year, month)
+            QUARTERLY -> String.format(java.util.Locale.US, "%04d-Q%d", year, ((month - 1) / 3) + 1)
+            HALF_YEARLY -> String.format(java.util.Locale.US, "%04d-H%d", year, if (month <= 6) 1 else 2)
+            YEARLY -> String.format(java.util.Locale.US, "%04d", year)
+        }
+    }
+
+    fun computeNextRenewalDate(): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.MONTH, months)
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        return sdf.format(cal.time)
     }
 }

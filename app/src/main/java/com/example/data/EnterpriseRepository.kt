@@ -64,19 +64,19 @@ class EnterpriseRepository(
                         OfficeLocationConfig(
                             id = "office_1",
                             officeKey = "office_1",
-                            name = "Office 1 - Main Hub",
-                            address = "NH-44 Highway Operations Center",
-                            latitude = 28.6139,
-                            longitude = 77.2090,
+                            name = "Office 1 - Medak Hub",
+                            address = "Medak Town, Telangana",
+                            latitude = ServiceChargePolicy.MEDAK_HUB_LAT,
+                            longitude = ServiceChargePolicy.MEDAK_HUB_LNG,
                             radiusMeters = 100.0
                         ),
                         OfficeLocationConfig(
                             id = "office_2",
                             officeKey = "office_2",
-                            name = "Office 2 - Fiber Depot",
-                            address = "Regional Splicing & Dispatch Branch",
-                            latitude = 28.5355,
-                            longitude = 77.3910,
+                            name = "Office 2 - Chegunta Depot",
+                            address = "Chegunta, Medak District, Telangana",
+                            latitude = ServiceChargePolicy.CHEGUNTA_HUB_LAT,
+                            longitude = ServiceChargePolicy.CHEGUNTA_HUB_LNG,
                             radiusMeters = 100.0
                         )
                     )
@@ -97,7 +97,13 @@ class EnterpriseRepository(
                     } else {
                         CompanyConfig(id = "company_config")
                     }
-                    rawConfig.copy(upiId = UpiPaymentHelper.resolveCompanyUpiId(rawConfig.upiId))
+                    val normalizedState = rawConfig.businessState.trim().let {
+                        if (it.isBlank() || it.equals("Delhi", ignoreCase = true)) "Telangana" else it
+                    }
+                    rawConfig.copy(
+                        upiId = UpiPaymentHelper.resolveCompanyUpiId(rawConfig.upiId),
+                        businessState = normalizedState
+                    )
                 }
                 .distinctUntilChanged { old, new ->
                     old.companyName == new.companyName &&
@@ -105,6 +111,7 @@ class EnterpriseRepository(
                         old.upiId == new.upiId &&
                         old.anpId == new.anpId &&
                         old.currencyCode == new.currencyCode &&
+                        old.businessState == new.businessState &&
                         old.office1Address == new.office1Address &&
                         old.office2Address == new.office2Address
                 }
@@ -189,28 +196,34 @@ class EnterpriseRepository(
             require(radiusMeters in 20.0..5000.0) { "Geofence radius must be 20m–5000m." }
             require(latitude in -90.0..90.0 && longitude in -180.0..180.0) { "Invalid GPS coordinates." }
 
-            db.collection("offices").document(cleanKey).set(
-                mapOf(
-                    "officeKey" to cleanKey,
-                    "name" to name.trim().take(100),
-                    "address" to address.trim().take(240),
-                    "latitude" to latitude,
-                    "longitude" to longitude,
-                    "radiusMeters" to radiusMeters,
-                    "active" to active,
-                    "updatedBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            writeAuditLog(
-                actorRole = "ADMIN",
-                action = "UPDATE_OFFICE_GEOFENCE",
-                targetCollection = "offices",
-                recordId = cleanKey,
-                summary = "Updated $name (${radiusMeters.toInt()}m) at $latitude, $longitude"
+            val docRef = db.collection("offices").document(cleanKey)
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val updatePayload = mapOf(
+                "officeKey" to cleanKey,
+                "name" to name.trim().take(100),
+                "address" to address.trim().take(240),
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "radiusMeters" to radiusMeters,
+                "active" to active,
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (existingSnap != null && existingSnap.exists()) {
+                docRef.update(updatePayload).await()
+            } else {
+                docRef.set(updatePayload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            }
+
+            runCatching {
+                writeAuditLog(
+                    actorRole = "ADMIN",
+                    action = "UPDATE_OFFICE_GEOFENCE",
+                    targetCollection = "offices",
+                    recordId = cleanKey,
+                    summary = "Updated $name (${radiusMeters.toInt()}m) at $latitude, $longitude"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -228,7 +241,7 @@ class EnterpriseRepository(
         appLanguage: String,
         defaultTaxRatePercent: Double,
         businessGstin: String = "",
-        businessState: String = "Delhi",
+        businessState: String = "Telangana",
         billingMode: String = "GST_AND_NON_GST",
         businessType: String = "TRADING_AND_SERVICE",
         bankDetails: String = "",
@@ -261,7 +274,7 @@ class EnterpriseRepository(
                     "appLanguage" to appLanguage.trim().ifBlank { "English" }.take(40),
                     "defaultTaxRatePercent" to defaultTaxRatePercent.coerceIn(0.0, 50.0),
                     "businessGstin" to businessGstin.trim().uppercase(Locale.US).take(20),
-                    "businessState" to businessState.trim().ifBlank { "Delhi" }.take(60),
+                    "businessState" to businessState.trim().ifBlank { "Telangana" }.take(60),
                     "billingMode" to billingMode.trim().ifBlank { "GST_AND_NON_GST" }.take(40),
                     "businessType" to businessType.trim().ifBlank { "TRADING_AND_SERVICE" }.take(40),
                     "bankDetails" to bankDetails.trim().take(240),
@@ -275,13 +288,15 @@ class EnterpriseRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            writeAuditLog(
-                actorRole = "ADMIN",
-                action = "UPDATE_COMPANY_SETTINGS",
-                targetCollection = "app_settings",
-                recordId = "company_config",
-                summary = "Updated company profile: $companyName ($cleanCurrency / ${businessState.trim()})"
-            )
+            runCatching {
+                writeAuditLog(
+                    actorRole = "ADMIN",
+                    action = "UPDATE_COMPANY_SETTINGS",
+                    targetCollection = "app_settings",
+                    recordId = "company_config",
+                    summary = "Updated company profile: $companyName ($cleanCurrency / ${businessState.trim()})"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

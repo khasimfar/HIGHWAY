@@ -49,6 +49,13 @@ service cloud.firestore {
              (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isActiveAdminUser() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN' &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -1352,7 +1359,7 @@ service cloud.firestore {
       allow list: if isBootstrappedAdmin();
       allow create: if isValidId(settingId) && (
         (settingId == 'upi_config' && isAdmin() && isValidUpiConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
-        (settingId == 'company_config' && isAdmin() && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'company_config' && (isAdmin() || isActiveAdminUser()) && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'speed_alert_policy' && isAdmin() && isValidSpeedAlertPolicy(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'map_config' && isAdmin() && isValidMapConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'railwire_sync_status' && isActiveStaffOrAdmin() && isValidRailwireSyncStatus(incoming()) && incoming().updatedBy == request.auth.uid) ||
@@ -1361,7 +1368,7 @@ service cloud.firestore {
       );
       allow update: if isValidId(settingId) && (
         (settingId == 'upi_config' && isAdmin() && isValidUpiConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
-        (settingId == 'company_config' && isAdmin() && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
+        (settingId == 'company_config' && (isAdmin() || isActiveAdminUser()) && isValidCompanyConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'speed_alert_policy' && isAdmin() && isValidSpeedAlertPolicy(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'map_config' && isAdmin() && isValidMapConfig(incoming()) && incoming().updatedBy == request.auth.uid) ||
         (settingId == 'railwire_sync_status' && isActiveStaffOrAdmin() && isValidRailwireSyncStatus(incoming()) && incoming().updatedBy == request.auth.uid) ||
@@ -1503,7 +1510,7 @@ service cloud.firestore {
                        isValidId(attendanceId) &&
                        isValidAttendance(incoming()) &&
                        hasValidTimestampsOnCreate(incoming()) && (
-                         isAdmin() ||
+                         (isAdmin() || isActiveAdminUser()) ||
                          (incoming().userId == request.auth.uid &&
                           incoming().status == 'CHECKED_IN' &&
                           (!('mockLocationFlagged' in incoming()) || incoming().mockLocationFlagged == false) &&
@@ -1519,7 +1526,7 @@ service cloud.firestore {
                        isValidAttendance(incoming()) &&
                        incoming().userId == existing().userId &&
                        hasValidTimestampsOnUpdate(incoming(), existing()) && (
-                         isAdmin() ||
+                         (isAdmin() || isActiveAdminUser()) ||
                          (existing().userId == request.auth.uid &&
                           existing().status == 'CHECKED_IN' && (
                             (incoming().status == 'CHECKED_OUT' &&
@@ -1745,8 +1752,22 @@ service cloud.firestore {
                           incoming().completedAtMs == 0 &&
                           (!(incoming().get('sourceChannel', 'APK') in ['APK', 'WEB_PORTAL']) || (
                             (incoming().latitude != 0 || incoming().longitude != 0) &&
-                            incoming().get('photoUri1', '').size() >= 10 &&
-                            incoming().get('photoUri2', '').size() >= 10
+                            (
+                              incoming().category in [
+                                'New CCTV Installation',
+                                'New Internet Connection',
+                                'CCTV installation',
+                                'Internet Problem',
+                                'Internet not working',
+                                'Slow internet',
+                                'Frequent Disconnection',
+                                'Wi-Fi Problem',
+                                'Router problem'
+                              ] || (
+                                incoming().get('photoUri1', '').size() >= 10 &&
+                                incoming().get('photoUri2', '').size() >= 10
+                              )
+                            )
                           ))) ||
                          isAdmin()
                        );
@@ -2102,17 +2123,17 @@ service cloud.firestore {
 
     match /offices/{officeId} {
       allow get, list: if isActiveStaffOrAdmin();
-      allow create: if isAdmin() &&
+      allow create: if (isAdmin() || isActiveAdminUser()) &&
                        isValidId(officeId) &&
                        isValidOfficeConfig(incoming()) &&
                        incoming().updatedBy == request.auth.uid &&
                        hasValidTimestampsOnCreate(incoming());
-      allow update: if isAdmin() &&
+      allow update: if (isAdmin() || isActiveAdminUser()) &&
                        isValidId(officeId) &&
                        isValidOfficeConfig(incoming()) &&
                        incoming().updatedBy == request.auth.uid &&
                        hasValidTimestampsOnUpdate(incoming(), existing());
-      allow delete: if isAdmin() && isValidId(officeId);
+      allow delete: if (isAdmin() || isActiveAdminUser()) && isValidId(officeId);
     }
 
     match /salary_settings/{staffUid} {
@@ -2290,12 +2311,20 @@ service cloud.firestore {
     match /gst_documents/{docId} {
       allow get: if isSignedIn() && isValidId(docId) && (
         isAdminOrAccounts() ||
-        (isActiveStaffOrAdmin() && existing().createdBy == request.auth.uid) ||
+        (isActiveStaffOrAdmin() && (
+          existing().createdBy == request.auth.uid ||
+          existing().sourceCategory == 'BROADBAND_SERVICE' ||
+          existing().docType == 'BROADBAND_MONTHLY'
+        )) ||
         (existing().partyUid == request.auth.uid && existing().status == 'FINALIZED')
       );
       allow list: if isAdminOrAccounts() || (
         isSignedIn() && (
-          (isActiveStaffOrAdmin() && resource.data.createdBy == request.auth.uid) ||
+          (isActiveStaffOrAdmin() && (
+            resource.data.createdBy == request.auth.uid ||
+            resource.data.sourceCategory == 'BROADBAND_SERVICE' ||
+            resource.data.docType == 'BROADBAND_MONTHLY'
+          )) ||
           (resource.data.partyUid == request.auth.uid && resource.data.status == 'FINALIZED')
         )
       );
@@ -2310,12 +2339,21 @@ service cloud.firestore {
                        isValidGstDocument(incoming()) &&
                        incoming().createdBy == existing().createdBy &&
                        hasValidTimestampsOnUpdate(incoming(), existing()) &&
-                       (isAdmin() || existing().createdBy == request.auth.uid) && (
-                         existing().status == 'DRAFT' ||
+                       (
+                         ((isAdmin() || existing().createdBy == request.auth.uid) && (
+                           existing().status == 'DRAFT' ||
+                           (existing().status == 'FINALIZED' &&
+                            incoming().docNumber == existing().docNumber &&
+                            incoming().itemsJson == existing().itemsJson &&
+                            incoming().grandTotal == existing().grandTotal &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceDue', 'paymentMode', 'status', 'notes', 'updatedBy', 'updatedAt']))
+                         )) ||
                          (existing().status == 'FINALIZED' &&
+                          (existing().docType == 'BROADBAND_MONTHLY' || existing().sourceCategory == 'BROADBAND_SERVICE') &&
                           incoming().docNumber == existing().docNumber &&
                           incoming().itemsJson == existing().itemsJson &&
                           incoming().grandTotal == existing().grandTotal &&
+                          incoming().status == existing().status &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceDue', 'paymentMode', 'status', 'notes', 'updatedBy', 'updatedAt']))
                        );
       allow delete: if isAdmin() && isValidId(docId) && existing().status == 'DRAFT';

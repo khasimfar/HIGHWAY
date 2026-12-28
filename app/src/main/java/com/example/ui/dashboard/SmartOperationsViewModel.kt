@@ -639,7 +639,7 @@ class SmartOperationsViewModel(
         appLanguage: String,
         defaultTaxRatePercent: Double,
         businessGstin: String = "",
-        businessState: String = "Delhi",
+        businessState: String = "Telangana",
         billingMode: String = "GST_AND_NON_GST",
         businessType: String = "TRADING_AND_SERVICE",
         bankDetails: String = "",

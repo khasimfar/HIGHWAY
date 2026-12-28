@@ -115,9 +115,9 @@ fun AttendanceScreen(
     val office1 = offices.firstOrNull { it.officeKey == "office_1" } ?: OfficeLocationConfig(officeKey = "office_1")
     val office2 = offices.firstOrNull { it.officeKey == "office_2" } ?: OfficeLocationConfig(
         officeKey = "office_2",
-        name = "Office 2 - Fiber Depot",
-        latitude = 28.5355,
-        longitude = 77.3910
+        name = "Office 2 - Chegunta Depot",
+        latitude = 17.9713,
+        longitude = 78.4618
     )
 
     var selectedType by remember { mutableStateOf(AttendanceLocationType.OFFICE_1) }

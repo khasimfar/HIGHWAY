@@ -47,8 +47,8 @@ fun FiberCutScreen(
     var coreColour by remember { mutableStateOf("Blue") }
     var coresText by remember { mutableStateOf("24") }
     var jointsText by remember { mutableStateOf("1") }
-    var lat by remember { mutableStateOf(28.6139) }
-    var lng by remember { mutableStateOf(77.2090) }
+    var lat by remember { mutableStateOf(18.0453) }
+    var lng by remember { mutableStateOf(78.2608) }
     var beforePhotoNote by remember { mutableStateOf("") }
     var showBeforeCameraDialog by remember { mutableStateOf(false) }
 

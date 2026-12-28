@@ -74,8 +74,8 @@ fun OfflineMapsScreen(
     val selectedBounds = remember(selectedRegionMode, selectedPresetIdx, westInput, southInput, eastInput, northInput, liveTelemetry) {
         when (selectedRegionMode) {
             "GPS_CORRIDOR" -> {
-                val lat = liveTelemetry.liveLatitude.takeIf { it != 0.0 } ?: 28.6139
-                val lng = liveTelemetry.liveLongitude.takeIf { it != 0.0 } ?: 77.2090
+                val lat = liveTelemetry.liveLatitude.takeIf { it != 0.0 } ?: 18.0453
+                val lng = liveTelemetry.liveLongitude.takeIf { it != 0.0 } ?: 78.2608
                 OfflineMapRepository.buildCorridorAroundPoint(lat, lng, radiusKm = 6.0)
             }
             "CUSTOM" -> {
@@ -446,8 +446,8 @@ fun OfflineMapsScreen(
                             )
                         }
                     } else {
-                        val lat = liveTelemetry.liveLatitude.takeIf { it != 0.0 } ?: 28.6139
-                        val lng = liveTelemetry.liveLongitude.takeIf { it != 0.0 } ?: 77.2090
+                        val lat = liveTelemetry.liveLatitude.takeIf { it != 0.0 } ?: 18.0453
+                        val lng = liveTelemetry.liveLongitude.takeIf { it != 0.0 } ?: 78.2608
                         Text(
                             text = "Corridor centered at ${"%.4f".format(Locale.US, lat)}, ${"%.4f".format(Locale.US, lng)} (±6 km box)",
                             style = MaterialTheme.typography.bodySmall,

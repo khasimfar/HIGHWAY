@@ -582,18 +582,18 @@ class OfflineMapRepository(
 
         val PRESET_REGIONS: List<OfflineRegionPreset> = listOf(
             OfflineRegionPreset(
-                id = "nh44_delhi_hq",
-                name = "NH-44 Delhi / NCR Hub",
-                description = "Office 1 corridor & northern trunk (~12 km radius)",
-                bounds = MapBoundingBoxSpec(west = 77.12, south = 28.54, east = 77.30, north = 28.69),
+                id = "medak_town_hq",
+                name = "Medak Town Hub (Telangana)",
+                description = "Office 1 corridor & Medak service radius (~12 km)",
+                bounds = MapBoundingBoxSpec(west = 78.16, south = 17.95, east = 78.36, north = 18.14),
                 defaultMinZoom = 10,
                 defaultMaxZoom = 14
             ),
             OfflineRegionPreset(
-                id = "noida_sec62_depot",
-                name = "Sector 62 Fiber Depot",
-                description = "Office 2 eastern expressway & POP zone",
-                bounds = MapBoundingBoxSpec(west = 77.31, south = 28.48, east = 77.46, north = 28.64),
+                id = "chegunta_medak_depot",
+                name = "Chegunta Fiber Depot (Medak Dist.)",
+                description = "Office 2 Chegunta & NH-44 Telangana POP zone",
+                bounds = MapBoundingBoxSpec(west = 78.36, south = 17.87, east = 78.56, north = 18.07),
                 defaultMinZoom = 10,
                 defaultMaxZoom = 14
             ),

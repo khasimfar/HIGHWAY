@@ -171,6 +171,29 @@ fun SmartModuleRouter(
                     reason = reason,
                     actorName = profile.name
                 )
+            },
+            broadbandSubscribers = rwSubscribers,
+            onSaveBroadbandSubscriber = billingIspViewModel::saveRailwireSubscriber,
+            onAutoGenerateBroadbandBills = { subs, cycle, docs, offId, place, prefix, creator ->
+                billingIspViewModel.autoGenerateBroadbandBills(
+                    subscribers = subs,
+                    cycle = cycle,
+                    existingDocs = docs,
+                    officeId = offId,
+                    placeOfSupply = place,
+                    companyPrefix = prefix,
+                    creatorName = creator
+                )
+            },
+            onCollectBroadbandPayment = { doc, sub, amt, mode, collector, note ->
+                billingIspViewModel.collectBroadbandPayment(
+                    doc = doc,
+                    subscriber = sub,
+                    amount = amt,
+                    paymentMode = mode,
+                    collectorProfile = collector,
+                    note = note
+                )
             }
         )
         AppModule.WHATSAPP_BUSINESS_TICKET -> WhatsAppBusinessTicketScreen(
@@ -233,7 +256,40 @@ fun SmartModuleRouter(
             onSaveDevice = billingIspViewModel::saveNetworkDevice,
             onReportFault = billingIspViewModel::reportNetworkFault,
             onUpdateFaultStatus = billingIspViewModel::updateNetworkFaultStatus,
-            onFeedback = onFeedback
+            onFeedback = onFeedback,
+            broadbandBillingContent = {
+                BroadbandBillingPanel(
+                    profile = profile,
+                    subscribers = rwSubscribers,
+                    documents = gstDocuments,
+                    staffUsers = activeStaff,
+                    companyConfig = companyConfig,
+                    isBusy = isBillingBusy || isBusy,
+                    onSaveSubscriber = billingIspViewModel::saveRailwireSubscriber,
+                    onAutoGenerateBills = { subs, cycle, docs, offId, place, prefix, creator ->
+                        billingIspViewModel.autoGenerateBroadbandBills(
+                            subscribers = subs,
+                            cycle = cycle,
+                            existingDocs = docs,
+                            officeId = offId,
+                            placeOfSupply = place,
+                            companyPrefix = prefix,
+                            creatorName = creator
+                        )
+                    },
+                    onCollectPayment = { doc, sub, amt, mode, collector, note ->
+                        billingIspViewModel.collectBroadbandPayment(
+                            doc = doc,
+                            subscriber = sub,
+                            amount = amt,
+                            paymentMode = mode,
+                            collectorProfile = collector,
+                            note = note
+                        )
+                    },
+                    onFeedback = onFeedback
+                )
+            }
         )
         AppModule.REMINDERS -> EmployeeRemindersScreen(
             profile = profile,
@@ -353,7 +409,7 @@ fun SmartModuleRouter(
                     partyPhone = ticket.customerMobile,
                     partyGstin = "",
                     partyAddress = ticket.address,
-                    placeOfSupply = companyConfig.businessState.ifBlank { "Delhi" },
+                    placeOfSupply = companyConfig.businessState.trim().let { if (it.isBlank() || it.equals("Delhi", true)) "Telangana" else it },
                     isInterState = false,
                     items = items,
                     paidAmount = paidAmt,

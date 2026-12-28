@@ -226,7 +226,7 @@ data class BusinessParty(
     val email: String = "",
     val billingAddress: String = "",
     val gstin: String = "",
-    val stateName: String = "Delhi",
+    val stateName: String = "Telangana",
     val openingBalance: Double = 0.0,
     val currentBalance: Double = 0.0, // Positive = receivable, Negative = payable
     val creditLimit: Double = 0.0,
@@ -248,7 +248,7 @@ data class GstDocument(
     val partyPhone: String = "",
     val partyGstin: String = "",
     val partyAddress: String = "",
-    val placeOfSupply: String = "Delhi",
+    val placeOfSupply: String = "Telangana",
     val isInterState: Boolean = false,
     val itemsJson: String = "[]",
     val taxableTotal: Double = 0.0,
@@ -364,8 +364,8 @@ data class NetworkDevice(
     val parentDeviceId: String = "",
     val subscriberId: String = "",
     val officeId: String = "office_1",
-    val latitude: Double = 28.6139,
-    val longitude: Double = 77.2090,
+    val latitude: Double = 18.0453,
+    val longitude: Double = 78.2608,
     val monitoringMode: String = "MANUAL", // MANUAL | SNMP
     val status: String = "REGISTERED", // REGISTERED | VERIFIED_ONLINE | FAULT | MAINTENANCE
     val notes: String = "",

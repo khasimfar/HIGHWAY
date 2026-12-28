@@ -220,8 +220,11 @@ class CustomerServiceRepository(
             val resolvedCustomerName = customerName.trim().ifBlank { profile.name.trim() }.ifBlank { "Customer" }.take(100)
             require(address.trim().length >= 2) { "Service address is required." }
             require(description.trim().length >= 3) { "Complaint description is required (3+ characters)." }
-            require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
-                "Capture 1 Site Visit & Maintenance photo and 1 Camera Problem photo before submitting."
+            val requiresPhotos = CustomerServiceCategory.fromLabel(category).requiresPhotos
+            if (requiresPhotos) {
+                require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
+                    "Capture 1 Site Visit & Maintenance photo and 1 Camera Problem photo before submitting."
+                }
             }
             require(latitude != 0.0 || longitude != 0.0) {
                 "Live GPS location is mandatory before submitting a customer ticket."

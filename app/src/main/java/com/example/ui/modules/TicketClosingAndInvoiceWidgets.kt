@@ -33,6 +33,7 @@ import com.example.ui.theme.*
 import java.util.Locale
 
 private val TICKET_BILL_DOC_TYPES = listOf(
+    GstDocumentType.ESTIMATE_QUOTATION,
     GstDocumentType.INSTALLATION_INVOICE,
     GstDocumentType.GST_TAX_INVOICE,
     GstDocumentType.NON_GST_INVOICE,
@@ -252,6 +253,7 @@ fun TicketInvoiceGeneratorDialog(
     isBusy: Boolean,
     initialItems: List<GstLineItem> = emptyList(),
     initialDoneWork: String = ticket.completionNotes,
+    initialDocType: GstDocumentType = GstDocumentType.INSTALLATION_INVOICE,
     onDismiss: () -> Unit,
     onGenerateInvoice: (
         docType: GstDocumentType,
@@ -268,12 +270,17 @@ fun TicketInvoiceGeneratorDialog(
 ) {
     val context = LocalContext.current
     val sym = companyConfig.currencySymbol.ifBlank { "₹" }
-    var docType by remember { mutableStateOf(GstDocumentType.INSTALLATION_INVOICE) }
+    val isStandalone = ticket.id.isBlank()
+    var docType by remember(ticket.id, initialDocType) { mutableStateOf(initialDocType) }
+    val isEstimate = docType == GstDocumentType.ESTIMATE_QUOTATION
+    var partyNameInput by remember(ticket.id) { mutableStateOf(ticket.customerName) }
+    var partyPhoneInput by remember(ticket.id) { mutableStateOf(ticket.customerMobile) }
+    var partyAddrInput by remember(ticket.id) { mutableStateOf(ticket.address) }
     var items by remember(ticket.id) { mutableStateOf(initialItems) }
     var doneWorkNote by remember(ticket.id) {
         mutableStateOf(
             initialDoneWork.ifBlank {
-                ticket.dailyWorkNotes.ifBlank { "${ticket.category} resolved at ${ticket.address}" }
+                if (isStandalone) "" else ticket.dailyWorkNotes.ifBlank { "${ticket.category} resolved at ${ticket.address}" }
             }
         )
     }
@@ -313,13 +320,19 @@ fun TicketInvoiceGeneratorDialog(
                 Surface(color = NavyBlue) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Generate Customer Invoice • ${ticket.ticketNumber}",
+                            text = when {
+                                isEstimate && isStandalone -> "Generate New Estimation / Quotation"
+                                isEstimate -> "Generate Estimation • ${ticket.ticketNumber}"
+                                isStandalone -> "Generate New Customer Invoice"
+                                else -> "Generate Customer Invoice • ${ticket.ticketNumber}"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = IndianWhite
                         )
                         Text(
-                            text = "${ticket.customerName} • ${ticket.customerMobile.ifBlank { ticket.address }}",
+                            text = if (isStandalone) "Admin Direct Billing & Estimation"
+                            else "${ticket.customerName} • ${ticket.customerMobile.ifBlank { ticket.address }}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Saffron
                         )
@@ -348,10 +361,37 @@ fun TicketInvoiceGeneratorDialog(
                         }
                     }
 
+                    if (isStandalone) {
+                        OutlinedTextField(
+                            value = partyNameInput,
+                            onValueChange = { partyNameInput = it },
+                            label = { Text("Customer Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("standalone_bill_customer_name")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = partyPhoneInput,
+                                onValueChange = { partyPhoneInput = it.filter { c -> c.isDigit() || c == '+' } },
+                                label = { Text("Mobile") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = partyAddrInput,
+                                onValueChange = { partyAddrInput = it },
+                                label = { Text("Address / Site") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = doneWorkNote,
                         onValueChange = { doneWorkNote = it },
-                        label = { Text("Done Work Summary / Invoice Notes") },
+                        label = { Text(if (isEstimate) "Scope of Work / Estimate Terms" else "Done Work Summary / Invoice Notes") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth().testTag("ticket_invoice_done_work_input")
                     )
@@ -384,7 +424,7 @@ fun TicketInvoiceGeneratorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Invoice Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(if (isEstimate) "Estimate Total" else "Invoice Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
                             "$sym${String.format(Locale.US, "%.2f", grandTotal)}",
                             style = MaterialTheme.typography.titleLarge,
@@ -397,7 +437,7 @@ fun TicketInvoiceGeneratorDialog(
                         OutlinedTextField(
                             value = paidAmountText,
                             onValueChange = { paidAmountText = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("Paid Now ($sym) • blank = Due") },
+                            label = { Text(if (isEstimate) "Advance ($sym) • optional" else "Paid Now ($sym) • blank = Due") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -422,14 +462,16 @@ fun TicketInvoiceGeneratorDialog(
                         }
                     }
 
-                    UpiQrCollectionCard(
-                        companyConfig = companyConfig,
-                        amount = grandTotal,
-                        reference = ticket.ticketNumber,
-                        description = "${ticket.ticketNumber} ${ticket.category}",
-                        onFeedback = onFeedback,
-                        title = "Customer Pay UPI QR"
-                    )
+                    if (!isEstimate) {
+                        UpiQrCollectionCard(
+                            companyConfig = companyConfig,
+                            amount = grandTotal,
+                            reference = ticket.ticketNumber.ifBlank { "BILL" },
+                            description = if (isStandalone) partyNameInput.ifBlank { "Customer Invoice" } else "${ticket.ticketNumber} ${ticket.category}",
+                            onFeedback = onFeedback,
+                            title = "Customer Pay UPI QR"
+                        )
+                    }
                 }
 
                 Row(
@@ -446,22 +488,32 @@ fun TicketInvoiceGeneratorDialog(
                     Button(
                         onClick = {
                             if (recomputedItems.isEmpty()) {
-                                onFeedback("Add at least one required material or done-work item.")
+                                onFeedback("Add at least one item or service line.")
+                            } else if (isStandalone && partyNameInput.trim().length < 2) {
+                                onFeedback("Enter customer name (at least 2 characters).")
                             } else {
+                                val resolvedTicket = if (isStandalone) {
+                                    ticket.copy(
+                                        customerName = partyNameInput.trim(),
+                                        customerMobile = partyPhoneInput.trim(),
+                                        address = partyAddrInput.trim().ifBlank { "Medak, Telangana" }
+                                    )
+                                } else ticket
                                 val paidVal = paidAmountText.toDoubleOrNull() ?: 0.0
                                 val combinedNotes = buildString {
-                                    append("Ticket: ${ticket.ticketNumber}")
-                                    if (doneWorkNote.isNotBlank()) append(" | Done Work: ${doneWorkNote.trim()}")
-                                    append(" | Tech: ${profile.name}")
+                                    if (!isStandalone) append("Ticket: ${ticket.ticketNumber}")
+                                    else append(if (isEstimate) "Direct Estimation" else "Direct Invoice")
+                                    if (doneWorkNote.isNotBlank()) append(" | ${if (isEstimate) "Scope" else "Done Work"}: ${doneWorkNote.trim()}")
+                                    append(" | By: ${profile.name}")
                                 }
                                 onGenerateInvoice(
                                     docType,
-                                    ticket,
+                                    resolvedTicket,
                                     recomputedItems,
                                     paidVal.coerceIn(0.0, grandTotal),
                                     paymentMode,
                                     true,
-                                    deductStoreStock,
+                                    if (isEstimate) false else deductStoreStock,
                                     combinedNotes
                                 ) { savedDoc ->
                                     BarcodeToolkit.exportGstDocumentPdf(context, savedDoc, companyConfig)
@@ -470,7 +522,10 @@ fun TicketInvoiceGeneratorDialog(
                             }
                         },
                         enabled = !isBusy && recomputedItems.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isEstimate) NavyBlue else IndianGreen,
+                            contentColor = IndianWhite
+                        ),
                         modifier = Modifier
                             .weight(1.4f)
                             .defaultMinSize(minHeight = 48.dp)
@@ -478,7 +533,7 @@ fun TicketInvoiceGeneratorDialog(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Generate Invoice")
+                        Text(if (isEstimate) "Generate Estimation" else "Generate Invoice")
                     }
                 }
             }

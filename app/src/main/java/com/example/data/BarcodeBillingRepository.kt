@@ -13,6 +13,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -91,19 +92,38 @@ class BarcodeBillingRepository(
 
     fun observeGstDocuments(role: UserRole): Flow<List<GstDocument>> = flow {
         val uid = requireUid()
-        val query = when (role) {
-            UserRole.ADMIN, UserRole.ACCOUNTS -> db.collection("gst_documents")
-            UserRole.STAFF -> db.collection("gst_documents").whereEqualTo("createdBy", uid)
-            UserRole.CUSTOMER -> db.collection("gst_documents")
-                .whereEqualTo("partyUid", uid)
-                .whereEqualTo("status", "FINALIZED")
+        when (role) {
+            UserRole.ADMIN, UserRole.ACCOUNTS -> emitAll(
+                db.collection("gst_documents").snapshots().map { snap ->
+                    snap.toObjects(GstDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }.guardErrors(uid, OperationType.LIST, "gst_documents")
+            )
+            UserRole.STAFF -> {
+                val ownFlow = db.collection("gst_documents")
+                    .whereEqualTo("createdBy", uid)
+                    .snapshots()
+                    .map { it.toObjects(GstDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                val broadbandFlow = db.collection("gst_documents")
+                    .whereEqualTo("sourceCategory", "BROADBAND_SERVICE")
+                    .snapshots()
+                    .map { it.toObjects(GstDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                emitAll(
+                    combine(ownFlow, broadbandFlow) { own, bb ->
+                        (own + bb).distinctBy { it.id }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }.guardErrors(uid, OperationType.LIST, "gst_documents")
+                )
+            }
+            UserRole.CUSTOMER -> emitAll(
+                db.collection("gst_documents")
+                    .whereEqualTo("partyUid", uid)
+                    .whereEqualTo("status", "FINALIZED")
+                    .snapshots().map { snap ->
+                        snap.toObjects(GstDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }.guardErrors(uid, OperationType.LIST, "gst_documents")
+            )
         }
-        emitAll(
-            query.snapshots().map { snap ->
-                snap.toObjects(GstDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
-            }.guardErrors(uid, OperationType.LIST, "gst_documents")
-        )
     }
 
     suspend fun saveBusinessProduct(
@@ -596,7 +616,7 @@ class BarcodeBillingRepository(
                     "partyPhone" to partyPhone.trim().take(30),
                     "partyGstin" to partyGstin.trim().uppercase(Locale.US).take(20),
                     "partyAddress" to partyAddress.trim().take(200),
-                    "placeOfSupply" to placeOfSupply.trim().ifBlank { "Delhi" }.take(60),
+                    "placeOfSupply" to placeOfSupply.trim().ifBlank { "Telangana" }.take(60),
                     "isInterState" to isInterState,
                     "itemsJson" to itemsJson,
                     "taxableTotal" to taxableTotal,
@@ -611,7 +631,11 @@ class BarcodeBillingRepository(
                     "balanceDue" to balanceDue,
                     "paymentMode" to paymentMode.trim().ifBlank { "UPI" }.take(30),
                     "status" to finalStatus,
-                    "sourceCategory" to if (docType == GstDocumentType.PURCHASE_INVOICE) "PURCHASE" else "BUSINESS_SALES",
+                    "sourceCategory" to when (docType) {
+                        GstDocumentType.PURCHASE_INVOICE -> "PURCHASE"
+                        GstDocumentType.BROADBAND_MONTHLY -> "BROADBAND_SERVICE"
+                        else -> "BUSINESS_SALES"
+                    },
                     "linkedTicketId" to linkedTicketId.trim().take(128),
                     "convertedFromId" to "",
                     "notes" to notes.trim().take(400),
@@ -637,7 +661,7 @@ class BarcodeBillingRepository(
                     partyPhone = partyPhone.trim(),
                     partyGstin = partyGstin.trim().uppercase(Locale.US),
                     partyAddress = partyAddress.trim(),
-                    placeOfSupply = placeOfSupply.trim().ifBlank { "Delhi" },
+                    placeOfSupply = placeOfSupply.trim().ifBlank { "Telangana" },
                     isInterState = isInterState,
                     itemsJson = itemsJson,
                     taxableTotal = taxableTotal,
@@ -651,7 +675,11 @@ class BarcodeBillingRepository(
                     balanceDue = balanceDue,
                     paymentMode = paymentMode.trim().ifBlank { "UPI" },
                     status = finalStatus,
-                    sourceCategory = "BUSINESS_SALES",
+                    sourceCategory = when (docType) {
+                        GstDocumentType.PURCHASE_INVOICE -> "PURCHASE"
+                        GstDocumentType.BROADBAND_MONTHLY -> "BROADBAND_SERVICE"
+                        else -> "BUSINESS_SALES"
+                    },
                     linkedTicketId = linkedTicketId.trim(),
                     notes = notes.trim(),
                     createdBy = uid,
@@ -826,7 +854,8 @@ class BarcodeBillingRepository(
     suspend fun recordGstPayment(
         doc: GstDocument,
         additionalPaidAmount: Double,
-        paymentMode: String
+        paymentMode: String,
+        appendNote: String = ""
     ): Result<Unit> {
         return try {
             val uid = requireUid()
@@ -834,13 +863,22 @@ class BarcodeBillingRepository(
             require(additionalPaidAmount > 0.0) { "Enter a valid payment amount." }
             val nextPaid = round2((doc.paidAmount + additionalPaidAmount).coerceIn(0.0, doc.grandTotal))
             val nextDue = round2((doc.grandTotal - nextPaid).coerceAtLeast(0.0))
+            val cleanAppend = appendNote.trim()
+            val mergedNotes = if (cleanAppend.isBlank()) {
+                doc.notes
+            } else {
+                listOf(doc.notes.trim(), cleanAppend)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .take(400)
+            }
             db.collection("gst_documents").document(doc.id).update(
                 mapOf(
                     "paidAmount" to nextPaid,
                     "balanceDue" to nextDue,
                     "paymentMode" to paymentMode.trim().ifBlank { "UPI" },
                     "status" to doc.status,
-                    "notes" to doc.notes,
+                    "notes" to mergedNotes,
                     "updatedBy" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

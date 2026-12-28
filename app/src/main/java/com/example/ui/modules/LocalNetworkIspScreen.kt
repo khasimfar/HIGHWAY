@@ -34,9 +34,40 @@ fun LocalNetworkIspScreen(
     onReportFault: (NetworkDevice?, String, String, String, Int, String, Double, Double, String) -> Unit,
     onUpdateFaultStatus: (String, String, String, String) -> Unit,
     onFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    broadbandBillingContent: (@Composable () -> Unit)? = null
 ) {
-    var tab by remember { mutableStateOf("TOPOLOGY") } // TOPOLOGY | DEVICES | MAP | FAULTS
+    var tab by remember { mutableStateOf("TOPOLOGY") } // TOPOLOGY | DEVICES | MAP | FAULTS | BILLING
+    if (tab == "BILLING" && broadbandBillingContent != null) {
+        Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "TOPOLOGY" to "Topology View",
+                    "MAP" to "GPS Fiber Map",
+                    "DEVICES" to "Devices (${devices.size})",
+                    "FAULTS" to "Faults (${faults.size})",
+                    "BILLING" to "Broadband Bills"
+                ).forEach { (k, lbl) ->
+                    FilterChip(
+                        selected = tab == k,
+                        onClick = { tab = k },
+                        label = { Text(lbl) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    )
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                broadbandBillingContent()
+            }
+        }
+        return
+    }
     var showDeviceDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<NetworkDevice?>(null) }
     var showFaultDialog by remember { mutableStateOf(false) }
@@ -89,13 +120,19 @@ fun LocalNetworkIspScreen(
         }
         item {
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
+                listOfNotNull(
                     "TOPOLOGY" to "Topology View",
                     "MAP" to "GPS Fiber Map",
                     "DEVICES" to "Devices (${devices.size})",
-                    "FAULTS" to "Faults (${faults.size})"
+                    "FAULTS" to "Faults (${faults.size})",
+                    if (broadbandBillingContent != null) "BILLING" to "Broadband Bills" else null
                 ).forEach { (k, lbl) ->
-                    FilterChip(selected = tab == k, onClick = { tab = k }, label = { Text(lbl) })
+                    FilterChip(
+                        selected = tab == k,
+                        onClick = { tab = k },
+                        label = { Text(lbl) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    )
                 }
             }
         }
@@ -202,8 +239,8 @@ fun LocalNetworkIspScreen(
         var mac by remember { mutableStateOf(d?.macAddress.orEmpty()) }
         var ip by remember { mutableStateOf(d?.managementIp.orEmpty()) }
         var ports by remember { mutableStateOf((d?.ponPortCount ?: 8).toString()) }
-        var lat by remember { mutableStateOf((d?.latitude ?: 28.6139).toString()) }
-        var lng by remember { mutableStateOf((d?.longitude ?: 77.2090).toString()) }
+        var lat by remember { mutableStateOf((d?.latitude ?: 18.0453).toString()) }
+        var lng by remember { mutableStateOf((d?.longitude ?: 78.2608).toString()) }
         var mode by remember { mutableStateOf(d?.monitoringMode ?: "MANUAL") }
         var status by remember { mutableStateOf(d?.status ?: "REGISTERED") }
 
@@ -262,7 +299,7 @@ fun LocalNetworkIspScreen(
                         onSaveDevice(
                             d?.id, devType, name, vendor, model, serial, mac, ip,
                             ports.toIntOrNull() ?: 8, "", "", "office_1",
-                            lat.toDoubleOrNull() ?: 28.6139, lng.toDoubleOrNull() ?: 77.2090,
+                            lat.toDoubleOrNull() ?: 18.0453, lng.toDoubleOrNull() ?: 78.2608,
                             mode, status, ""
                         )
                         showDeviceDialog = false
@@ -279,8 +316,8 @@ fun LocalNetworkIspScreen(
         var devName by remember { mutableStateOf(devices.firstOrNull()?.name ?: "Main OLT") }
         var affected by remember { mutableStateOf("10") }
         var desc by remember { mutableStateOf("") }
-        var lat by remember { mutableStateOf(28.6139) }
-        var lng by remember { mutableStateOf(77.2090) }
+        var lat by remember { mutableStateOf(18.0453) }
+        var lng by remember { mutableStateOf(78.2608) }
         var beforePhoto by remember { mutableStateOf("") }
         var openCamera by remember { mutableStateOf(false) }
 

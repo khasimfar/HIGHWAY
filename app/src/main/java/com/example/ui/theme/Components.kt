@@ -1048,11 +1048,11 @@ fun CorridorMapCard(
     val initialLat = centerLat?.takeIf { it != 0.0 }
         ?: validRoutePoints.firstOrNull()?.lat
         ?: validPins.firstOrNull()?.lat
-        ?: 28.6139
+        ?: 18.0453
     val initialLng = centerLng?.takeIf { it != 0.0 }
         ?: validRoutePoints.firstOrNull()?.lng
         ?: validPins.firstOrNull()?.lng
-        ?: 77.2090
+        ?: 78.2608
 
     val nativeSupported = remember { isMapLibreNativeSupported() }
 
