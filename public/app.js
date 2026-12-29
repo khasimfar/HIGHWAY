@@ -1705,15 +1705,29 @@ function bindEvents() {
         }
       }
 
+      const readVerifiedTokenEmail = async (forceRefresh = false) => {
+        if (!auth.currentUser) return "";
+        try {
+          const tokenRes = await auth.currentUser.getIdTokenResult(forceRefresh);
+          if (tokenRes?.claims?.email_verified === true && tokenRes?.claims?.email) {
+            return String(tokenRes.claims.email).trim().toLowerCase().slice(0, 150);
+          }
+        } catch (tokenErr) {
+          console.warn("Unable to read ID token claims:", tokenErr);
+        }
+        return "";
+      };
+
       const activeProfile = state.profile;
       const uid = auth.currentUser?.uid || activeProfile.userId;
-      const verifiedEmail = auth.currentUser?.emailVerified && auth.currentUser?.email
-        ? String(auth.currentUser.email).trim().toLowerCase().slice(0, 150)
-        : "";
+      const verifiedEmail = await readVerifiedTokenEmail(false);
       const uploadedPhotoUrls = [];
 
-      const lat = state.ticketGps.lat;
-      const lng = state.ticketGps.lng;
+      const lat = Number(state.ticketGps.lat);
+      const lng = Number(state.ticketGps.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        throw new Error("Live GPS location is mandatory. Tap 'Capture GPS Location *' first.");
+      }
       const rawPriority = String($("ticketPriorityInput")?.value || "MEDIUM").trim().toUpperCase();
       const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(rawPriority) ? rawPriority : "MEDIUM";
 
@@ -1775,7 +1789,22 @@ function bindEvents() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
-      await setDoc(tRef, ticketPayload);
+      try {
+        await setDoc(tRef, ticketPayload);
+      } catch (writeErr) {
+        if (writeErr?.code !== "permission-denied" || !auth.currentUser) {
+          throw writeErr;
+        }
+        const refreshedEmail = await readVerifiedTokenEmail(true);
+        if (refreshedEmail) {
+          ticketPayload.customerEmail = refreshedEmail;
+        } else {
+          delete ticketPayload.customerEmail;
+        }
+        ticketPayload.createdAt = serverTimestamp();
+        ticketPayload.updatedAt = serverTimestamp();
+        await setDoc(tRef, ticketPayload);
+      }
 
       const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
       const customerLabel = (customerNameInput || activeProfile.name || "Customer").slice(0, 80);
@@ -1848,7 +1877,10 @@ function bindEvents() {
       }
       showBanner(`Ticket ${ticketNo} raised on tickets.anamnetworks.com (Tech Reaching: ${preferredTime}).`);
     } catch (err) {
-      const errText = err?.message || "Failed to raise ticket.";
+      const code = String(err?.code || "");
+      const errText = code === "permission-denied"
+        ? "Permission denied saving your ticket. Admin needs to deploy the updated Firestore rules, or send your ticket via WhatsApp (7300100108)."
+        : (err?.message || "Failed to raise ticket.");
       if (statusDiv) {
         statusDiv.classList.add("error");
         statusDiv.textContent = "Error: " + errText;

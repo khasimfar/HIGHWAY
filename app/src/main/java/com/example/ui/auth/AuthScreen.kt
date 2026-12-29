@@ -256,7 +256,7 @@ fun AuthScreen(
                                     "Staff login uses Admin-authorized @gmail.com IDs and unlocks attendance, field maps & service ticket alerts."
                                 }
                             UserRole.ACCOUNTS ->
-                                "Accounts login uses Admin-authorized @gmail.com IDs and unlocks Billing & GST, Payments, Expenses, Salary & Payroll, Stock & Invoices."
+                                "Accounts login uses an Admin-authorized @gmail.com ID (Employees & Auth → Department: Accounts) and unlocks Billing & GST, Payments, Expenses, Salary & Payroll, Stock & Invoices."
                             UserRole.CUSTOMER ->
                                 "Customers sign in with Google (or scan their Customer QR for Mobile OTP) to raise tickets and track technicians live."
                         }
@@ -425,7 +425,7 @@ fun AuthScreen(
                                             scope = scope,
                                             onAuthSuccess = {
                                                 isEmailLoading = false
-                                                onRoleSelected(UserRole.CUSTOMER)
+                                                onRoleSelected(selectedRole)
                                                 onAuthSuccess()
                                             },
                                             onAuthError = { msg ->
@@ -457,7 +457,7 @@ fun AuthScreen(
                                         scope = scope,
                                         onAuthSuccess = {
                                             isEmailLoading = false
-                                            onRoleSelected(UserRole.CUSTOMER)
+                                            onRoleSelected(selectedRole)
                                             onAuthSuccess()
                                         },
                                         onAuthError = { msg ->

@@ -249,6 +249,68 @@ async function verifyCustomerPhoneOwnershipForRequest(
   };
 }
 
+async function verifyCustomerEmailOwnershipForTicket(
+  db: admin.firestore.Firestore,
+  request: CallableRequest<unknown>,
+  payload: Record<string, unknown>
+): Promise<{
+  customerDocId: string;
+  customer: FirebaseFirestore.DocumentData;
+  authUid: string;
+  authPhone: string;
+  verifiedEmail: string;
+  sourceChannel: "WEB_PORTAL";
+}> {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Please sign in before raising a support ticket.");
+  }
+  const authUid = request.auth.uid;
+  const rawTokenEmail = String(request.auth.token.email || "").trim().toLowerCase().slice(0, 150);
+  if (!rawTokenEmail) {
+    throw new HttpsError("permission-denied", "A verified email or mobile OTP session is required to raise a ticket.");
+  }
+  const verifiedEmail = request.auth.token.email_verified === true ? rawTokenEmail : "";
+
+  const rawName = String(payload.customerName || request.auth.token.name || "").trim().slice(0, 100);
+  const rawMobile = String(payload.customerMobile || "").trim().slice(0, 24);
+  const normalizedMobile = normalizeIndianPhone(rawMobile) || rawMobile.replace(/[^\d+\s-]/g, "").slice(0, 24);
+
+  const byUidSnap = await db.collection("customers").where("userId", "==", authUid).limit(1).get();
+  if (!byUidSnap.empty) {
+    const matched = byUidSnap.docs[0];
+    const data = matched.data() || {};
+    return {
+      customerDocId: matched.id,
+      customer: {
+        ...data,
+        customerId: String(data.customerId || data.customerCode || `HEN-GM-${authUid.slice(0, 6).toUpperCase()}`),
+        name: rawName.length >= 2 ? rawName : String(data.name || rawTokenEmail.split("@")[0] || "Customer").slice(0, 100),
+        mobile: normalizedMobile || String(data.mobile || data.phone || "").slice(0, 24),
+      },
+      authUid,
+      authPhone: "",
+      verifiedEmail,
+      sourceChannel: "WEB_PORTAL",
+    };
+  }
+
+  return {
+    customerDocId: authUid,
+    customer: {
+      customerId: `HEN-GM-${authUid.slice(0, 6).toUpperCase()}`,
+      name: rawName.length >= 2 ? rawName : String(rawTokenEmail.split("@")[0] || "Customer").slice(0, 100),
+      mobile: normalizedMobile,
+      serviceId: String(payload.serviceId || "").trim().slice(0, 80),
+      address: String(payload.address || "").trim().slice(0, 250),
+      planName: "Web Portal Customer",
+    },
+    authUid,
+    authPhone: "",
+    verifiedEmail,
+    sourceChannel: "WEB_PORTAL",
+  };
+}
+
 async function verifyCustomerSessionOwnership(
   db: admin.firestore.Firestore,
   request: CallableRequest<unknown>,
@@ -603,7 +665,19 @@ export const submitCustomerPortalTicket = onCall(
     await consumeRateLimit(db, getClientBucketSuffix(request, "submit_ticket"), 12);
 
     const payload = (request.data || {}) as Record<string, unknown>;
-    const { customerDocId, customer, authUid } = await verifyCustomerSessionOwnership(db, request, payload.qt);
+    const cleanQrToken = String(payload.qt || "").trim();
+    const hasPhoneClaim = Boolean(String(request.auth?.token.phone_number || "").trim());
+    const hasEmailClaim = Boolean(String(request.auth?.token.email || "").trim());
+    const isWebEmailFallback = !cleanQrToken && !hasPhoneClaim && hasEmailClaim;
+
+    const session = isWebEmailFallback
+      ? await verifyCustomerEmailOwnershipForTicket(db, request, payload)
+      : {
+          ...(await verifyCustomerSessionOwnership(db, request, cleanQrToken)),
+          verifiedEmail: "",
+          sourceChannel: "CUSTOMER_QR_PORTAL" as const,
+        };
+    const { customerDocId, customer, authUid, verifiedEmail, sourceChannel } = session;
 
     const category = normalizePortalCategory(payload.category);
     if (!category) {
@@ -683,7 +757,7 @@ export const submitCustomerPortalTicket = onCall(
       customerId,
       customerName,
       customerMobile,
-      customerEmail: "",
+      customerEmail: verifiedEmail,
       serviceId,
       address,
       category,
@@ -722,10 +796,10 @@ export const submitCustomerPortalTicket = onCall(
       railwireSyncStatus: "NOT_CONNECTED",
       railwireLastSyncMs: 0,
       railwireError: "",
-      sourceChannel: "CUSTOMER_QR_PORTAL",
+      sourceChannel,
       whatsappSenderPhone: "",
       whatsappMessageId: "",
-      senderEmail: "",
+      senderEmail: verifiedEmail,
       emailSubject: "",
       emailMessageId: "",
       createdBy: authUid,
@@ -762,10 +836,27 @@ export const submitCustomerPortalTicket = onCall(
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    logger.info("Customer QR Portal ticket created", {
+    if (sourceChannel === "WEB_PORTAL") {
+      await db.collection("customer_notifications").add({
+        targetUid: authUid,
+        targetRole: "CUSTOMER",
+        ticketId: ticketRef.id,
+        ticketNumber,
+        title: `Ticket Raised (${ticketNumber})`.slice(0, 120),
+        message: `Your ${category} ticket (${priority}) has been raised. Expected reach: ${preferredAppointmentTime}.`.slice(0, 500),
+        type: "TICKET_RAISED_CONFIRM",
+        read: false,
+        createdBy: "CLOUD_FUNCTION",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    logger.info("Customer Portal ticket created", {
       ticketDocId: ticketRef.id,
       ticketNumber,
       customerId,
+      sourceChannel,
       priority,
       preferredAppointmentTime,
       latitude: coords.latitude,

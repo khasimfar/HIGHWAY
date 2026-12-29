@@ -69,6 +69,19 @@ function isGmailSession() {
   return Boolean(user && user.email && !user.phoneNumber);
 }
 
+async function getVerifiedTokenEmail(user, forceRefresh = false) {
+  if (!user) return "";
+  try {
+    const tokenRes = await user.getIdTokenResult(forceRefresh);
+    if (tokenRes?.claims?.email_verified === true && tokenRes?.claims?.email) {
+      return String(tokenRes.claims.email).trim().toLowerCase().slice(0, 150);
+    }
+  } catch (err) {
+    console.warn("Unable to read ID token claims:", err);
+  }
+  return "";
+}
+
 const verifyQrFn = httpsCallable(functions, "verifyCustomerQrToken");
 const phoneChallengeFn = httpsCallable(functions, "verifyCustomerQrPhoneChallenge");
 const phoneLookupFn = httpsCallable(functions, "verifyCustomerPhoneLookup");
@@ -746,13 +759,13 @@ async function loadCustomerTickets() {
   try {
     if (isGmailSession()) {
       const user = auth.currentUser;
-      const emailLower = String(user.email || "").trim().toLowerCase();
+      const verifiedEmail = await getVerifiedTokenEmail(user, false);
       const queries = [
         getDocs(query(collection(db, "service_tickets"), where("customerUid", "==", user.uid)))
       ];
-      if (user.emailVerified && emailLower) {
+      if (verifiedEmail) {
         queries.push(
-          getDocs(query(collection(db, "service_tickets"), where("customerEmail", "==", emailLower)))
+          getDocs(query(collection(db, "service_tickets"), where("customerEmail", "==", verifiedEmail)))
         );
       }
       const results = await Promise.allSettled(queries);
@@ -1116,15 +1129,15 @@ async function handleSubmitTicket(ev) {
     $("portalDescription")?.focus();
     return;
   }
-  if (!state.gpsCaptured || (state.latitude === 0 && state.longitude === 0)) {
+  const submitLat = Number(state.latitude);
+  const submitLng = Number(state.longitude);
+  if (!state.gpsCaptured || !Number.isFinite(submitLat) || !Number.isFinite(submitLng) || (submitLat === 0 && submitLng === 0)) {
     const msg = "Live GPS location is mandatory to raise a customer ticket. Tap 'Capture GPS Location *' first.";
     setPortalSubmitError(msg);
     showBanner(msg, true);
     $("portalCaptureGpsBtn")?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
-  const submitLat = state.latitude;
-  const submitLng = state.longitude;
   const attachedPhotoUrls = [];
 
   const btn = $("submitPortalTicketBtn");
@@ -1137,7 +1150,7 @@ async function handleSubmitTicket(ev) {
     let createdDocId = "";
     if (gmailMode) {
       const user = auth.currentUser;
-      const emailLower = user.emailVerified ? String(user.email || "").trim().toLowerCase() : "";
+      let emailLower = await getVerifiedTokenEmail(user, false);
       const year = new Date().getFullYear();
       const randNum = String(Math.floor(10000 + Math.random() * 90000));
       ticketId = `HEN-${year}-${randNum}`;
@@ -1149,7 +1162,7 @@ async function handleSubmitTicket(ev) {
       const gpsSummary = hasGps ? `GPS: ${submitLat}, ${submitLng}` : "GPS: Not attached";
       const urgentPrefix = priority === "URGENT" ? "[URGENT] " : "";
 
-      const ticketDocRef = await addDoc(collection(db, "service_tickets"), {
+      const ticketPayload = {
         ticketNumber: ticketId,
         customerUid: user.uid,
         customerId,
@@ -1203,43 +1216,87 @@ async function handleSubmitTicket(ev) {
         createdBy: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
-      createdDocId = ticketDocRef.id;
-
-      const notifBase = {
-        ticketId: ticketDocRef.id,
-        ticketNumber: ticketId,
-        read: false,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
       };
-      await Promise.allSettled([
-        addDoc(collection(db, "customer_notifications"), {
-          ...notifBase,
-          targetUid: "ADMIN_BROADCAST",
-          targetRole: "ADMIN",
-          title: `${urgentPrefix}New Customer Ticket (${ticketId})`.slice(0, 120),
-          message: `${custNameInput} raised ${category} (${priority}) (${address}) • Tech Reaching: ${preferredAppointmentTime} • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
-          type: "TICKET_NEW"
-        }),
-        addDoc(collection(db, "customer_notifications"), {
-          ...notifBase,
-          targetUid: "STAFF_BROADCAST",
-          targetRole: "STAFF",
-          title: `${urgentPrefix}Navigate Customer ${ticketId} (${category})`.slice(0, 120),
-          message: `${custNameInput} • ${address} • Tech Reaching: ${preferredAppointmentTime} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
-          type: "TICKET_AVAILABLE"
-        }),
-        addDoc(collection(db, "customer_notifications"), {
-          ...notifBase,
-          targetUid: user.uid,
-          targetRole: "CUSTOMER",
-          title: `Ticket Raised (${ticketId})`.slice(0, 120),
-          message: `Your ${category} ticket (${priority}) has been raised. Expected reach: ${preferredAppointmentTime}.`.slice(0, 500),
-          type: "TICKET_RAISED_CONFIRM"
-        })
-      ]);
+
+      let savedViaFunction = false;
+      try {
+        const ticketDocRef = await addDoc(collection(db, "service_tickets"), ticketPayload);
+        createdDocId = ticketDocRef.id;
+      } catch (writeErr) {
+        if (writeErr?.code !== "permission-denied") {
+          throw writeErr;
+        }
+        // Retry once after forcing an auth token refresh so email_verified/email claims stay current
+        const refreshedEmail = await getVerifiedTokenEmail(user, true);
+        ticketPayload.customerEmail = refreshedEmail;
+        ticketPayload.senderEmail = refreshedEmail;
+        ticketPayload.createdAt = serverTimestamp();
+        ticketPayload.updatedAt = serverTimestamp();
+        try {
+          const retryRef = await addDoc(collection(db, "service_tickets"), ticketPayload);
+          createdDocId = retryRef.id;
+        } catch (retryErr) {
+          if (retryErr?.code !== "permission-denied") {
+            throw retryErr;
+          }
+          // Fall back to the server Cloud Function (handles verified web Email/Google users when client rules reject)
+          const res = await submitTicketFn({
+            qt: "",
+            authMode: "web",
+            customerName: custNameInput.slice(0, 100),
+            customerMobile: custMobileInput.slice(0, 24),
+            serviceId,
+            category,
+            priority,
+            preferredAppointmentTime,
+            address,
+            description,
+            latitude: submitLat,
+            longitude: submitLng,
+            photoUrls: attachedPhotoUrls
+          });
+          ticketId = res.data?.ticketId || res.data?.ticketNumber || ticketId;
+          createdDocId = res.data?.ticketDocId || ticketId;
+          savedViaFunction = true;
+        }
+      }
+
+      if (!savedViaFunction) {
+        const notifBase = {
+          ticketId: createdDocId,
+          ticketNumber: ticketId,
+          read: false,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        };
+        await Promise.allSettled([
+          addDoc(collection(db, "customer_notifications"), {
+            ...notifBase,
+            targetUid: "ADMIN_BROADCAST",
+            targetRole: "ADMIN",
+            title: `${urgentPrefix}New Customer Ticket (${ticketId})`.slice(0, 120),
+            message: `${custNameInput} raised ${category} (${priority}) (${address}) • Tech Reaching: ${preferredAppointmentTime} • ${gpsSummary} • Nav: ${navUrl}`.slice(0, 500),
+            type: "TICKET_NEW"
+          }),
+          addDoc(collection(db, "customer_notifications"), {
+            ...notifBase,
+            targetUid: "STAFF_BROADCAST",
+            targetRole: "STAFF",
+            title: `${urgentPrefix}Navigate Customer ${ticketId} (${category})`.slice(0, 120),
+            message: `${custNameInput} • ${address} • Tech Reaching: ${preferredAppointmentTime} • Priority: ${priority} • ${gpsSummary} • Navigate: ${navUrl}`.slice(0, 500),
+            type: "TICKET_AVAILABLE"
+          }),
+          addDoc(collection(db, "customer_notifications"), {
+            ...notifBase,
+            targetUid: user.uid,
+            targetRole: "CUSTOMER",
+            title: `Ticket Raised (${ticketId})`.slice(0, 120),
+            message: `Your ${category} ticket (${priority}) has been raised. Expected reach: ${preferredAppointmentTime}.`.slice(0, 500),
+            type: "TICKET_RAISED_CONFIRM"
+          })
+        ]);
+      }
     } else {
       const res = await submitTicketFn({
         qt: state.qrToken || "",
@@ -1330,8 +1387,10 @@ async function handleSubmitTicket(ev) {
     loadCustomerTickets();
   } catch (err) {
     console.error("Customer ticket submit error:", err);
-    const msg = err?.code === "permission-denied"
-      ? "Permission denied saving your ticket. Please log out, sign back in, and try again."
+    const code = String(err?.code || "");
+    const isPermDenied = code === "permission-denied" || code === "functions/permission-denied";
+    const msg = isPermDenied
+      ? "Permission denied saving your ticket. The live Firestore security rules or ticket service need to be updated and deployed by Admin. You can also send your ticket via WhatsApp (7300100108)."
       : (err?.message || "Failed to submit ticket. Please try again.");
     setPortalSubmitError(msg);
     showBanner(msg, true);

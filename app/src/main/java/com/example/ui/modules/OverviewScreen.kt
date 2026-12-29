@@ -398,7 +398,8 @@ fun OverviewScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "HIGHWAY EYE NETWORK",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
                                 color = Saffron
                             )
                             Spacer(Modifier.height(4.dp))
@@ -410,7 +411,7 @@ fun OverviewScreen(
                             Text(
                                 text = "${role.label} Portal • ${profile.employeeId}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = IndianWhite.copy(alpha = 0.78f)
+                                color = IndianWhite.copy(alpha = 0.85f)
                             )
                         }
                         StatusBadge(text = role.name)
@@ -459,14 +460,14 @@ fun OverviewScreen(
                                 Column {
                                     Text(
                                         text = "Temporary Employee Login (Separate)",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = OnSaffronContainer
                                     )
                                     Text(
                                         text = "Active: $liveActiveTemp • Registered: ${tempEntries.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = OnSaffronContainer.copy(alpha = 0.85f)
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = OnSaffronContainer.copy(alpha = 0.9f)
                                     )
                                 }
                             }
@@ -531,14 +532,14 @@ fun OverviewScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Temporary Employee Session",
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = OnSaffronContainer
                             )
                             Text(
                                 text = profile.tempSessionLabel.ifBlank { "Time-limited staff access enabled by Admin" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OnSaffronContainer.copy(alpha = 0.85f)
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = OnSaffronContainer.copy(alpha = 0.9f)
                             )
                         }
                         if (onSignOutTempSession != null) {
@@ -873,11 +874,11 @@ fun OverviewScreen(
                                     color = NavyContainer,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text("Billed", style = MaterialTheme.typography.labelSmall, color = NavyBlue)
+                                    Column(Modifier.padding(10.dp)) {
+                                        Text("Billed", style = MaterialTheme.typography.labelLarge, color = NavyBlue)
                                         Text(
                                             "₹${String.format(Locale.US, "%.0f", totalBilledAmount)}",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = NavyBlue
                                         )
@@ -888,11 +889,11 @@ fun OverviewScreen(
                                     color = IndianGreenContainer,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text("Paid", style = MaterialTheme.typography.labelSmall, color = OnIndianGreenContainer)
+                                    Column(Modifier.padding(10.dp)) {
+                                        Text("Paid", style = MaterialTheme.typography.labelLarge, color = OnIndianGreenContainer)
                                         Text(
                                             "₹${String.format(Locale.US, "%.0f", totalPaidAmount)}",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = IndianGreen
                                         )
@@ -903,15 +904,15 @@ fun OverviewScreen(
                                     color = if (totalDueAmount > 0.01) StatusRedContainer else IndianGreenContainer,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(Modifier.padding(8.dp)) {
+                                    Column(Modifier.padding(10.dp)) {
                                         Text(
                                             "Due",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = if (totalDueAmount > 0.01) StatusRed else OnIndianGreenContainer
                                         )
                                         Text(
                                             "₹${String.format(Locale.US, "%.0f", totalDueAmount)}",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (totalDueAmount > 0.01) StatusRed else IndianGreen
                                         )
@@ -925,34 +926,34 @@ fun OverviewScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = row.customerName,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = "${row.billCount} bill(s)" + if (row.phone.isNotBlank()) " • ${row.phone}" else "",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(
                                                 text = "Paid: ₹${String.format(Locale.US, "%.0f", row.totalPaid)}",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = IndianGreen,
-                                                fontWeight = FontWeight.Medium
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
                                                 text = if (row.totalDue > 0.01) "Due: ₹${String.format(Locale.US, "%.0f", row.totalDue)}" else "PAID",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 color = if (row.totalDue > 0.01) StatusRed else IndianGreen,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -1010,20 +1011,20 @@ fun OverviewScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 "${inv.partyName.ifBlank { "Customer" }} • ${inv.docNumber}",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 "Total ₹${String.format(Locale.US, "%.0f", inv.grandTotal)} • Paid ₹${String.format(Locale.US, "%.0f", inv.paidAmount)}",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Text(
                                             "Due ₹${String.format(Locale.US, "%.0f", inv.balanceDue)}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = StatusRed
                                         )
@@ -1037,19 +1038,19 @@ fun OverviewScreen(
                                     modifier = Modifier.fillMaxWidth().clickable { onOpenModule(AppModule.PAYMENTS) }
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             "${pay.customerName.ifBlank { pay.customerId }} (${pay.status})",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
                                             "₹${String.format(Locale.US, "%.0f", pay.amountInr)}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = StatusRed
                                         )
@@ -1087,13 +1088,13 @@ fun OverviewScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Stock Alerts (${stockAlerts.size})",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 Text(
                                     text = stockAlerts.firstOrNull()?.message.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1212,7 +1213,7 @@ fun OverviewScreen(
                                             )
                                             Text(
                                                 text = alert.message,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = TextBlack
                                             )
                                         }
@@ -1331,7 +1332,7 @@ fun OverviewScreen(
                                             )
                                             Text(
                                                 text = alert.message,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = TextBlack
                                             )
                                         }
@@ -1405,8 +1406,8 @@ fun OverviewScreen(
                                         } else {
                                             "${activeFieldStaff.size} live • Top ${"%.0f".format(Locale.US, maxLiveSpd)} km/h • +${"%.1f".format(Locale.US, totalLiveGpsKm)} km • $alertPolicyTag"
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (hasOverspeedStaff) StatusRed else OnNavyContainer.copy(alpha = 0.85f)
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (hasOverspeedStaff) StatusRed else OnNavyContainer.copy(alpha = 0.9f)
                                     )
                                 }
                             }
@@ -1674,7 +1675,7 @@ fun OverviewScreen(
                         )
                         Text(
                             text = "Submit a service ticket directly with WhatsApp Business, share Ticket QR, or scan your Router/Customer pass.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = OnIndianGreenContainer
                         )
                         Button(
@@ -1736,7 +1737,7 @@ fun OverviewScreen(
                         )
                         Text(
                             text = "Open the web ticket form or check your live ticket status via Mobile OTP & QR.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1820,7 +1821,7 @@ fun OverviewScreen(
                                 )
                                 Text(
                                     text = "${ticket.customerName.ifBlank { "Subscriber" }} • ${ticket.address.ifBlank { "Customer premises" }}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -1893,7 +1894,7 @@ fun OverviewScreen(
                                 )
                                 Text(
                                     text = "${ticket.customerName.ifBlank { "Customer" }} • ${ticket.locationLabel.ifBlank { "Field location" }}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
