@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import * as crypto from "crypto";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
@@ -10,7 +11,7 @@ export const metaAppSecret = defineSecret("META_APP_SECRET");
 export const metaWebhookVerifyToken = defineSecret("META_WEBHOOK_VERIFY_TOKEN");
 
 function getDb(): admin.firestore.Firestore {
-  return admin.firestore(DATABASE_ID);
+  return getFirestore(admin.app(), DATABASE_ID);
 }
 
 function getGraphVersion(cfgData?: Record<string, unknown>): string {

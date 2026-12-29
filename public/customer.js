@@ -1059,14 +1059,24 @@ function setDefaultPortalReachInputs(force = false) {
   if (timeEl && (force || !timeEl.value)) timeEl.value = def.time;
 }
 
-function setPortalSubmitError(msg = "") {
+function setPortalSubmitError(msg = "", whatsappUrl = "") {
   const box = $("portalSubmitErrorBox");
   if (!box) return;
   if (!msg) {
-    box.textContent = "";
+    box.replaceChildren();
     box.classList.add("hidden");
   } else {
-    box.textContent = msg;
+    box.replaceChildren(document.createTextNode(msg));
+    if (whatsappUrl) {
+      const wrap = el("div", "");
+      wrap.style.marginTop = "8px";
+      const waLink = el("a", "btn btn-green", "Send Ticket on WhatsApp (7300100108)");
+      waLink.href = whatsappUrl;
+      waLink.target = "_blank";
+      waLink.rel = "noopener noreferrer";
+      wrap.append(waLink);
+      box.append(wrap);
+    }
     box.classList.remove("hidden");
     box.scrollIntoView({ behavior: "smooth", block: "center" });
   }
@@ -1139,6 +1149,19 @@ async function handleSubmitTicket(ev) {
     return;
   }
   const attachedPhotoUrls = [];
+  const draftCharge = computeChargeEstimate(category, submitLat, submitLng, state.freeServiceChecked);
+  const draftWaText =
+    `HIGHWAY EYE NETWORK — NEW TICKET\n` +
+    `Priority: ${priority}\n` +
+    `Customer: ${custNameInput}${custMobileInput ? ` (${custMobileInput})` : ""}\n` +
+    `Category: ${category}\n` +
+    `Charges: ${draftCharge.chargeLabel}\n` +
+    `Distance: ${draftCharge.serviceAreaLabel}\n` +
+    `Address: ${address}\n` +
+    `Details: ${description}\n` +
+    `Tech Reaching: ${preferredAppointmentTime}\n` +
+    `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submitLat},${submitLng}`;
+  const draftWaUrl = `https://wa.me/917300100108?text=${encodeURIComponent(draftWaText)}`;
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
@@ -1150,7 +1173,7 @@ async function handleSubmitTicket(ev) {
     let createdDocId = "";
     if (gmailMode) {
       const user = auth.currentUser;
-      let emailLower = await getVerifiedTokenEmail(user, false);
+      const emailLower = await getVerifiedTokenEmail(user, false);
       const year = new Date().getFullYear();
       const randNum = String(Math.floor(10000 + Math.random() * 90000));
       ticketId = `HEN-${year}-${randNum}`;
@@ -1240,24 +1263,34 @@ async function handleSubmitTicket(ev) {
             throw retryErr;
           }
           // Fall back to the server Cloud Function (handles verified web Email/Google users when client rules reject)
-          const res = await submitTicketFn({
-            qt: "",
-            authMode: "web",
-            customerName: custNameInput.slice(0, 100),
-            customerMobile: custMobileInput.slice(0, 24),
-            serviceId,
-            category,
-            priority,
-            preferredAppointmentTime,
-            address,
-            description,
-            latitude: submitLat,
-            longitude: submitLng,
-            photoUrls: attachedPhotoUrls
-          });
-          ticketId = res.data?.ticketId || res.data?.ticketNumber || ticketId;
-          createdDocId = res.data?.ticketDocId || ticketId;
-          savedViaFunction = true;
+          try {
+            const res = await submitTicketFn({
+              qt: "",
+              authMode: "web",
+              customerName: custNameInput.slice(0, 100),
+              customerMobile: custMobileInput.slice(0, 24),
+              serviceId,
+              category,
+              priority,
+              preferredAppointmentTime,
+              address,
+              description,
+              latitude: submitLat,
+              longitude: submitLng,
+              photoUrls: attachedPhotoUrls
+            });
+            ticketId = res.data?.ticketId || res.data?.ticketNumber || ticketId;
+            createdDocId = res.data?.ticketDocId || ticketId;
+            savedViaFunction = true;
+          } catch (fnErr) {
+            console.error("Cloud Function fallback ticket submit error:", fnErr);
+            const fallbackErr = new Error(
+              "Unable to save ticket right now: direct save was denied by live Firestore rules and the backup ticket service returned an error. Admin must deploy the updated rules & Cloud Functions."
+            );
+            fallbackErr.code = String(fnErr?.code || "functions/internal");
+            fallbackErr.isServerDeployError = true;
+            throw fallbackErr;
+          }
         }
       }
 
@@ -1387,12 +1420,27 @@ async function handleSubmitTicket(ev) {
     loadCustomerTickets();
   } catch (err) {
     console.error("Customer ticket submit error:", err);
-    const code = String(err?.code || "");
+    const code = String(err?.code || "").toLowerCase();
+    const rawMsg = String(err?.message || "").trim();
     const isPermDenied = code === "permission-denied" || code === "functions/permission-denied";
-    const msg = isPermDenied
-      ? "Permission denied saving your ticket. The live Firestore security rules or ticket service need to be updated and deployed by Admin. You can also send your ticket via WhatsApp (7300100108)."
-      : (err?.message || "Failed to submit ticket. Please try again.");
-    setPortalSubmitError(msg);
+    const isInternalOrMissing =
+      err?.isServerDeployError ||
+      code === "internal" ||
+      code === "functions/internal" ||
+      code === "functions/not-found" ||
+      code === "functions/unavailable" ||
+      rawMsg.toLowerCase() === "internal";
+    let msg;
+    if (isPermDenied) {
+      msg = "Permission denied saving your ticket. Admin needs to deploy the updated Firestore rules and ticket service. Meanwhile, tap below to send your ticket directly on WhatsApp.";
+    } else if (isInternalOrMissing) {
+      msg = err?.isServerDeployError
+        ? rawMsg
+        : "Server error while saving your ticket. The live ticket Cloud Function needs to be redeployed by Admin. Meanwhile, tap below to send your ticket directly on WhatsApp.";
+    } else {
+      msg = rawMsg || "Failed to submit ticket. Please try again.";
+    }
+    setPortalSubmitError(msg, (isPermDenied || isInternalOrMissing) ? draftWaUrl : "");
     showBanner(msg, true);
   } finally {
     if (btn) {

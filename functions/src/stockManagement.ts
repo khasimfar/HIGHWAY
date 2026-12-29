@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -17,7 +18,7 @@ import {
 } from "./stockCore";
 
 function getDb() {
-  return admin.firestore(DATABASE_ID);
+  return getFirestore(admin.app(), DATABASE_ID);
 }
 
 async function resolveUserRole(db: FirebaseFirestore.Firestore, uid: string, email?: string) {

@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -12,7 +13,7 @@ const voiceProviderApiKey = defineSecret("VOICE_PROVIDER_API_KEY");
 const voiceProviderEndpoint = defineSecret("VOICE_PROVIDER_ENDPOINT");
 
 function getDb() {
-  return admin.firestore(DATABASE_ID);
+  return getFirestore(admin.app(), DATABASE_ID);
 }
 
 export { onRailwireSyncQueueWrite, railwireWebhookReceiver } from "./railwireSync";

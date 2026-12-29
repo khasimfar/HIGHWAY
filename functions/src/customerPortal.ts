@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import { HttpsError, onCall, CallableRequest } from "firebase-functions/v2/https";
 import { DATABASE_ID } from "./railwireSync";
@@ -27,7 +28,7 @@ import {
 const ADMIN_BOOTSTRAP_EMAIL = "admin@anamnetworks.com";
 
 function getDb(): admin.firestore.Firestore {
-  return admin.firestore(DATABASE_ID);
+  return getFirestore(admin.app(), DATABASE_ID);
 }
 
 function assertOptionalAppCheck(request: CallableRequest<unknown>): void {
@@ -660,9 +661,10 @@ export const claimCustomerQrSession = onCall(
 export const submitCustomerPortalTicket = onCall(
   { cors: true },
   async (request) => {
-    assertOptionalAppCheck(request);
-    const db = getDb();
-    await consumeRateLimit(db, getClientBucketSuffix(request, "submit_ticket"), 12);
+    try {
+      assertOptionalAppCheck(request);
+      const db = getDb();
+      await consumeRateLimit(db, getClientBucketSuffix(request, "submit_ticket"), 12);
 
     const payload = (request.data || {}) as Record<string, unknown>;
     const cleanQrToken = String(payload.qt || "").trim();
@@ -875,6 +877,16 @@ export const submitCustomerPortalTicket = onCall(
       status: "OPEN",
       createdAtMs: nowMs,
     };
+    } catch (err) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      logger.error("submitCustomerPortalTicket unexpected error", err);
+      throw new HttpsError(
+        "internal",
+        "Unable to save your ticket on the server right now. Please try again or contact support on WhatsApp (7300100108)."
+      );
+    }
   }
 );
 
