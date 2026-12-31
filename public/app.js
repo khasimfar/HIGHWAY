@@ -12,6 +12,7 @@ import {
   doc,
   addDoc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   query,
@@ -1720,7 +1721,38 @@ function bindEvents() {
 
       const activeProfile = state.profile;
       const uid = auth.currentUser?.uid || activeProfile.userId;
+      const roleUpper = String(activeProfile.role || "CUSTOMER").toUpperCase();
       const verifiedEmail = await readVerifiedTokenEmail(false);
+      const closedStatuses = new Set(["CLOSED", "COMPLETED", "RESOLVED"]);
+      const inputPhoneDigits = customerPhoneInput.replace(/\D/g, "").slice(-10);
+
+      let existingOpen = null;
+      if (roleUpper === "CUSTOMER") {
+        const queries = [getDocs(query(collection(db, "service_tickets"), where("customerUid", "==", uid)))];
+        if (verifiedEmail) {
+          queries.push(getDocs(query(collection(db, "service_tickets"), where("customerEmail", "==", verifiedEmail))));
+        }
+        const results = await Promise.allSettled(queries);
+        const seen = new Map();
+        for (const r of results) {
+          if (r.status === "fulfilled") {
+            r.value.forEach((d) => seen.set(d.id, { id: d.id, ...d.data() }));
+          }
+        }
+        existingOpen = [...seen.values()].find((t) => !closedStatuses.has(String(t.status || "OPEN").trim().toUpperCase())) || null;
+      } else if (inputPhoneDigits.length === 10) {
+        existingOpen = (state.tickets || []).find((t) => {
+          if (closedStatuses.has(String(t.status || "OPEN").trim().toUpperCase())) return false;
+          const tDigits = String(t.customerMobile || "").replace(/\D/g, "").slice(-10);
+          return tDigits === inputPhoneDigits;
+        }) || null;
+      }
+      if (existingOpen) {
+        const openNo = String(existingOpen.ticketNumber || existingOpen.id || "");
+        const openSt = String(existingOpen.status || "OPEN");
+        throw new Error(`One ID can raise only 1 open ticket at a time. Ticket ${openNo} (${openSt}) is still open. Please close the old ticket before raising a new one.`);
+      }
+
       const uploadedPhotoUrls = [];
 
       const lat = Number(state.ticketGps.lat);

@@ -1944,10 +1944,47 @@ class HighwayEyeRepository(
             require(photoUri1.isNotBlank() && photoUri2.isNotBlank()) {
                 "Capture 2 live CameraX photos before raising a service ticket (gallery disabled)."
             }
+            val resolvedCustomerId = customerId.ifBlank { uid }.take(128)
+            val closedTicketStatuses = setOf("COMPLETED", "CLOSED", "RESOLVED")
+            val existingOpenTickets = runCatching {
+                val snap = if (resolvedCustomerId == uid) {
+                    db.collection("tickets")
+                        .whereEqualTo("customerId", uid)
+                        .get()
+                        .await()
+                } else {
+                    db.collection("tickets")
+                        .whereEqualTo("customerId", resolvedCustomerId)
+                        .get()
+                        .await()
+                }
+                snap.documents
+            }.getOrElse { ex ->
+                if (ex is CancellationException) throw ex
+                // Fall back to creator-scoped query for Staff users restricted by list rules
+                db.collection("tickets")
+                    .whereEqualTo("createdBy", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .filter { it.getString("customerId").orEmpty() == resolvedCustomerId }
+            }
+            val openMatch = existingOpenTickets.firstOrNull { d ->
+                d.getString("status").orEmpty().trim().uppercase(Locale.US) !in closedTicketStatuses
+            }
+            if (openMatch != null) {
+                val openTitle = openMatch.getString("title").orEmpty().ifBlank { openMatch.id }
+                val openStatus = openMatch.getString("status").orEmpty().ifBlank { "PENDING" }
+                return Result.failure(
+                    IllegalStateException(
+                        "One ID can have only one open ticket at a time. Ticket \"$openTitle\" ($openStatus) is still open. Please close the old ticket first."
+                    )
+                )
+            }
             val docRef = db.collection("tickets").document()
             docPath = docRef.path
             val payload = mapOf(
-                "customerId" to customerId.ifBlank { uid }.take(128),
+                "customerId" to resolvedCustomerId,
                 "customerName" to customerName.trim().ifBlank { "Customer" }.take(100),
                 "employeeId" to employeeId.trim().take(128),
                 "assigneeName" to assigneeName.trim().take(100),

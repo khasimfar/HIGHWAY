@@ -343,6 +343,26 @@ fun CustomerServiceDeskScreen(
         map
     }
 
+    val closedServiceStatuses = remember { setOf("CLOSED", "COMPLETED", "RESOLVED") }
+    val existingOpenTicketForForm = remember(serviceTickets, customerId, customerMobile, role, profile.userId, profile.employeeId) {
+        val cleanId = customerId.trim().uppercase(Locale.US)
+        val cleanMobileDigits = customerMobile.filter { it.isDigit() }.takeLast(10)
+        val ownEmpId = profile.employeeId.trim().uppercase(Locale.US)
+        val canMatchId = cleanId.isNotBlank() && !(
+            role != UserRole.CUSTOMER && (cleanId == ownEmpId || cleanId == "ONSITE-$ownEmpId")
+            )
+        serviceTickets.firstOrNull { t ->
+            if (t.status.trim().uppercase(Locale.US) in closedServiceStatuses) return@firstOrNull false
+            val matchesUid = role == UserRole.CUSTOMER && (
+                t.customerUid == profile.userId || t.createdBy == profile.userId
+                )
+            val matchesId = canMatchId && t.customerId.trim().equals(cleanId, ignoreCase = true)
+            val tMobileDigits = t.customerMobile.filter { it.isDigit() }.takeLast(10)
+            val matchesMobile = cleanMobileDigits.length == 10 && tMobileDigits == cleanMobileDigits
+            matchesUid || matchesId || matchesMobile
+        }
+    }
+
     var activeAiDialog by remember { mutableStateOf<Pair<CustomerServiceTicket, String>?>(null) }
     var startingTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
     var dailyWorkTicket by remember { mutableStateOf<CustomerServiceTicket?>(null) }
@@ -1184,6 +1204,33 @@ fun CustomerServiceDeskScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                        existingOpenTicketForForm?.let { openTkt ->
+                            Surface(
+                                color = StatusRed.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("open_ticket_limit_warning")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = StatusRed,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "1 ID can raise only 1 open ticket at a time. Ticket ${openTkt.ticketNumber} (${openTkt.status}) is still open — close it before raising a new ticket.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusRed,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = customerName,
                             onValueChange = { customerName = it },
@@ -1654,6 +1701,8 @@ fun CustomerServiceDeskScreen(
                         Button(
                             onClick = {
                                 when {
+                                    existingOpenTicketForForm != null ->
+                                        onFeedback("1 ID can raise only 1 open ticket. Close ${existingOpenTicketForForm.ticketNumber} (${existingOpenTicketForForm.status}) first.")
                                     address.trim().length < 2 ->
                                         onFeedback("Enter the service address (at least 2 characters).")
                                     description.trim().length < 3 ->
@@ -1796,7 +1845,7 @@ fun CustomerServiceDeskScreen(
                                     }
                                 }
                             },
-                            enabled = !isBusy,
+                            enabled = !isBusy && existingOpenTicketForForm == null,
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("submit_service_ticket_button")
                         ) {
                             Text(if (isBusy) "Generating Ticket..." else "Generate Ticket & Submit")

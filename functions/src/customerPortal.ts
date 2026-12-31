@@ -705,6 +705,43 @@ export const submitCustomerPortalTicket = onCall(
       throw new HttpsError("invalid-argument", "Live GPS location is mandatory to raise a ticket.");
     }
 
+    const candidateCustomerId = String(customer.customerId || customer.customerCode || customerDocId).trim().slice(0, 60);
+    const candidateMobile = String(normalizeIndianPhone(customer.mobile || customer.phone || "") || customer.mobile || customer.phone || "").trim();
+    const candidatePhoneList = buildPhoneLookupCandidates(candidateMobile);
+    const closedStatuses = new Set(["CLOSED", "COMPLETED", "RESOLVED"]);
+    const existingDocs = new Map<string, FirebaseFirestore.DocumentData>();
+
+    const byUidOpenSnap = await db.collection("service_tickets").where("customerUid", "==", authUid).limit(50).get();
+    for (const d of byUidOpenSnap.docs) existingDocs.set(d.id, d.data());
+
+    if (candidateCustomerId && candidateCustomerId !== authUid) {
+      const byCustIdOpenSnap = await db.collection("service_tickets").where("customerId", "==", candidateCustomerId).limit(50).get();
+      for (const d of byCustIdOpenSnap.docs) existingDocs.set(d.id, d.data());
+    }
+    if (verifiedEmail) {
+      const byEmailOpenSnap = await db.collection("service_tickets").where("customerEmail", "==", verifiedEmail).limit(50).get();
+      for (const d of byEmailOpenSnap.docs) existingDocs.set(d.id, d.data());
+    }
+    if (candidatePhoneList.length > 0) {
+      const byMobileOpenSnap = await db.collection("service_tickets").where("customerMobile", "in", candidatePhoneList).limit(50).get();
+      for (const d of byMobileOpenSnap.docs) {
+        const data = d.data();
+        if (phonesMatch(data.customerMobile || "", candidateMobile)) {
+          existingDocs.set(d.id, data);
+        }
+      }
+    }
+    for (const [docId, data] of existingDocs.entries()) {
+      const st = String(data.status || "OPEN").trim().toUpperCase();
+      if (!closedStatuses.has(st)) {
+        const existingNum = String(data.ticketNumber || docId);
+        throw new HttpsError(
+          "failed-precondition",
+          `One ID can raise only 1 open ticket at a time. Ticket ${existingNum} (${st}) is still open. Please wait until it is closed before raising a new ticket.`
+        );
+      }
+    }
+
     const sanitizedStorageUrls = sanitizeStoragePhotoUrls(payload.photoUrls);
     const sanitizedPhotos = sanitizedStorageUrls.length >= 2
       ? []

@@ -69,6 +69,37 @@ function isGmailSession() {
   return Boolean(user && user.email && !user.phoneNumber);
 }
 
+const CLOSED_TICKET_STATUSES = new Set(["CLOSED", "COMPLETED", "RESOLVED"]);
+
+function isTicketOpen(ticket) {
+  const s = String(ticket?.rawStatus || ticket?.status || "OPEN").trim().toUpperCase();
+  return !CLOSED_TICKET_STATUSES.has(s);
+}
+
+function findOpenTicketInList(tickets) {
+  return (Array.isArray(tickets) ? tickets : []).find((t) => isTicketOpen(t)) || null;
+}
+
+function syncOpenTicketLimitBanner() {
+  const banner = $("openTicketLimitBanner");
+  const submitBtn = $("submitPortalTicketBtn");
+  const openTkt = findOpenTicketInList(state.tickets);
+  if (banner) {
+    if (openTkt) {
+      const tid = String(openTkt.ticketId || openTkt.ticketNumber || openTkt.docId || "");
+      const st = String(openTkt.rawStatus || openTkt.status || "OPEN");
+      banner.textContent = `One ID can raise only 1 open ticket at a time. Your old ticket (${tid} • ${st}) is still open — please wait until it is closed before raising a new ticket.`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.textContent = "";
+      banner.classList.add("hidden");
+    }
+  }
+  if (submitBtn && submitBtn.textContent !== "Submitting...") {
+    submitBtn.disabled = Boolean(openTkt);
+  }
+}
+
 async function getVerifiedTokenEmail(user, forceRefresh = false) {
   if (!user) return "";
   try {
@@ -275,6 +306,7 @@ function showLoggedInDashboard(customer) {
 function showQrLoginScreen() {
   state.customer = null;
   state.tickets = [];
+  syncOpenTicketLimitBanner();
   $("customerPortalDashboard")?.classList.add("hidden");
   $("customerLogoutBtn")?.classList.add("hidden");
   $("qrAuthCard")?.classList.remove("hidden");
@@ -801,6 +833,7 @@ async function loadCustomerTickets() {
     }
 
     if (pill) pill.textContent = `${state.tickets.length} tickets`;
+    syncOpenTicketLimitBanner();
     renderMyTickets();
 
     if (state.highlightTicketId) {
@@ -1169,6 +1202,53 @@ async function handleSubmitTicket(ev) {
     btn.textContent = "Submitting...";
   }
   try {
+    // 1 ID can raise only 1 open ticket at a time — run a live check before creating
+    let existingOpen = findOpenTicketInList(state.tickets);
+    if (gmailMode) {
+      const user = auth.currentUser;
+      const verifiedEmail = await getVerifiedTokenEmail(user, false);
+      const checkQueries = [
+        getDocs(query(collection(db, "service_tickets"), where("customerUid", "==", user.uid)))
+      ];
+      if (verifiedEmail) {
+        checkQueries.push(
+          getDocs(query(collection(db, "service_tickets"), where("customerEmail", "==", verifiedEmail)))
+        );
+      }
+      const checkResults = await Promise.allSettled(checkQueries);
+      const liveDocs = new Map();
+      for (const r of checkResults) {
+        if (r.status === "fulfilled") {
+          r.value.forEach((d) => liveDocs.set(d.id, normalizeTicketDoc(d)));
+        }
+      }
+      if (liveDocs.size > 0) {
+        state.tickets = [...liveDocs.values()].sort(
+          (a, b) => (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs)
+        );
+        existingOpen = findOpenTicketInList(state.tickets);
+      }
+    } else {
+      try {
+        const latestRes = await getTicketsFn({ qt: state.qrToken || "" });
+        if (Array.isArray(latestRes.data?.tickets)) {
+          state.tickets = latestRes.data.tickets;
+          existingOpen = findOpenTicketInList(state.tickets);
+        }
+      } catch {
+        // Fall back to server-side guard inside submitCustomerPortalTicket
+      }
+    }
+    if (existingOpen) {
+      const openTid = String(existingOpen.ticketId || existingOpen.ticketNumber || existingOpen.docId || "");
+      const openStatus = String(existingOpen.rawStatus || existingOpen.status || "OPEN");
+      syncOpenTicketLimitBanner();
+      const limitMsg = `One ID can raise only 1 open ticket at a time. Ticket ${openTid} (${openStatus}) is still open. Please wait until it is closed before raising a new ticket.`;
+      setPortalSubmitError(limitMsg);
+      showBanner(limitMsg, true);
+      return;
+    }
+
     let ticketId = "";
     let createdDocId = "";
     if (gmailMode) {
@@ -1444,8 +1524,8 @@ async function handleSubmitTicket(ev) {
     showBanner(msg, true);
   } finally {
     if (btn) {
-      btn.disabled = false;
       btn.textContent = "Submit Ticket";
+      btn.disabled = Boolean(findOpenTicketInList(state.tickets));
     }
   }
 }

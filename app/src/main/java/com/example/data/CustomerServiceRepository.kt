@@ -230,6 +230,83 @@ class CustomerServiceRepository(
                 "Live GPS location is mandatory before submitting a customer ticket."
             }
 
+            val resolvedCustomerId = customerId.trim().take(60)
+            val resolvedMobileDigits = customerMobile.filter { it.isDigit() }.takeLast(10)
+            val ownStaffId = profile.employeeId.trim().uppercase(Locale.US)
+            val isCustomerOwnId = resolvedCustomerId.isNotBlank() && !(
+                profile.userRole != UserRole.CUSTOMER && (
+                    resolvedCustomerId.equals(ownStaffId, ignoreCase = true) ||
+                        resolvedCustomerId.equals("ONSITE-$ownStaffId", ignoreCase = true)
+                    )
+                )
+            val closedStatuses = setOf("CLOSED", "COMPLETED", "RESOLVED")
+            val candidateDocs = mutableListOf<DocumentSnapshot>()
+            when (profile.userRole) {
+                UserRole.CUSTOMER -> {
+                    candidateDocs += db.collection("service_tickets")
+                        .whereEqualTo("customerUid", uid)
+                        .get()
+                        .await()
+                        .documents
+                    if (isCustomerOwnId) {
+                        candidateDocs += db.collection("service_tickets")
+                            .whereEqualTo("customerId", resolvedCustomerId)
+                            .get()
+                            .await()
+                            .documents
+                    }
+                }
+                UserRole.ADMIN, UserRole.ACCOUNTS -> {
+                    if (isCustomerOwnId) {
+                        candidateDocs += db.collection("service_tickets")
+                            .whereEqualTo("customerId", resolvedCustomerId)
+                            .get()
+                            .await()
+                            .documents
+                    }
+                    if (resolvedMobileDigits.length == 10) {
+                        val mobileCandidates = listOf(
+                            customerMobile.trim(),
+                            resolvedMobileDigits,
+                            "+91$resolvedMobileDigits",
+                            "91$resolvedMobileDigits"
+                        ).distinct().take(10)
+                        candidateDocs += db.collection("service_tickets")
+                            .whereIn("customerMobile", mobileCandidates)
+                            .get()
+                            .await()
+                            .documents
+                    }
+                }
+                else -> {
+                    // Staff can safely query tickets they created without hitting cross-customer list denials.
+                    val staffCreated = db.collection("service_tickets")
+                        .whereEqualTo("createdBy", uid)
+                        .get()
+                        .await()
+                        .documents
+                    candidateDocs += staffCreated.filter { d ->
+                        val docId = d.getString("customerId").orEmpty().trim()
+                        val docMobile = d.getString("customerMobile").orEmpty().filter { it.isDigit() }.takeLast(10)
+                        (isCustomerOwnId && docId.equals(resolvedCustomerId, ignoreCase = true)) ||
+                            (resolvedMobileDigits.length == 10 && docMobile == resolvedMobileDigits)
+                    }
+                }
+            }
+            val openExisting = candidateDocs.distinctBy { it.id }.firstOrNull { doc ->
+                val statusUpper = doc.getString("status").orEmpty().trim().uppercase(Locale.US)
+                statusUpper !in closedStatuses
+            }
+            if (openExisting != null) {
+                val existingNum = openExisting.getString("ticketNumber").orEmpty().ifBlank { openExisting.id }
+                val existingStatus = openExisting.getString("status").orEmpty().ifBlank { "OPEN" }
+                return Result.failure(
+                    IllegalStateException(
+                        "One ID can have only one open ticket at a time. Ticket $existingNum ($existingStatus) is still open. Please close the old ticket before raising a new one."
+                    )
+                )
+            }
+
             val resolvedPriority = TicketPriority.normalize(priority).value
             val ticketNumber = allocateNextTicketNumber(uid)
             val docRef = db.collection("service_tickets").document()
