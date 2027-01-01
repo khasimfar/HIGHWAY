@@ -428,7 +428,7 @@ fun CustomerServiceDeskScreen(
             title = { Text("Send Ticket to Admin WhatsApp") },
             text = {
                 Text(
-                    "Ticket submitted and push notifications sent to all Admin & Staff. Tap below to send this ticket to Admin WhatsApp Business (7300100108).",
+                    "Ticket submitted and push notifications sent to all Admin & Staff. Tap below to send this ticket to Admin WhatsApp Business (7897898257).",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -437,7 +437,7 @@ fun CustomerServiceDeskScreen(
                     onClick = {
                         val waIntent = Intent(
                             Intent.ACTION_VIEW,
-                            Uri.parse("https://wa.me/917300100108?text=${Uri.encode(waBody)}")
+                            Uri.parse("https://wa.me/917897898257?text=${Uri.encode(waBody)}")
                         ).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
@@ -450,7 +450,7 @@ fun CustomerServiceDeskScreen(
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("send_ticket_admin_whatsapp_button")
                 ) {
-                    Text("Send to 7300100108")
+                    Text("Send to 7897898257")
                 }
             },
             dismissButton = {

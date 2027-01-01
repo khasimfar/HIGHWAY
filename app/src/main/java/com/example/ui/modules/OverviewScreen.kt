@@ -38,6 +38,7 @@ import com.example.data.DashboardMetrics
 import com.example.data.DomainAppLinkRouter
 import com.example.data.GstDocument
 import com.example.data.GstDocumentType
+import com.example.data.OnlineDevice
 import com.example.data.PaymentRecord
 import com.example.data.SHIFT_DURATION_MS
 import com.example.data.ServiceTicket
@@ -61,14 +62,14 @@ enum class AppModule(
     val tag: String
 ) {
     WHATSAPP_BUSINESS_TICKET("WhatsApp Business Ticket", "Raise & track service tickets via WhatsApp Business", Icons.Default.Forum, "module_whatsapp_business_ticket"),
-    SUPER_PHONE_API("Super Phone API", "Click-to-call API, auto ticket alerts & call logs", Icons.Default.PhoneInTalk, "module_super_phone_api"),
+    SUPER_PHONE_API("Super Phone & Call Logs", "Share staff call logs to Admin & click-to-call", Icons.Default.PhoneInTalk, "module_super_phone_api"),
     LOCAL_NETWORK("Local ISP Topology & NOC", "OLTs, ONUs, fiber map & outages", Icons.Default.Hub, "module_local_network"),
     REMINDERS("Daily Duty Reminders", "All 365 days: 8 AM alarm, 9 AM check-in, lunch & 9 PM home", Icons.Default.Alarm, "module_reminders"),
     SERVICE_DESK("Customer Service Desk", "HEN tickets, CameraX proof & AI calls", Icons.Default.SupportAgent, "module_service_desk"),
     AMC_SUPPORT_PORTAL("AMC Support Portal", "Monthly & Yearly AMC • 4 free visits/mo", Icons.Default.Security, "module_amc_support_portal"),
     MOU_PROFORMA("MOU Agreement PDF", "New customer agreement proforma & PDF", Icons.Default.Description, "module_mou_proforma"),
     AI_DASHBOARD("Ticket & AI Analytics", "Satisfaction KPIs, AI calls & filters", Icons.Default.Analytics, "module_ai_dashboard"),
-    SALARY_PAYROLL("Daily Salary & Payroll", "365 working days/yr, daily wages & payouts", Icons.Default.AccountBalance, "module_salary_payroll"),
+    SALARY_PAYROLL("Daily Salary & Payroll", "Auto salary calculator, advances & 365-day pay", Icons.Default.AccountBalance, "module_salary_payroll"),
     COMPANY_OFFICES("Company & Offices", "2-Office GPS geofences & audit log", Icons.Default.Domain, "module_company_offices"),
     EMPLOYEES("Employees & Auth", "Staff registration & access", Icons.Default.GroupAdd, "module_employees"),
     ATTENDANCE("Attendance", "365d working calendar, GPS & check-in", Icons.Default.FactCheck, "module_attendance"),
@@ -126,7 +127,8 @@ fun OverviewScreen(
     onGenerateEstimation: () -> Unit = {},
     onGenerateInvoice: () -> Unit = {},
     gstDocuments: List<GstDocument> = emptyList(),
-    payments: List<PaymentRecord> = emptyList()
+    payments: List<PaymentRecord> = emptyList(),
+    onlineDevices: List<OnlineDevice> = emptyList()
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -422,8 +424,11 @@ fun OverviewScreen(
             }
         }
 
-        // Separate Temporary Employee Login Section on Dashboard
+        // Live Online Mobiles (APK Heartbeat) + Temporary Employee Login Section on Dashboard
         if (role == UserRole.ADMIN) {
+            item {
+                OnlineMobilesCard(onlineDevices = onlineDevices)
+            }
             item {
                 val tempEntries = remember(staffRegistry) { staffRegistry.filter { it.isTemporary } }
                 val activeTempCount = remember(tempEntries) { tempEntries.count { it.isTempAccessCurrentlyValid() } }

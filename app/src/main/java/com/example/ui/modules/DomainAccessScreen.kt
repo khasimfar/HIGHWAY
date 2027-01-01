@@ -382,7 +382,7 @@ fun DomainAccessScreen(
                                 IconButton(
                                     onClick = {
                                         val msg = "HIGHWAY EYE NETWORK — ${shortcut.title}\nOpen Link: ${shortcut.url}"
-                                        launchWhatsAppUrl(context, buildWhatsAppShareUrl("917300100108", msg), onFeedback)
+                                        launchWhatsAppUrl(context, buildWhatsAppShareUrl("917897898257", msg), onFeedback)
                                     },
                                     modifier = Modifier
                                         .size(48.dp)

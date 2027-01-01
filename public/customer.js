@@ -29,6 +29,7 @@ import {
   renderChargeBanner,
   createChargeTicketBadge
 } from "./chargePolicy.js";
+import { startWebPresence, stopWebPresence } from "./web-presence.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
@@ -293,6 +294,14 @@ function renderCustomerProfile() {
 
 function showLoggedInDashboard(customer) {
   state.customer = customer;
+  if (auth.currentUser) {
+    startWebPresence(db, auth.currentUser, {
+      userName: customer?.name || auth.currentUser.displayName || auth.currentUser.email || "Customer",
+      userRole: "CUSTOMER",
+      customerId: customer?.customerId || "WEB-CUST",
+      portalLabel: "Web • Customer Portal"
+    });
+  }
   $("qrAuthCard")?.classList.add("hidden");
   $("customerPortalDashboard")?.classList.remove("hidden");
   $("customerLogoutBtn")?.classList.remove("hidden");
@@ -901,7 +910,7 @@ function buildCustomerTicketCard(t) {
     `Category: ${t.category}\n` +
     `Check Status: ${waStatusUrl}`;
   const waBtn = el("a", "btn btn-green", "WhatsApp");
-  waBtn.href = `https://wa.me/917300100108?text=${encodeURIComponent(waSummary)}`;
+  waBtn.href = `https://wa.me/917897898257?text=${encodeURIComponent(waSummary)}`;
   waBtn.target = "_blank";
   waBtn.rel = "noopener noreferrer";
   right.append(waBtn);
@@ -1103,7 +1112,7 @@ function setPortalSubmitError(msg = "", whatsappUrl = "") {
     if (whatsappUrl) {
       const wrap = el("div", "");
       wrap.style.marginTop = "8px";
-      const waLink = el("a", "btn btn-green", "Send Ticket on WhatsApp (7300100108)");
+      const waLink = el("a", "btn btn-green", "Send Ticket on WhatsApp (7897898257)");
       waLink.href = whatsappUrl;
       waLink.target = "_blank";
       waLink.rel = "noopener noreferrer";
@@ -1194,7 +1203,7 @@ async function handleSubmitTicket(ev) {
     `Details: ${description}\n` +
     `Tech Reaching: ${preferredAppointmentTime}\n` +
     `GPS Map: https://www.google.com/maps/dir/?api=1&destination=${submitLat},${submitLng}`;
-  const draftWaUrl = `https://wa.me/917300100108?text=${encodeURIComponent(draftWaText)}`;
+  const draftWaUrl = `https://wa.me/917897898257?text=${encodeURIComponent(draftWaText)}`;
 
   const btn = $("submitPortalTicketBtn");
   if (btn) {
@@ -1491,7 +1500,7 @@ async function handleSubmitTicket(ev) {
         `Details: ${description}\n` +
         `Tech Reaching: ${preferredAppointmentTime}\n` +
         gpsLine;
-      adminWaEl.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
+      adminWaEl.href = `https://wa.me/917897898257?text=${encodeURIComponent(waText)}`;
     }
     const successCard = $("ticketSuccessCard");
     successCard?.classList.remove("hidden");
@@ -1531,6 +1540,7 @@ async function handleSubmitTicket(ev) {
 }
 
 async function handleLogout() {
+  await stopWebPresence();
   await signOut(auth);
   state.confirmationResult = null;
   if ($("otpCodeInput")) $("otpCodeInput").value = "";
@@ -1608,6 +1618,7 @@ async function boot() {
 
   onAuthStateChanged(auth, async (user) => {
     if (!user) {
+      await stopWebPresence();
       showQrLoginScreen();
       return;
     }

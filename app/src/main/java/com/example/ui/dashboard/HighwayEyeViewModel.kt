@@ -389,6 +389,29 @@ class HighwayEyeViewModel(
             repository.toggleUserActive(uid, active)
         }
 
+    fun assignEmployeeRole(user: UserProfile, targetRoleKey: String, tempDurationHours: Int = 8) {
+        val label = when (targetRoleKey.uppercase()) {
+            "ACCOUNTS" -> "Accounts"
+            "TEMP_STAFF" -> "Temporary Staff (${tempDurationHours}h)"
+            else -> "Staff"
+        }
+        runMutation("${user.name} assigned to $label role.") {
+            repository.assignEmployeeRole(
+                targetUid = user.userId,
+                targetEmail = user.email,
+                targetRoleKey = targetRoleKey,
+                tempDurationHours = tempDurationHours
+            )
+        }
+    }
+
+    fun updateAttendanceTravelMode(attendanceId: String, travelMode: String) {
+        val mode = com.example.data.TravelMode.fromRaw(travelMode)
+        runMutation("Travel mode set to ${mode.label} (${mode.limitLabel}).") {
+            repository.updateAttendanceTravelMode(attendanceId, mode.value)
+        }
+    }
+
     fun removeStaffInvite(email: String, claimedUid: String = "") =
         runMutation("Employee removed from Staff Registry.") {
             repository.removeStaffInvite(email, claimedUid)
@@ -411,6 +434,7 @@ class HighwayEyeViewModel(
         mockLocationFlagged: Boolean = false,
         startOdometerKm: Long = 0L,
         gpsVerified: Boolean = false,
+        travelMode: String = "BIKE",
         onSuccess: () -> Unit = {}
     ) {
         val profile = userProfile.value ?: return
@@ -437,7 +461,8 @@ class HighwayEyeViewModel(
                 geofenceStatus = geofenceStatus,
                 mockLocationFlagged = mockLocationFlagged,
                 startOdometerKm = startOdometerKm,
-                gpsVerified = gpsVerified
+                gpsVerified = gpsVerified,
+                travelMode = travelMode
             ).onSuccess {
                 _actionFeedback.value = successMsg
                 onSuccess()

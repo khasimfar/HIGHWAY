@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.StaffCallLog
 import com.example.data.SuperPhoneCallJob
 import com.example.data.SuperPhoneConfig
 import com.example.data.TicketScheduling
@@ -59,6 +60,18 @@ fun SuperPhoneApiScreen(
         sessionApiToken: String
     ) -> Unit,
     onFeedback: (String) -> Unit,
+    sharedStaffCallLogs: List<StaffCallLog> = emptyList(),
+    adminWhatsAppPhone: String = "917897898257",
+    onShareStaffCallLog: (
+        customerName: String,
+        customerPhone: String,
+        direction: String,
+        durationSeconds: Int,
+        ticketNumber: String,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onMarkStaffCallLogReviewed: (logId: String, reviewed: Boolean) -> Unit = { _, _ -> },
+    onDeleteStaffCallLog: (logId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -119,6 +132,19 @@ fun SuperPhoneApiScreen(
                     StatusBadge(text = if (config.enabled) "ACTIVE" else "OFF")
                 }
             }
+        }
+
+        item {
+            StaffCallLogShareCard(
+                profile = profile,
+                sharedLogs = sharedStaffCallLogs,
+                adminWhatsAppPhone = adminWhatsAppPhone,
+                isBusy = isBusy,
+                onShareCallLog = onShareStaffCallLog,
+                onMarkReviewed = onMarkStaffCallLogReviewed,
+                onDeleteLog = onDeleteStaffCallLog,
+                onFeedback = onFeedback
+            )
         }
 
         if (isAdmin) {

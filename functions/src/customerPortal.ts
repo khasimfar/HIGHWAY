@@ -921,7 +921,7 @@ export const submitCustomerPortalTicket = onCall(
       logger.error("submitCustomerPortalTicket unexpected error", err);
       throw new HttpsError(
         "internal",
-        "Unable to save your ticket on the server right now. Please try again or contact support on WhatsApp (7300100108)."
+        "Unable to save your ticket on the server right now. Please try again or contact support on WhatsApp (7897898257)."
       );
     }
   }

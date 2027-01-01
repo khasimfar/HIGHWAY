@@ -1304,7 +1304,7 @@ fun AmcSupportPortalScreen(
                         onFeedback("WhatsApp summary for ${ticket.id} copied!")
                     },
                     onSendWhatsApp = {
-                        val targetPhone = ticket.contactNumber.ifBlank { "917300100108" }
+                        val targetPhone = ticket.contactNumber.ifBlank { "917897898257" }
                         launchWhatsAppUrl(
                             context,
                             buildWhatsAppShareUrl(targetPhone, buildAmcWhatsAppSummary(ticket)),

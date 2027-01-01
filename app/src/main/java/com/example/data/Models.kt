@@ -24,6 +24,26 @@ enum class UserRole(val label: String) {
     }
 }
 
+enum class TravelMode(
+    val value: String,
+    val label: String,
+    val speedLimitKmh: Int?
+) {
+    BIKE("BIKE", "Bike", 60),
+    CAR("CAR", "Car", 80),
+    BUS("BUS", "Bus", null),
+    TRAIN("TRAIN", "Train", null);
+
+    val hasSpeedLimit: Boolean get() = speedLimitKmh != null
+    val limitLabel: String
+        get() = if (speedLimitKmh != null) "Max $speedLimitKmh km/h" else "No Speed Limit"
+
+    companion object {
+        fun fromRaw(raw: String?): TravelMode =
+            entries.firstOrNull { it.value.equals(raw?.trim(), ignoreCase = true) } ?: BIKE
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -108,6 +128,7 @@ data class AttendanceRecord(
     val approvedBy: String = "",
     val approvedAtMs: Long = 0L,
     val markedByUid: String = "",
+    val travelMode: String = "BIKE",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

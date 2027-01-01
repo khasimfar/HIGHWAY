@@ -823,6 +823,94 @@ class HighwayEyeRepository(
         }
     }
 
+    suspend fun assignEmployeeRole(
+        targetUid: String,
+        targetEmail: String,
+        targetRoleKey: String, // STAFF | TEMP_STAFF | ACCOUNTS
+        tempDurationHours: Int = 8
+    ): Result<Unit> {
+        val cleanEmail = targetEmail.trim().lowercase(Locale.US)
+        val docPath = "users/$targetUid"
+        return try {
+            requireUserId()
+            require(targetUid.isNotBlank()) { "Employee UID is required." }
+            val normalizedKey = targetRoleKey.trim().uppercase(Locale.US)
+            val newRole = if (normalizedKey == "ACCOUNTS") "ACCOUNTS" else "STAFF"
+            val isTemp = normalizedKey == "TEMP_STAFF"
+            val safeHours = tempDurationHours.coerceIn(1, 72)
+            val expiresAtMs = if (isTemp) System.currentTimeMillis() + safeHours * 3_600_000L else 0L
+            val sessionLabel = if (isTemp) "${safeHours}h Temp Login" else ""
+
+            db.collection("users").document(targetUid).update(
+                mapOf(
+                    "role" to newRole,
+                    "active" to true,
+                    "isTemporary" to isTemp,
+                    "tempAccessEnabled" to isTemp,
+                    "tempSessionActive" to isTemp,
+                    "tempExpiresAtMs" to expiresAtMs,
+                    "tempSessionLabel" to sessionLabel,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (cleanEmail.isNotBlank()) {
+                val regRef = db.collection("staff_registry").document(cleanEmail)
+                val regSnap = runCatching { regRef.get().await() }.getOrNull()
+                if (regSnap != null && regSnap.exists()) {
+                    val currentDept = regSnap.getString("department").orEmpty()
+                    val newDept = when {
+                        newRole == "ACCOUNTS" -> "Accounts"
+                        currentDept.equals("Accounts", ignoreCase = true) -> "Field Staff"
+                        currentDept.isBlank() -> "Field Staff"
+                        else -> currentDept
+                    }
+                    runCatching {
+                        regRef.update(
+                            mapOf(
+                                "department" to newDept.take(60),
+                                "active" to true,
+                                "isTemporary" to isTemp,
+                                "tempAccessEnabled" to isTemp,
+                                "tempSessionActive" to isTemp,
+                                "tempExpiresAtMs" to expiresAtMs,
+                                "tempSessionLabel" to sessionLabel,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAttendanceTravelMode(attendanceId: String, travelMode: String): Result<Unit> {
+        val docPath = "attendance/$attendanceId"
+        return try {
+            requireUserId()
+            require(attendanceId.isNotBlank()) { "Attendance shift ID is required." }
+            val mode = TravelMode.fromRaw(travelMode)
+            db.collection("attendance").document(attendanceId).update(
+                mapOf(
+                    "travelMode" to mode.value,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun setTemporaryStaffLoginState(
         email: String,
         claimedUid: String,
@@ -1019,7 +1107,8 @@ class HighwayEyeRepository(
         geofenceStatus: String = "VERIFIED",
         mockLocationFlagged: Boolean = false,
         startOdometerKm: Long = 0L,
-        gpsVerified: Boolean = false
+        gpsVerified: Boolean = false,
+        travelMode: String = "BIKE"
     ): Result<Unit> {
         var docPath = "attendance"
         return try {
@@ -1156,6 +1245,7 @@ class HighwayEyeRepository(
                 "approvedBy" to finalApprovedBy,
                 "approvedAtMs" to finalApprovedAtMs,
                 "markedByUid" to uid,
+                "travelMode" to TravelMode.fromRaw(travelMode).value,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

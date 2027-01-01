@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.*
 import com.example.ui.theme.*
@@ -81,6 +83,7 @@ fun SalaryPayrollScreen(
 ) {
     val context = LocalContext.current
     val isAdmin = profile.userRole == UserRole.ADMIN
+    val canViewAllPayroll = isAdmin || profile.userRole == UserRole.ACCOUNTS
     val currentMonthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
     val todayKey = remember { StaffSalaryDefaults.currentTodayKey() }
     val currentHour = remember { StaffSalaryDefaults.currentHourOfDay() }
@@ -113,6 +116,7 @@ fun SalaryPayrollScreen(
     var dailyWageStr by remember(selectedStaff?.userId, autoSelectedDailyWage) {
         mutableStateOf(if (autoSelectedDailyWage > 0.0) "%.2f".format(Locale.US, autoSelectedDailyWage) else "")
     }
+    val inlineWageEdits = remember { mutableStateMapOf<String, String>() }
     var overtimeRateStr by remember(selectedSetting) { mutableStateOf((selectedSetting?.overtimeHourlyRate ?: 120.0).toInt().toString()) }
     var paidLeaveDaysStr by remember { mutableStateOf("0") }
     var holidayDaysStr by remember { mutableStateOf("0") }
@@ -168,10 +172,10 @@ fun SalaryPayrollScreen(
         StaffSalaryDefaults.round2(monthlyAutoRows.sumOf { it.earnedMonthlySalaryInr })
     }
     val totalMonthlyAdvances = remember(monthlyAutoRows) {
-        StaffSalaryDefaults.round2(monthlyAutoRows.sumOf { it.advancePaidInr })
+        StaffSalaryDefaults.round2(monthlyAutoRows.sumOf { it.effectiveAdvanceInr })
     }
     val totalMonthlyNet = remember(monthlyAutoRows) {
-        StaffSalaryDefaults.round2(monthlyAutoRows.sumOf { it.netPayableInr })
+        StaffSalaryDefaults.round2(monthlyAutoRows.sumOf { it.netAfterEffectiveAdvanceInr })
     }
 
     val selectedCalendarRow = remember(selectedStaff, monthlyAutoRows) {
@@ -342,7 +346,7 @@ fun SalaryPayrollScreen(
             }
         }
 
-        if (!isAdmin) {
+        if (!canViewAllPayroll) {
             item {
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = NavyBlue)) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -461,6 +465,31 @@ fun SalaryPayrollScreen(
                 }
             }
 
+            item {
+                AutoSalaryCalculatorCard(
+                    selectedMonth = selectedMonth,
+                    daysInMonth = monthWorkingDays,
+                    monthlyAutoRows = monthlyAutoRows,
+                    currencySymbol = currencySymbol,
+                    isAdmin = isAdmin,
+                    isBusy = isBusy,
+                    onApplyDefaultAdvance = { staff, amount, note ->
+                        onRecordAdvancePayment(staff, selectedMonth, amount, "DEFAULT-ADV", note, "APPROVED")
+                    },
+                    onSaveDailyWage = { staff, wage ->
+                        val existingSetting = salarySettings.firstOrNull { it.staffUid == staff.userId }
+                        onSaveSalarySetting(
+                            staff,
+                            wage,
+                            existingSetting?.halfDayFactor ?: 0.5,
+                            existingSetting?.overtimeHourlyRate ?: 120.0,
+                            existingSetting?.paidLeaveAllowance ?: 0
+                        )
+                    },
+                    onFeedback = onFeedback
+                )
+            }
+
             // Admin editable 365-day salary calendar (mark Present / Half Day / Absent on any day)
             item {
                 AdminSalaryCalendarCard(
@@ -471,7 +500,7 @@ fun SalaryPayrollScreen(
                     onSelectStaff = { selectedStaff = it },
                     monthlyRow = selectedCalendarRow,
                     currencySymbol = currencySymbol,
-                    isAdmin = true,
+                    isAdmin = isAdmin,
                     isBusy = isBusy,
                     onMarkDayStatus = onAdminMarkAttendanceForDate
                 )
@@ -481,7 +510,7 @@ fun SalaryPayrollScreen(
             item {
                 StaffAdvancePaymentsCard(
                     selectedMonth = selectedMonth,
-                    isAdmin = true,
+                    isAdmin = isAdmin,
                     staffMembers = staffMembers,
                     advanceRequests = monthAdvanceRequests,
                     currencySymbol = currencySymbol,
@@ -533,7 +562,7 @@ fun SalaryPayrollScreen(
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = "$currencySymbol${"%.2f".format(Locale.US, row.netPayableInr)}",
+                                    text = "$currencySymbol${"%.2f".format(Locale.US, row.netAfterEffectiveAdvanceInr)}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = IndianGreen
@@ -565,14 +594,69 @@ fun SalaryPayrollScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Earned: $currencySymbol${"%.2f".format(Locale.US, row.earnedMonthlySalaryInr)}" +
-                                if (row.advancePaidInr > 0.0) " • Advance: -$currencySymbol${"%.2f".format(Locale.US, row.advancePaidInr)}" else " • Advance: ${currencySymbol}0.00",
+                            text = buildString {
+                                append("Earned: $currencySymbol${"%.2f".format(Locale.US, row.earnedMonthlySalaryInr)}")
+                                if (row.effectiveAdvanceInr > 0.0) {
+                                    append(" • Advance: -$currencySymbol${"%.2f".format(Locale.US, row.effectiveAdvanceInr)}")
+                                    if (row.usingDefaultAdvance) append(" (Default)")
+                                } else {
+                                    append(" • Advance: ${currencySymbol}0.00")
+                                }
+                                if (row.remainingAdvanceBalanceInr > 0.0) {
+                                    append(" • Adv Left: $currencySymbol${"%.2f".format(Locale.US, row.remainingAdvanceBalanceInr)}")
+                                }
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (row.advancePaidInr > 0.0) StatusRed else NavyBlue
+                            color = if (row.effectiveAdvanceInr > 0.0) StatusRed else NavyBlue
                         )
                         val st = row.staffProfile
                         if (st != null) {
+                            if (isAdmin) {
+                                val inlineText = inlineWageEdits[st.userId]
+                                    ?: if (row.dailyRate365Inr > 0.0) "%.2f".format(Locale.US, row.dailyRate365Inr) else ""
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = inlineText,
+                                        onValueChange = { inlineWageEdits[st.userId] = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                        label = { Text("Daily Wage ($currencySymbol/day)") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("inline_daily_wage_input_${st.userId}")
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val wageVal = inlineText.toDoubleOrNull() ?: 0.0
+                                            if (wageVal in 50.0..50000.0) {
+                                                val existingSetting = salarySettings.firstOrNull { it.staffUid == st.userId }
+                                                onSaveSalarySetting(
+                                                    st,
+                                                    wageVal,
+                                                    existingSetting?.halfDayFactor ?: 0.5,
+                                                    existingSetting?.overtimeHourlyRate ?: 120.0,
+                                                    existingSetting?.paidLeaveAllowance ?: 0
+                                                )
+                                            } else {
+                                                onFeedback("Daily wage must be between ${currencySymbol}50 and ${currencySymbol}50,000.")
+                                            }
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("inline_save_daily_wage_btn_${st.userId}")
+                                    ) {
+                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save Wage")
+                                    }
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { selectedStaff = st },
@@ -592,7 +676,7 @@ fun SalaryPayrollScreen(
                                                 row.dailyRate365Inr,
                                                 0.0,
                                                 120.0,
-                                                row.advancePaidInr,
+                                                row.effectiveAdvanceInr,
                                                 0.0
                                             )
                                         } else {
@@ -638,9 +722,19 @@ fun SalaryPayrollScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     value = dailyWageStr,
-                                    onValueChange = { dailyWageStr = it },
+                                    onValueChange = { dailyWageStr = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
                                     label = { Text("Daily Wage ($currencySymbol)") },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    supportingText = {
+                                        val w = dailyWageStr.toDoubleOrNull() ?: 0.0
+                                        if (w in 50.0..50000.0) {
+                                            val eqMo = StaffSalaryDefaults.round2((w * StaffSalaryDefaults.WORKING_DAYS_PER_YEAR) / 12.0)
+                                            Text("Monthly eq: $currencySymbol${"%.0f".format(Locale.US, eqMo)}")
+                                        } else {
+                                            Text("Range: ${currencySymbol}50 – ${currencySymbol}50,000")
+                                        }
+                                    },
                                     modifier = Modifier.weight(1f).testTag("daily_wage_input")
                                 )
                                 OutlinedTextField(
@@ -664,7 +758,7 @@ fun SalaryPayrollScreen(
                             val st = selectedStaff
                             if (st != null) {
                                 val stRow = monthlyAutoRows.firstOrNull { it.staffProfile?.userId == st.userId }
-                                val stAdvance = stRow?.advancePaidInr ?: 0.0
+                                val stAdvance = stRow?.effectiveAdvanceInr ?: 0.0
                                 val stWorkingDays = stRow?.workedDays ?: 0.0
                                 val stHalf = stRow?.halfDays ?: 0
                                 val stAbsent = stRow?.absentDays ?: 0
@@ -674,19 +768,26 @@ fun SalaryPayrollScreen(
                                     color = IndianGreen
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = {
                                             val wage = dailyWageStr.toDoubleOrNull() ?: autoSelectedDailyWage
                                             val ot = overtimeRateStr.toDoubleOrNull() ?: 120.0
-                                            if (wage > 0.0) {
+                                            if (wage in 50.0..50000.0) {
                                                 onSaveSalarySetting(st, wage, 0.5, ot, 0)
                                             } else {
-                                                onFeedback("Enter a valid daily wage amount.")
+                                                onFeedback("Daily wage must be between ${currencySymbol}50 and ${currencySymbol}50,000.")
                                             }
                                         },
                                         enabled = !isBusy,
-                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                                    ) { Text("Save Daily Wage") }
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("save_daily_wage_button")
+                                    ) {
+                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save Daily Wage")
+                                    }
                                     Button(
                                         onClick = {
                                             val wage = dailyWageStr.toDoubleOrNull() ?: autoSelectedDailyWage

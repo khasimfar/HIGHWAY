@@ -35,6 +35,7 @@ import {
   renderChargeBanner,
   createChargeTicketBadge
 } from "./chargePolicy.js";
+import { startWebPresence, stopWebPresence } from "./web-presence.js";
 
 const DATABASE_ID = "ai-studio-android-highwaye-97ded8f8-df1a-467d-986f-d5589fba4ad3";
 const PRIMARY_ADMIN_EMAIL = "admin@anamnetworks.com";
@@ -1156,6 +1157,7 @@ function bindEvents() {
   $("gateSignInBtn")?.addEventListener("click", doSignIn);
   $("signOutBtn")?.addEventListener("click", async () => {
     clearSubscriptions();
+    await stopWebPresence();
     await signOut(auth);
   });
 
@@ -1900,8 +1902,8 @@ function bindEvents() {
           `Details: ${description}\n` +
           `Tech Reaching: ${preferredTime}\n` +
           `GPS Map: ${navUrl}`;
-        const adminWaLink = el("a", "btn btn-green", "Send to Admin WhatsApp (7300100108)");
-        adminWaLink.href = `https://wa.me/917300100108?text=${encodeURIComponent(waText)}`;
+        const adminWaLink = el("a", "btn btn-green", "Send to Admin WhatsApp (7897898257)");
+        adminWaLink.href = `https://wa.me/917897898257?text=${encodeURIComponent(waText)}`;
         adminWaLink.target = "_blank";
         adminWaLink.rel = "noopener noreferrer";
         adminWaLink.style.marginLeft = "8px";
@@ -1911,7 +1913,7 @@ function bindEvents() {
     } catch (err) {
       const code = String(err?.code || "");
       const errText = code === "permission-denied"
-        ? "Permission denied saving your ticket. Admin needs to deploy the updated Firestore rules, or send your ticket via WhatsApp (7300100108)."
+        ? "Permission denied saving your ticket. Admin needs to deploy the updated Firestore rules, or send your ticket via WhatsApp (7897898257)."
         : (err?.message || "Failed to raise ticket.");
       if (statusDiv) {
         statusDiv.classList.add("error");
@@ -1976,6 +1978,7 @@ async function init() {
     state.user = user;
     if (!user) {
       clearSubscriptions();
+      await stopWebPresence();
       state.profile = null;
       state.companyConfig = null;
       applyRoleNavigationVisibility(null);
@@ -1997,6 +2000,12 @@ async function init() {
       applyRoleNavigationVisibility(profile);
       renderTickets();
       subscribeLiveData(profile);
+      startWebPresence(db, user, {
+        userName: profile?.name || user.displayName || user.email || "Web User",
+        userRole: profile?.role || "CUSTOMER",
+        customerId: profile?.employeeId || "WEB",
+        portalLabel: "Web • Ticket Portal"
+      });
     } catch (err) {
       showBanner(err.message || "Profile load failed.");
     }

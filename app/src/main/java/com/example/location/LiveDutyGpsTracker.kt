@@ -29,6 +29,7 @@ import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AttendanceRecord
 import com.example.data.SpeedAlertPolicy
+import com.example.data.TravelMode
 import com.example.data.UserProfile
 import com.example.ui.theme.distanceMetersBetween
 import com.google.android.gms.location.LocationAvailability
@@ -190,7 +191,8 @@ class DutyOdometerProcessor(
     fun processLocation(
         location: Location,
         policy: SpeedAlertPolicy,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        travelMode: TravelMode = TravelMode.BIKE
     ): ProcessedLocationOutcome {
         if (LocationCompat.isMock(location)) {
             return ProcessedLocationOutcome(
@@ -244,8 +246,16 @@ class DutyOdometerProcessor(
         }
 
         val alertsEnabledForEmp = policy.isAlertEnabledFor(shiftUserId)
-        val stepResult: Pair<Int, Pair<String, Int>> = if (!alertsEnabledForEmp) {
-            0 to ("" to policy.step2AlertKmh)
+        val modeLimit = travelMode.speedLimitKmh
+        val stepResult: Pair<Int, Pair<String, Int>> = if (!alertsEnabledForEmp || modeLimit == null) {
+            0 to ("" to (modeLimit ?: 0))
+        } else if (travelMode == TravelMode.CAR) {
+            when {
+                policy.steppedAlertsEnabled && speedKmh > (modeLimit + 15) -> 3 to ("CAR CRITICAL" to (modeLimit + 15))
+                speedKmh > modeLimit -> 2 to ("CAR OVERSPEED" to modeLimit)
+                policy.steppedAlertsEnabled && speedKmh > (modeLimit - 10) -> 1 to ("CAR CAUTION" to (modeLimit - 10))
+                else -> 0 to ("" to modeLimit)
+            }
         } else if (policy.steppedAlertsEnabled) {
             when {
                 speedKmh > policy.step3CriticalKmh -> 3 to ("STEP 3 CRITICAL" to policy.step3CriticalKmh)
@@ -493,6 +503,7 @@ fun rememberLiveDutyGpsTelemetry(
 
     LaunchedEffect(
         activeShift?.id,
+        activeShift?.travelMode,
         hasPermission,
         gpsEnabledState,
         userRole,

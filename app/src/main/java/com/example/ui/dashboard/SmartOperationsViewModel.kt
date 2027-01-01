@@ -683,7 +683,7 @@ class SmartOperationsViewModel(
         halfDayFactor: Double,
         overtimeHourlyRate: Double,
         paidLeaveAllowance: Int
-    ) = runOp("Daily wage updated for ${staff.name}.") {
+    ) = runOp("Daily wage saved: ₹${"%.2f".format(java.util.Locale.US, dailyWageInr)}/day for ${staff.name}.") {
         enterpriseRepo.saveSalarySetting(staff, dailyWageInr, halfDayFactor, overtimeHourlyRate, paidLeaveAllowance)
     }
 

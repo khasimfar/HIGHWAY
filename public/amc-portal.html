@@ -97,7 +97,7 @@
           <a href="./index.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
             ← Main Portal
           </a>
-          <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0ALink%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-green-600/25 hover:bg-green-600/40 text-green-300 border border-green-500/40 transition">
+          <a href="https://wa.me/917897898257?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0ALink%3A%20https%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-green-600/25 hover:bg-green-600/40 text-green-300 border border-green-500/40 transition">
             WhatsApp Access
           </a>
           <span id="amc-user-pill" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -220,7 +220,7 @@
         <a href="./customer.html?view=raise" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
           Customer Portal (Gmail / OTP)
         </a>
-        <a href="https://wa.me/917300100108?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0Ahttps%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-green-600/25 hover:bg-green-600/40 text-green-200 border border-green-500/40 text-xs font-medium transition">
+        <a href="https://wa.me/917897898257?text=HIGHWAY%20EYE%20NETWORK%20%E2%80%94%20AMC%20Support%20Portal%0Ahttps%3A%2F%2Ftickets.anamnetworks.com%2Famc-portal.html" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-green-600/25 hover:bg-green-600/40 text-green-200 border border-green-500/40 text-xs font-medium transition">
           WhatsApp Support
         </a>
       </div>
@@ -570,6 +570,7 @@
       onSnapshot,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+    import { startWebPresence, stopWebPresence } from "./web-presence.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyB9pPg_QgXn2Qo0wJbjcfZ312mSbjrA-kw",
@@ -1337,7 +1338,7 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
       const t = tickets.find(x => x.id === id);
       if (!t) return;
       const digits = String(t.contactNumber || '').replace(/[^\d]/g, '');
-      const target = digits.length === 10 ? `91${digits}` : (digits.length >= 8 ? digits : '917300100108');
+      const target = digits.length === 10 ? `91${digits}` : (digits.length >= 8 ? digits : '917897898257');
       const url = `https://wa.me/${target}?text=${encodeURIComponent(buildWhatsAppMessage(t))}`;
       window.open(url, '_blank', 'noopener,noreferrer');
       showToast(`Opening WhatsApp for ${t.id}...`, 'info');
@@ -1577,6 +1578,7 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
             if (snap.exists()) {
               const info = snap.data();
               if (info.active === false) {
+                await stopWebPresence();
                 await signOut(auth);
                 amcAuthStatus.textContent = 'This AMC login has been deactivated by Admin.';
                 showToast('AMC login deactivated.', 'error');
@@ -1742,6 +1744,7 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
 
     amcLogoutBtn.addEventListener('click', async () => {
       try {
+        await stopWebPresence();
         await signOut(auth);
         showToast('Logged out safely.', 'info');
       } catch (err) {
@@ -1883,6 +1886,18 @@ _Thank you for choosing Highway Eye Network CCTV & Networking Maintenance Suppor
     // Init
     currentMonthLabel.textContent = new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' });
     onAuthStateChanged(auth, (user) => {
+      if (user) {
+        const isAdminAmc = String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL;
+        const loginLabel = String(user.email || '').split('@')[0].toUpperCase() || 'AMC';
+        startWebPresence(db, user, {
+          userName: user.displayName || loginLabel,
+          userRole: isAdminAmc ? 'ADMIN' : 'CUSTOMER',
+          customerId: isAdminAmc ? 'ADMIN-WEB' : loginLabel,
+          portalLabel: 'Web • AMC Portal'
+        });
+      } else {
+        stopWebPresence();
+      }
       applyAuthUi(user);
     });
   </script>

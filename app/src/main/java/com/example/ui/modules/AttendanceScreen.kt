@@ -108,6 +108,21 @@ fun AttendanceScreen(
     onAdminMarkAttendanceForDate: (UserProfile, String, String, String) -> Unit = { _, _, _, _ -> },
     onClearGpsDisabledLogs: (() -> Unit)? = null,
     onClearOverspeedLogs: ((List<AttendanceRecord>) -> Unit)? = null,
+    onCheckInWithMode: ((
+        lat: Double,
+        lng: Double,
+        address: String,
+        selfieNote: String,
+        locationType: String,
+        targetSiteId: String,
+        distanceMeters: Double,
+        geofenceStatus: String,
+        mockLocationFlagged: Boolean,
+        startOdometerKm: Long,
+        gpsVerified: Boolean,
+        travelMode: String
+    ) -> Unit)? = null,
+    onUpdateTravelMode: (attendanceId: String, travelMode: String) -> Unit = { _, _ -> },
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -131,6 +146,7 @@ fun AttendanceScreen(
     var mockFlagged by remember { mutableStateOf(false) }
     var selfieNote by remember { mutableStateOf("") }
     var startOdometerInput by remember { mutableStateOf("") }
+    var selectedTravelMode by remember { mutableStateOf(TravelMode.BIKE) }
     var showSelfieDialog by remember { mutableStateOf(false) }
     var showAutoCaptureDialog by remember { mutableStateOf(false) }
 
@@ -299,19 +315,37 @@ fun AttendanceScreen(
                 }
                 selfieNote = verificationNote
                 if (!mockFlagged) {
-                    onCheckIn(
-                        lat,
-                        lng,
-                        locationLabel.ifBlank { selectedType.label },
-                        verificationNote,
-                        selectedType.name,
-                        targetIdStr,
-                        distanceMeters,
-                        computedGeofenceStatus,
-                        mockFlagged,
-                        startOdometerInput.toLongOrNull() ?: 0L,
-                        gpsCaptured
-                    )
+                    val odoVal = startOdometerInput.toLongOrNull() ?: 0L
+                    if (onCheckInWithMode != null) {
+                        onCheckInWithMode(
+                            lat,
+                            lng,
+                            locationLabel.ifBlank { selectedType.label },
+                            verificationNote,
+                            selectedType.name,
+                            targetIdStr,
+                            distanceMeters,
+                            computedGeofenceStatus,
+                            mockFlagged,
+                            odoVal,
+                            gpsCaptured,
+                            selectedTravelMode.value
+                        )
+                    } else {
+                        onCheckIn(
+                            lat,
+                            lng,
+                            locationLabel.ifBlank { selectedType.label },
+                            verificationNote,
+                            selectedType.name,
+                            targetIdStr,
+                            distanceMeters,
+                            computedGeofenceStatus,
+                            mockFlagged,
+                            odoVal,
+                            gpsCaptured
+                        )
+                    }
                 } else {
                     onFeedback("Mock GPS detected — attendance blocked.")
                 }
@@ -539,7 +573,13 @@ fun AttendanceScreen(
                     speedAlertPolicy = speedAlertPolicy,
                     showBackgroundGuardToggle = true,
                     standaloneSpeedGuardEnabled = standaloneSpeedGuardEnabled,
-                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard
+                    onToggleStandaloneSpeedGuard = onToggleStandaloneSpeedGuard,
+                    onChangeTravelMode = { mode ->
+                        val shift = activeShift
+                        if (shift != null && shift.id.isNotBlank()) {
+                            onUpdateTravelMode(shift.id, mode)
+                        }
+                    }
                 )
             }
         }
@@ -735,10 +775,57 @@ fun AttendanceScreen(
                             )
                         }
 
+                        Text(
+                            text = "Travelling By? (Odometer Speed Limit)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyBlue
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TravelMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = selectedTravelMode == mode,
+                                    onClick = { selectedTravelMode = mode },
+                                    label = {
+                                        Text(
+                                            text = if (mode.speedLimitKmh != null) "${mode.label} (${mode.speedLimitKmh})" else "${mode.label} (No Limit)",
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("travel_mode_chip_${mode.value.lowercase(Locale.US)}")
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selectedTravelMode.hasSpeedLimit) SaffronContainer else IndianGreenContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = when (selectedTravelMode) {
+                                    TravelMode.BIKE -> "Bike selected — Speed limit: 60 km/h (overspeed alert above 60 km/h)"
+                                    TravelMode.CAR -> "Car selected — Speed limit: 80 km/h (overspeed alert above 80 km/h)"
+                                    TravelMode.BUS -> "Bus selected — No speed limit"
+                                    TravelMode.TRAIN -> "Train selected — No speed limit"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedTravelMode.hasSpeedLimit) OnSaffronContainer else OnIndianGreenContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
                         OutlinedTextField(
                             value = startOdometerInput,
                             onValueChange = { input -> startOdometerInput = input.filter { it.isDigit() }.take(7) },
-                            label = { Text("Bike Start Odometer (km, optional)") },
+                            label = { Text("${selectedTravelMode.label} Start Odometer (km, optional)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("attendance_start_odometer_input")
@@ -865,19 +952,37 @@ fun AttendanceScreen(
                                                     context = context,
                                                     onSuccess = { note ->
                                                         selfieNote = note
-                                                        onCheckIn(
-                                                            lat,
-                                                            lng,
-                                                            locationLabel.ifBlank { selectedType.label },
-                                                            note,
-                                                            selectedType.name,
-                                                            targetIdStr,
-                                                            distanceMeters,
-                                                            computedGeofenceStatus,
-                                                            mockFlagged,
-                                                            startOdometerInput.toLongOrNull() ?: 0L,
-                                                            gpsCaptured
-                                                        )
+                                                        val odoVal = startOdometerInput.toLongOrNull() ?: 0L
+                                                        if (onCheckInWithMode != null) {
+                                                            onCheckInWithMode(
+                                                                lat,
+                                                                lng,
+                                                                locationLabel.ifBlank { selectedType.label },
+                                                                note,
+                                                                selectedType.name,
+                                                                targetIdStr,
+                                                                distanceMeters,
+                                                                computedGeofenceStatus,
+                                                                mockFlagged,
+                                                                odoVal,
+                                                                gpsCaptured,
+                                                                selectedTravelMode.value
+                                                            )
+                                                        } else {
+                                                            onCheckIn(
+                                                                lat,
+                                                                lng,
+                                                                locationLabel.ifBlank { selectedType.label },
+                                                                note,
+                                                                selectedType.name,
+                                                                targetIdStr,
+                                                                distanceMeters,
+                                                                computedGeofenceStatus,
+                                                                mockFlagged,
+                                                                odoVal,
+                                                                gpsCaptured
+                                                            )
+                                                        }
                                                     },
                                                     onError = { err -> onFeedback(err) }
                                                 )
@@ -996,19 +1101,37 @@ fun AttendanceScreen(
                     } else {
                         Button(
                             onClick = {
-                                onCheckIn(
-                                    lat,
-                                    lng,
-                                    locationLabel.ifBlank { selectedType.label },
-                                    selfieNote.ifBlank { "Shift check-in verified" },
-                                    selectedType.name,
-                                    targetIdStr,
-                                    distanceMeters,
-                                    computedGeofenceStatus,
-                                    mockFlagged,
-                                    startOdometerInput.toLongOrNull() ?: 0L,
-                                    gpsCaptured
-                                )
+                                val odoVal = startOdometerInput.toLongOrNull() ?: 0L
+                                if (onCheckInWithMode != null) {
+                                    onCheckInWithMode(
+                                        lat,
+                                        lng,
+                                        locationLabel.ifBlank { selectedType.label },
+                                        selfieNote.ifBlank { "Shift check-in verified" },
+                                        selectedType.name,
+                                        targetIdStr,
+                                        distanceMeters,
+                                        computedGeofenceStatus,
+                                        mockFlagged,
+                                        odoVal,
+                                        gpsCaptured,
+                                        selectedTravelMode.value
+                                    )
+                                } else {
+                                    onCheckIn(
+                                        lat,
+                                        lng,
+                                        locationLabel.ifBlank { selectedType.label },
+                                        selfieNote.ifBlank { "Shift check-in verified" },
+                                        selectedType.name,
+                                        targetIdStr,
+                                        distanceMeters,
+                                        computedGeofenceStatus,
+                                        mockFlagged,
+                                        odoVal,
+                                        gpsCaptured
+                                    )
+                                }
                             },
                             enabled = !isSubmitting && !mockFlagged,
                             colors = ButtonDefaults.buttonColors(
@@ -1133,10 +1256,18 @@ fun AttendanceScreen(
                         )
                         if (item.startOdometerKm > 0L || item.gpsDistanceKm > 0.0 || item.maxSpeedKmh > 0.0 || item.lastSpeedKmh > 0.0) {
                             val totalOdo = item.startOdometerKm.toDouble() + item.gpsDistanceKm
+                            val mode = TravelMode.fromRaw(item.travelMode)
+                            val modeLimit = when (mode) {
+                                TravelMode.BIKE -> speedAlertPolicy.step2AlertKmh.toDouble()
+                                TravelMode.CAR -> (mode.speedLimitKmh ?: 80).toDouble()
+                                TravelMode.BUS, TravelMode.TRAIN -> null
+                            }
+                            val isOver = modeLimit != null && (item.maxSpeedKmh > modeLimit || item.lastSpeedKmh > modeLimit)
                             Text(
-                                text = "Odometer: ${"%.1f".format(Locale.US, totalOdo)} km (+${"%.2f".format(Locale.US, item.gpsDistanceKm)} km GPS • Start ${item.startOdometerKm}) • Live ${"%.0f".format(Locale.US, item.lastSpeedKmh)} / Max ${"%.1f".format(Locale.US, item.maxSpeedKmh)} km/h • Alerts: ${item.overspeedCount}",
+                                text = "Mode: ${mode.label} (${mode.limitLabel}) • Odometer: ${"%.1f".format(Locale.US, totalOdo)} km (+${"%.2f".format(Locale.US, item.gpsDistanceKm)} km GPS • Start ${item.startOdometerKm}) • Live ${"%.0f".format(Locale.US, item.lastSpeedKmh)} / Max ${"%.1f".format(Locale.US, item.maxSpeedKmh)} km/h" +
+                                    if (modeLimit != null) " • Alerts: ${item.overspeedCount}" else "",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (item.maxSpeedKmh > speedAlertPolicy.step2AlertKmh || item.lastSpeedKmh > speedAlertPolicy.step2AlertKmh) StatusRed else NavyBlue,
+                                color = if (isOver) StatusRed else NavyBlue,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }

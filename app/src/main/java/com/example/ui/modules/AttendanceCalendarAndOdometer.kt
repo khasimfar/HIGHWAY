@@ -145,6 +145,7 @@ fun ActiveGpsOdometerCard(
     showBackgroundGuardToggle: Boolean = false,
     standaloneSpeedGuardEnabled: Boolean = false,
     onToggleStandaloneSpeedGuard: (Boolean) -> Unit = {},
+    onChangeTravelMode: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val bgLocLauncher = rememberLauncherForActivityResult(
@@ -167,9 +168,15 @@ fun ActiveGpsOdometerCard(
         activeShift?.lastSpeedKmh ?: 0.0
     }
     val maxSpeed = maxOf(activeShift?.maxSpeedKmh ?: 0.0, liveTelemetry.maxSpeedKmh)
+    val activeTravelMode = TravelMode.fromRaw(activeShift?.travelMode)
     val policyEnabledForEmp = activeShift?.let { speedAlertPolicy.isAlertEnabledFor(it.userId) } ?: speedAlertPolicy.speedAlertsEnabled
-    val activeLimit = speedAlertPolicy.step2AlertKmh.toDouble()
-    val overspeedActive = policyEnabledForEmp && (currentSpeed > activeLimit || liveTelemetry.isOverspeed)
+    val modeLimitInt = when (activeTravelMode) {
+        TravelMode.BIKE -> speedAlertPolicy.step2AlertKmh
+        TravelMode.CAR -> activeTravelMode.speedLimitKmh ?: 80
+        TravelMode.BUS, TravelMode.TRAIN -> null
+    }
+    val activeLimit = modeLimitInt?.toDouble() ?: Double.MAX_VALUE
+    val overspeedActive = policyEnabledForEmp && modeLimitInt != null && (currentSpeed > activeLimit || liveTelemetry.isOverspeed)
     val overspeedAlerts = maxOf(activeShift?.overspeedCount ?: 0, liveTelemetry.overspeedAlertCount)
 
     val gpsDisabledAlert = (activeShift != null || standaloneActive) && !liveTelemetry.isGpsEnabled
@@ -277,9 +284,13 @@ fun ActiveGpsOdometerCard(
                 OdometerReadoutTile(
                     label = "Live Speed",
                     value = "${"%.1f".format(Locale.US, currentSpeed)} km/h",
-                    sub = if (!policyEnabledForEmp) "Alerts OFF"
-                    else if (speedAlertPolicy.steppedAlertsEnabled) "${speedAlertPolicy.step1WarningKmh}/${speedAlertPolicy.step2AlertKmh}/${speedAlertPolicy.step3CriticalKmh} km/h"
-                    else "Limit ${speedAlertPolicy.step2AlertKmh} km/h",
+                    sub = when {
+                        modeLimitInt == null -> "${activeTravelMode.label}: No Limit"
+                        !policyEnabledForEmp -> "Alerts OFF"
+                        activeTravelMode == TravelMode.CAR -> "Car Max $modeLimitInt km/h"
+                        speedAlertPolicy.steppedAlertsEnabled -> "Bike ${speedAlertPolicy.step1WarningKmh}/${speedAlertPolicy.step2AlertKmh}/${speedAlertPolicy.step3CriticalKmh} km/h"
+                        else -> "Limit $modeLimitInt km/h"
+                    },
                     highlightAlert = overspeedActive,
                     modifier = Modifier.weight(1f)
                 )
@@ -294,9 +305,42 @@ fun ActiveGpsOdometerCard(
                     label = "Odometer",
                     value = "${"%.1f".format(Locale.US, totalOdoKm)} km",
                     sub = "Max ${"%.0f".format(Locale.US, maxSpeed)} km/h",
-                    highlightAlert = maxSpeed > activeLimit && policyEnabledForEmp,
+                    highlightAlert = modeLimitInt != null && maxSpeed > activeLimit && policyEnabledForEmp,
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            if (activeShift != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Travel Mode: ${activeTravelMode.label} (${activeTravelMode.limitLabel})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (overspeedActive) StatusRed else Saffron
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TravelMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = activeTravelMode == mode,
+                                onClick = { onChangeTravelMode(mode.value) },
+                                label = {
+                                    Text(
+                                        text = if (mode.speedLimitKmh != null) "${mode.label} (${mode.speedLimitKmh})" else "${mode.label} (No Limit)",
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("active_travel_mode_chip_${mode.value.lowercase(Locale.US)}")
+                            )
+                        }
+                    }
+                }
             }
 
             if (activeShift != null) {

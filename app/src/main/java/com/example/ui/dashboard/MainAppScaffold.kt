@@ -25,6 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.*
@@ -406,8 +409,76 @@ fun MainAppScaffold(
         }
     }
 
+    // Live mobile APK presence heartbeat & real-time Admin online device count
+    val presenceDb = remember(context) {
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppInForeground by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner, profile?.userId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                    isAppInForeground = true
+                    profile?.let { activeProfile ->
+                        if (activeProfile.userId.isNotBlank()) {
+                            scope.launch {
+                                OnlineDevicePresenceTracker.sendHeartbeat(presenceDb, context, activeProfile, online = true)
+                            }
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isAppInForeground = false
+                    profile?.let { activeProfile ->
+                        if (activeProfile.userId.isNotBlank()) {
+                            scope.launch {
+                                OnlineDevicePresenceTracker.sendHeartbeat(presenceDb, context, activeProfile, online = false)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(profile?.userId, profile?.role, profile?.name, isAppInForeground) {
+        val activeProfile = profile ?: return@LaunchedEffect
+        if (activeProfile.userId.isBlank() || !isAppInForeground) return@LaunchedEffect
+        while (isAppInForeground) {
+            OnlineDevicePresenceTracker.sendHeartbeat(presenceDb, context, activeProfile, online = true)
+            kotlinx.coroutines.delay(ONLINE_DEVICE_HEARTBEAT_MS)
+        }
+    }
+
+    var onlineDevices by remember(currentSessionUid) { mutableStateOf<List<OnlineDevice>>(emptyList()) }
+    val isAdminActive = profile?.let { it.active && it.userRole == UserRole.ADMIN } == true
+    DisposableEffect(currentSessionUid, isAdminActive) {
+        if (currentSessionUid.isBlank() || !isAdminActive) {
+            onlineDevices = emptyList()
+            return@DisposableEffect onDispose { }
+        }
+        val reg = presenceDb.collection("online_devices").addSnapshotListener { snap, err ->
+            if (err != null || snap == null) return@addSnapshotListener
+            onlineDevices = snap.documents.mapNotNull { OnlineDevicePresenceTracker.fromDocument(it) }
+        }
+        onDispose { reg.remove() }
+    }
+
     val performSignOut: () -> Unit = {
-        signOutUser(credentialManager = credentialManager, scope = scope)
+        val activeProfile = profile
+        if (activeProfile != null && activeProfile.userId.isNotBlank()) {
+            scope.launch {
+                OnlineDevicePresenceTracker.sendHeartbeat(presenceDb, context, activeProfile, online = false)
+                signOutUser(credentialManager = credentialManager, scope = scope)
+            }
+        } else {
+            signOutUser(credentialManager = credentialManager, scope = scope)
+        }
     }
 
     when (val state = activationState) {
@@ -550,6 +621,7 @@ fun MainAppScaffold(
                         initialDeepLinkRoute = initialDeepLinkRoute,
                         openAmcTicketCount = openAmcTicketCount,
                         pendingAmcTicketCount = pendingAmcTicketCount,
+                        onlineDevices = onlineDevices,
                         onSignOut = performSignOut,
                         onLocalFeedback = { msg ->
                             scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -587,7 +659,8 @@ private fun AuthenticatedWorkspace(
     onLocalFeedback: (String) -> Unit,
     stockViewModel: StockViewModel? = null,
     openAmcTicketCount: Int = 0,
-    pendingAmcTicketCount: Int = 0
+    pendingAmcTicketCount: Int = 0,
+    onlineDevices: List<OnlineDevice> = emptyList()
 ) {
     val context = LocalContext.current
     val isCustomerOnly = isCustomerServiceDeskOnly(profile.userRole)
@@ -1002,7 +1075,9 @@ private fun AuthenticatedWorkspace(
                                     onSetTempLoginState = viewModel::setTemporaryStaffLoginState,
                                     onLogoutAllTempStaff = {
                                         viewModel.logoutAllTemporaryStaff(staffRegistry, users)
-                                    }
+                                    },
+                                    attendance = attendance,
+                                    onAssignEmployeeRole = viewModel::assignEmployeeRole
                                 )
                                 AppModule.ATTENDANCE -> AttendanceScreen(
                                     profile = profile,
@@ -1066,6 +1141,24 @@ private fun AuthenticatedWorkspace(
                                             viewModel.clearOverspeedShiftLogs(shifts)
                                         }
                                     } else null,
+                                    onCheckInWithMode = { lat, lng, addr, note, locType, siteId, dist, geoStatus, isMock, startOdo, gpsVerified, travelMode ->
+                                        viewModel.checkIn(
+                                            lat = lat,
+                                            lng = lng,
+                                            address = addr,
+                                            selfieNote = note,
+                                            locationType = locType,
+                                            targetSiteId = siteId,
+                                            distanceMeters = dist,
+                                            geofenceStatus = geoStatus,
+                                            mockLocationFlagged = isMock,
+                                            startOdometerKm = startOdo,
+                                            gpsVerified = gpsVerified,
+                                            travelMode = travelMode,
+                                            onSuccess = { smartViewModel.notifyCheckInLiveTracking() }
+                                        )
+                                    },
+                                    onUpdateTravelMode = viewModel::updateAttendanceTravelMode,
                                     onFeedback = onLocalFeedback
                                 )
                                 AppModule.TICKETS -> TicketsScreen(
@@ -1223,6 +1316,7 @@ private fun AuthenticatedWorkspace(
                                         },
                                         gstDocuments = liveGstDocs,
                                         payments = payments,
+                                        onlineDevices = onlineDevices,
                                         onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
                                             {
                                                 smartViewModel.clearAlertNotifications(

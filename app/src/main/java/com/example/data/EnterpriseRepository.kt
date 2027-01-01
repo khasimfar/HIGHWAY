@@ -318,20 +318,25 @@ class EnterpriseRepository(
             val uid = requireUid()
             require(staff.userId.isNotBlank()) { "Select a staff member." }
             require(dailyWageInr in 50.0..50000.0) { "Daily wage must be between ₹50 and ₹50,000." }
-            db.collection("salary_settings").document(staff.userId).set(
-                mapOf(
-                    "staffUid" to staff.userId,
-                    "staffName" to staff.name.take(100),
-                    "employeeId" to staff.employeeId.take(40),
-                    "dailyWageInr" to dailyWageInr,
-                    "halfDayFactor" to halfDayFactor.coerceIn(0.25, 0.75),
-                    "overtimeHourlyRate" to overtimeHourlyRate.coerceIn(0.0, 10000.0),
-                    "paidLeaveAllowance" to paidLeaveAllowance.coerceIn(0, 15),
-                    "updatedBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val docRef = db.collection("salary_settings").document(staff.userId)
+            val existing = docRef.get().await()
+            val payload = hashMapOf<String, Any>(
+                "staffUid" to staff.userId,
+                "staffName" to staff.name.ifBlank { staff.email }.ifBlank { "Staff" }.take(100),
+                "employeeId" to staff.employeeId.take(40),
+                "dailyWageInr" to dailyWageInr,
+                "halfDayFactor" to halfDayFactor.coerceIn(0.25, 0.75),
+                "overtimeHourlyRate" to overtimeHourlyRate.coerceIn(0.0, 10000.0),
+                "paidLeaveAllowance" to paidLeaveAllowance.coerceIn(0, 15),
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                docRef.update(payload).await()
+            } else {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            }
             writeAuditLog(
                 actorRole = "ADMIN",
                 action = "SET_DAILY_WAGE",
@@ -367,35 +372,46 @@ class EnterpriseRepository(
         return try {
             val uid = requireUid()
             require(monthKey.matches(Regex("^\\d{4}-\\d{2}$"))) { "Month must use YYYY-MM format." }
-            val effectiveDays = (approvedWorkingDays + paidLeaveDays + holidayDays).coerceAtLeast(0.0)
+            require(dailyWageInr in 50.0..50000.0) { "Daily wage must be between ₹50 and ₹50,000." }
+            val safeApprovedDays = approvedWorkingDays.coerceIn(0.0, 31.0)
+            val safeHalfDays = halfDays.coerceIn(0, 31)
+            val safePaidLeave = paidLeaveDays.coerceIn(0, 31)
+            val safeUnpaidLeave = unpaidLeaveDays.coerceIn(0, 31)
+            val safeHoliday = holidayDays.coerceIn(0, 31)
+            val effectiveDays = (safeApprovedDays + safePaidLeave + safeHoliday).coerceAtLeast(0.0)
             val basePay = effectiveDays * dailyWageInr
             val overtimeAmt = (overtimeHours * overtimeHourlyRate).coerceAtLeast(0.0)
             val net = ((basePay + overtimeAmt + adjustments - deductions) * 100.0).roundToLong() / 100.0
             val safeNet = net.coerceAtLeast(0.0)
 
-            db.collection("salary_records").document(recordId).set(
-                mapOf(
-                    "staffUid" to staff.userId,
-                    "staffName" to staff.name.take(100),
-                    "employeeId" to staff.employeeId.take(40),
-                    "monthKey" to monthKey,
-                    "approvedWorkingDays" to approvedWorkingDays.coerceAtLeast(0.0),
-                    "halfDays" to halfDays.coerceAtLeast(0),
-                    "paidLeaveDays" to paidLeaveDays.coerceAtLeast(0),
-                    "unpaidLeaveDays" to unpaidLeaveDays.coerceAtLeast(0),
-                    "holidayDays" to holidayDays.coerceAtLeast(0),
-                    "dailyWageInr" to dailyWageInr,
-                    "overtimeHours" to overtimeHours.coerceAtLeast(0.0),
-                    "overtimeAmount" to overtimeAmt,
-                    "deductions" to deductions.coerceAtLeast(0.0),
-                    "adjustments" to adjustments,
-                    "netSalaryInr" to safeNet,
-                    "status" to "CALCULATED",
-                    "createdBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val docRef = db.collection("salary_records").document(recordId)
+            val existing = docRef.get().await()
+            val payload = hashMapOf<String, Any>(
+                "staffUid" to staff.userId,
+                "staffName" to staff.name.ifBlank { staff.email }.ifBlank { "Staff" }.take(100),
+                "employeeId" to staff.employeeId.take(40),
+                "monthKey" to monthKey,
+                "approvedWorkingDays" to safeApprovedDays,
+                "halfDays" to safeHalfDays,
+                "paidLeaveDays" to safePaidLeave,
+                "unpaidLeaveDays" to safeUnpaidLeave,
+                "holidayDays" to safeHoliday,
+                "dailyWageInr" to dailyWageInr,
+                "overtimeHours" to overtimeHours.coerceAtLeast(0.0),
+                "overtimeAmount" to overtimeAmt,
+                "deductions" to deductions.coerceAtLeast(0.0),
+                "adjustments" to adjustments,
+                "netSalaryInr" to safeNet,
+                "status" to "CALCULATED",
+                "createdBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                docRef.update(payload).await()
+            } else {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            }
 
             writeAuditLog(
                 actorRole = "ADMIN",

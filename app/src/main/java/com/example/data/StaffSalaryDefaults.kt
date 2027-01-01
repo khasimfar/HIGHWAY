@@ -29,7 +29,8 @@ data class DailySalaryEntry(
 data class FixedStaffSalaryPlan(
     val displayName: String,
     val matchKey: String,
-    val monthlySalaryInr: Double
+    val monthlySalaryInr: Double,
+    val defaultAdvanceInr: Double = 0.0
 ) {
     val dailyRate365Inr: Double
         get() = StaffSalaryDefaults.dailyRateFromMonthly365(monthlySalaryInr)
@@ -52,7 +53,14 @@ data class MonthlyAutoSalaryRow(
     val advancePendingInr: Double = 0.0,
     val netPayableInr: Double = earnedMonthlySalaryInr,
     val dayEntries: List<DailySalaryEntry> = emptyList(),
-    val todayAutoAbsentAfter1Pm: Boolean = false
+    val todayAutoAbsentAfter1Pm: Boolean = false,
+    val defaultAdvanceInr: Double = 0.0,
+    val effectiveAdvanceInr: Double = advancePaidInr,
+    val netAfterEffectiveAdvanceInr: Double = netPayableInr,
+    val remainingAdvanceBalanceInr: Double = 0.0,
+    val fullMonthNetAfterAdvanceInr: Double = (monthlyBaseSalaryInr - effectiveAdvanceInr).coerceAtLeast(0.0),
+    val fullMonthRemainingAdvanceInr: Double = (effectiveAdvanceInr - monthlyBaseSalaryInr).coerceAtLeast(0.0),
+    val usingDefaultAdvance: Boolean = false
 )
 
 object StaffSalaryDefaults {
@@ -62,10 +70,10 @@ object StaffSalaryDefaults {
     const val ADVANCE_NOTE_TAG = "[ADVANCE]"
 
     val FIXED_STAFF_PLANS: List<FixedStaffSalaryPlan> = listOf(
-        FixedStaffSalaryPlan(displayName = "Anil", matchKey = "anil", monthlySalaryInr = 15_000.0),
-        FixedStaffSalaryPlan(displayName = "Adil", matchKey = "adil", monthlySalaryInr = 10_500.0),
-        FixedStaffSalaryPlan(displayName = "Venkat", matchKey = "venkat", monthlySalaryInr = 10_500.0),
-        FixedStaffSalaryPlan(displayName = "Srikanth", matchKey = "srikanth", monthlySalaryInr = 10_500.0)
+        FixedStaffSalaryPlan(displayName = "Anil", matchKey = "anil", monthlySalaryInr = 15_000.0, defaultAdvanceInr = 25_000.0),
+        FixedStaffSalaryPlan(displayName = "Adil", matchKey = "adil", monthlySalaryInr = 10_500.0, defaultAdvanceInr = 0.0),
+        FixedStaffSalaryPlan(displayName = "Venkat", matchKey = "venkat", monthlySalaryInr = 10_500.0, defaultAdvanceInr = 0.0),
+        FixedStaffSalaryPlan(displayName = "Srikanth", matchKey = "srikanth", monthlySalaryInr = 10_500.0, defaultAdvanceInr = 0.0)
     )
 
     fun round2(value: Double): Double = (value * 100.0).roundToLong() / 100.0
@@ -87,6 +95,12 @@ object StaffSalaryDefaults {
         val normalized = staffName.trim().lowercase(Locale.US)
         if (normalized.isEmpty()) return null
         return FIXED_STAFF_PLANS.firstOrNull { normalized.contains(it.matchKey) }?.monthlySalaryInr
+    }
+
+    fun defaultAdvanceForName(staffName: String): Double {
+        val normalized = staffName.trim().lowercase(Locale.US)
+        if (normalized.isEmpty()) return 0.0
+        return FIXED_STAFF_PLANS.firstOrNull { normalized.contains(it.matchKey) }?.defaultAdvanceInr ?: 0.0
     }
 
     fun resolveDailyWage(
@@ -269,7 +283,8 @@ object StaffSalaryDefaults {
             matchedStaff: UserProfile?,
             monthlyBase: Double,
             dailyRate: Double,
-            halfDayFactor: Double
+            halfDayFactor: Double,
+            defaultAdvance: Double = 0.0
         ): MonthlyAutoSalaryRow {
             val staffUid = matchedStaff?.userId.orEmpty()
             val staffAtt = if (staffUid.isNotBlank()) {
@@ -309,6 +324,12 @@ object StaffSalaryDefaults {
                     .sumOf { it.requestedAmountInr.coerceAtLeast(0.0) }
             )
             val netPayable = round2((earnedTotal - advancePaid).coerceAtLeast(0.0))
+            val usingDefaultAdv = advancePaid <= 0.0 && defaultAdvance > 0.0
+            val effectiveAdvance = if (usingDefaultAdv) round2(defaultAdvance) else advancePaid
+            val netAfterEffective = round2((earnedTotal - effectiveAdvance).coerceAtLeast(0.0))
+            val remainingAdvance = round2((effectiveAdvance - earnedTotal).coerceAtLeast(0.0))
+            val fullMonthNet = round2((monthlyBase - effectiveAdvance).coerceAtLeast(0.0))
+            val fullMonthRemaining = round2((effectiveAdvance - monthlyBase).coerceAtLeast(0.0))
             val todayEntry = entries.firstOrNull { it.dateKey == todayKey }
             val todayAutoAbsent = todayEntry != null &&
                 todayEntry.status == DailySalaryDayStatus.ABSENT &&
@@ -332,7 +353,14 @@ object StaffSalaryDefaults {
                 advancePendingInr = advancePending,
                 netPayableInr = netPayable,
                 dayEntries = entries,
-                todayAutoAbsentAfter1Pm = todayAutoAbsent
+                todayAutoAbsentAfter1Pm = todayAutoAbsent,
+                defaultAdvanceInr = round2(defaultAdvance),
+                effectiveAdvanceInr = effectiveAdvance,
+                netAfterEffectiveAdvanceInr = netAfterEffective,
+                remainingAdvanceBalanceInr = remainingAdvance,
+                fullMonthNetAfterAdvanceInr = fullMonthNet,
+                fullMonthRemainingAdvanceInr = fullMonthRemaining,
+                usingDefaultAdvance = usingDefaultAdv
             )
         }
 
@@ -358,7 +386,8 @@ object StaffSalaryDefaults {
                     matchedStaff = matchedStaff,
                     monthlyBase = monthlyBase,
                     dailyRate = dailyRate,
-                    halfDayFactor = savedSetting?.halfDayFactor ?: 0.5
+                    halfDayFactor = savedSetting?.halfDayFactor ?: 0.5,
+                    defaultAdvance = plan.defaultAdvanceInr
                 )
             )
         }

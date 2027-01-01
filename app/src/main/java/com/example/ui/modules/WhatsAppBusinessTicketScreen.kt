@@ -337,7 +337,7 @@ fun WhatsAppBusinessTicketScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    val targetWaPhone = businessPhoneInput.ifBlank { resolvedBusinessPhone }.ifBlank { "917300100108" }
+                    val targetWaPhone = businessPhoneInput.ifBlank { resolvedBusinessPhone }.ifBlank { "917897898257" }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

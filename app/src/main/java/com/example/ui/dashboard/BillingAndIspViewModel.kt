@@ -150,6 +150,92 @@ class BillingAndIspViewModel(
         }
     }
 
+    val staffCallLogsState: StateFlow<UiState<List<StaffCallLog>>> = _activeProfile
+        .flatMapLatest { p ->
+            val repo = superPhoneRepo
+            if (repo == null || p == null || !p.active || p.userRole == UserRole.CUSTOMER) {
+                flowOf(emptyList())
+            } else {
+                repo.observeStaffCallLogs(p)
+            }
+        }
+        .toSafeState("StaffCallLogVM", "Unable to load shared staff call logs")
+
+    fun shareStaffCallLogToAdmin(
+        customerName: String,
+        customerPhone: String,
+        direction: String,
+        durationSeconds: Int,
+        ticketNumber: String = "",
+        notes: String = ""
+    ) {
+        val repo = superPhoneRepo ?: return
+        val profile = _activeProfile.value ?: return
+        if (profile.userRole != UserRole.ADMIN && profile.userRole != UserRole.STAFF) {
+            _feedback.value = "Only Staff or Admin can share call logs."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.shareStaffCallLogToAdmin(
+                    actor = profile,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    direction = direction,
+                    durationSeconds = durationSeconds,
+                    ticketNumber = ticketNumber,
+                    notes = notes
+                ).onSuccess { msg ->
+                    _feedback.value = msg
+                }.onFailure { err ->
+                    _feedback.value = unwrapFirestoreMessage(err, "Failed to share call log to Admin.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun markStaffCallLogReviewed(logId: String, reviewed: Boolean) {
+        val repo = superPhoneRepo ?: return
+        if (_activeProfile.value?.userRole != UserRole.ADMIN) {
+            _feedback.value = "Only Admin can mark call logs reviewed."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.markStaffCallLogReviewed(logId, reviewed)
+                    .onSuccess {
+                        _feedback.value = if (reviewed) "Call log marked reviewed." else "Call log marked pending."
+                    }
+                    .onFailure { err ->
+                        _feedback.value = unwrapFirestoreMessage(err, "Failed to update call log.")
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteStaffCallLog(logId: String) {
+        val repo = superPhoneRepo ?: return
+        if (_activeProfile.value?.userRole != UserRole.ADMIN) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.deleteStaffCallLog(logId)
+                    .onSuccess { _feedback.value = "Call log removed." }
+                    .onFailure { err ->
+                        _feedback.value = unwrapFirestoreMessage(err, "Failed to delete call log.")
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     private fun <T> Flow<T>.toSafeState(tag: String, fallback: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
             .catch { err ->

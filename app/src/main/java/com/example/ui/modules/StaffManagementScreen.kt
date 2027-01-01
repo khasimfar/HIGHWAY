@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PersonAdd
@@ -18,12 +20,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.AttendanceRecord
+import com.example.data.DailySalaryDayStatus
 import com.example.data.StaffRegistryEntry
+import com.example.data.StaffSalaryDefaults
 import com.example.data.UserProfile
 import com.example.ui.theme.EmptyStateView
 import com.example.ui.theme.IndianGreen
+import com.example.ui.theme.IndianGreenContainer
 import com.example.ui.theme.NavyBlue
+import com.example.ui.theme.OnIndianGreenContainer
+import com.example.ui.theme.OnSaffronContainer
+import com.example.ui.theme.SaffronContainer
 import com.example.ui.theme.StatusBadge
+import com.example.ui.theme.StatusRed
+import com.example.ui.theme.StatusRedContainer
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private sealed interface PendingEmployeeRemoval {
     data class Registry(val entry: StaffRegistryEntry) : PendingEmployeeRemoval
@@ -59,7 +74,9 @@ fun StaffManagementScreen(
         durationHours: Int,
         sessionLabel: String
     ) -> Unit)? = null,
-    onLogoutAllTempStaff: (() -> Unit)? = null
+    onLogoutAllTempStaff: (() -> Unit)? = null,
+    attendance: List<AttendanceRecord> = emptyList(),
+    onAssignEmployeeRole: ((user: UserProfile, targetRoleKey: String, tempDurationHours: Int) -> Unit)? = null
 ) {
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -70,6 +87,23 @@ fun StaffManagementScreen(
     var tempDurationHours by remember { mutableIntStateOf(8) }
     var localError by remember { mutableStateOf<String?>(null) }
     var pendingRemoval by remember { mutableStateOf<PendingEmployeeRemoval?>(null) }
+    val currentMonthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
+    var selectedAttendanceMonth by remember { mutableStateOf(currentMonthKey) }
+    val todayKey = remember { StaffSalaryDefaults.currentTodayKey() }
+    val currentHour = remember { StaffSalaryDefaults.currentHourOfDay() }
+    val (daysInSelectedMonth, _) = remember(selectedAttendanceMonth) {
+        workingDaysForMonthKey(selectedAttendanceMonth)
+    }
+
+    fun shiftAttMonth(monthKey: String, deltaMonths: Int): String {
+        val parts = monthKey.trim().split("-")
+        val cal = Calendar.getInstance()
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: cal.get(Calendar.YEAR)
+        val monthZero = ((parts.getOrNull(1)?.toIntOrNull() ?: (cal.get(Calendar.MONTH) + 1)) - 1).coerceIn(0, 11)
+        cal.set(year, monthZero, 1)
+        cal.add(Calendar.MONTH, deltaMonths)
+        return SimpleDateFormat("yyyy-MM", Locale.US).format(cal.time)
+    }
 
     LazyColumn(
         modifier = modifier
@@ -445,87 +479,214 @@ fun StaffManagementScreen(
         }
 
         item {
-            Text(
-                text = "Activated Directory (${users.size})",
-                style = MaterialTheme.typography.titleLarge
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Activated Directory & Roles (${users.size})",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { selectedAttendanceMonth = shiftAttMonth(selectedAttendanceMonth, -1) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("staff_att_prev_month")
+                    ) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(
+                                text = "Attendance Month: $selectedAttendanceMonth",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = NavyBlue
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { selectedAttendanceMonth = shiftAttMonth(selectedAttendanceMonth, 1) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("staff_att_next_month")
+                    ) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
+                    }
+                }
+            }
         }
 
         items(users, key = { it.userId }) { user ->
             val canTrack = user.role != "ADMIN"
+            val userMonthEntries = remember(attendance, user.userId, selectedAttendanceMonth, daysInSelectedMonth, todayKey, currentHour) {
+                StaffSalaryDefaults.buildDailySalaryEntries(
+                    monthKey = selectedAttendanceMonth,
+                    daysInMonth = daysInSelectedMonth,
+                    staffAttendance = attendance.filter { it.userId == user.userId && it.dateKey.startsWith(selectedAttendanceMonth) },
+                    dailyRateInr = 0.0,
+                    todayKey = todayKey,
+                    currentHourOfDay = currentHour
+                )
+            }
+            val presentDays = userMonthEntries.count { it.status == DailySalaryDayStatus.PRESENT }
+            val halfDays = userMonthEntries.count { it.status == DailySalaryDayStatus.HALF_DAY }
+            val absentDays = userMonthEntries.count { it.status == DailySalaryDayStatus.ABSENT }
+            val activeRoleKey = when {
+                user.role == "ACCOUNTS" -> "ACCOUNTS"
+                user.isTemporary -> "TEMP_STAFF"
+                else -> "STAFF"
+            }
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (canTrack) {
-                                    Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clickable { onTrackEmployeeLocation(user.userId) }
-                                        .testTag("directory_track_employee_${user.userId}")
-                                } else Modifier
-                            ),
-                        verticalArrangement = Arrangement.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (canTrack) {
+                                        Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clickable { onTrackEmployeeLocation(user.userId) }
+                                            .testTag("directory_track_employee_${user.userId}")
+                                    } else Modifier
+                                ),
+                            verticalArrangement = Arrangement.Center
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = user.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (canTrack) NavyBlue else MaterialTheme.colorScheme.onSurface
+                                )
+                                if (canTrack) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = "Track ${user.name} location",
+                                        tint = IndianGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                StatusBadge(text = if (user.isTemporary && user.role == "STAFF") "TEMP STAFF" else user.role)
+                                if (user.isTemporary) {
+                                    StatusBadge(text = if (user.isTempAccessCurrentlyValid()) "TEMP ON" else "TEMP OFF")
+                                }
+                            }
+                            Text(user.email, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = user.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (canTrack) NavyBlue else MaterialTheme.colorScheme.onSurface
+                                "${user.employeeId} • ${if (user.active) "Active" else "Suspended"}" +
+                                    if (canTrack) " • Tap name to track GPS" else "",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (user.active) IndianGreen else MaterialTheme.colorScheme.error
                             )
-                            if (canTrack) {
+                        }
+                        if (user.role != "ADMIN") {
+                            Switch(
+                                checked = user.active,
+                                onCheckedChange = { onToggleUserActive(user.userId, it) },
+                                modifier = Modifier.testTag("toggle_user_${user.userId}")
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(
+                                onClick = { pendingRemoval = PendingEmployeeRemoval.DirectoryUser(user) },
+                                enabled = !isSubmitting,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("remove_user_${user.userId}")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.MyLocation,
-                                    contentDescription = "Track ${user.name} location",
-                                    tint = IndianGreen,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Remove ${user.name}",
+                                    tint = MaterialTheme.colorScheme.error
                                 )
                             }
-                            StatusBadge(text = user.role)
-                            if (user.isTemporary) {
-                                StatusBadge(text = if (user.isTempAccessCurrentlyValid()) "TEMP ON" else "TEMP OFF")
+                        }
+                    }
+
+                    // Monthly Attendance summary row
+                    if (user.role != "CUSTOMER") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = IndianGreenContainer, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Present: $presentDays",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OnIndianGreenContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(8.dp), color = SaffronContainer, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Half: $halfDays",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OnSaffronContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(8.dp), color = StatusRedContainer, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Absent: $absentDays",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StatusRed,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
                             }
                         }
-                        Text(user.email, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${user.employeeId} • ${if (user.active) "Active" else "Suspended"}" +
-                                if (canTrack) " • Tap name to track GPS" else "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (user.active) IndianGreen else MaterialTheme.colorScheme.error
-                        )
                     }
-                    if (user.role != "ADMIN") {
-                        Switch(
-                            checked = user.active,
-                            onCheckedChange = { onToggleUserActive(user.userId, it) },
-                            modifier = Modifier.testTag("toggle_user_${user.userId}")
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(
-                            onClick = { pendingRemoval = PendingEmployeeRemoval.DirectoryUser(user) },
-                            enabled = !isSubmitting,
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("remove_user_${user.userId}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Remove ${user.name}",
-                                tint = MaterialTheme.colorScheme.error
+
+                    // Admin Role Change / Assignment Chips (Staff / Temp Staff / Accounts)
+                    if (user.role != "ADMIN" && onAssignEmployeeRole != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Assign / Change Role:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "STAFF" to "Staff",
+                                    "TEMP_STAFF" to "Temp Staff",
+                                    "ACCOUNTS" to "Accounts"
+                                ).forEach { (roleKey, roleLabel) ->
+                                    FilterChip(
+                                        selected = activeRoleKey == roleKey,
+                                        enabled = !isSubmitting,
+                                        onClick = { onAssignEmployeeRole(user, roleKey, tempDurationHours) },
+                                        label = { Text(roleLabel, maxLines = 1) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("assign_role_${user.userId}_${roleKey.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
                         }
                     }
                 }

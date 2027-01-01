@@ -64,7 +64,7 @@ async function isAdminCaller(
   return userDoc.exists && userDoc.data()?.role === "ADMIN" && userDoc.data()?.active === true;
 }
 
-export const ADMIN_WHATSAPP_BUSINESS_PHONE = "917300100108";
+export const ADMIN_WHATSAPP_BUSINESS_PHONE = "917897898257";
 
 export async function notifyAllStaffTicketOutbox(
   db: admin.firestore.Firestore,
@@ -99,7 +99,7 @@ export async function notifyAllStaffTicketOutbox(
   const batch = db.batch();
   let count = 0;
 
-  // Always queue WhatsApp Business alert to Admin (7300100108)
+  // Always queue WhatsApp Business alert to Admin (7897898257)
   const adminPhone = normalizePhone(
     String(cfgSnap.exists ? cfgSnap.data()?.adminBusinessPhone || ADMIN_WHATSAPP_BUSINESS_PHONE : ADMIN_WHATSAPP_BUSINESS_PHONE)
   ) || ADMIN_WHATSAPP_BUSINESS_PHONE;

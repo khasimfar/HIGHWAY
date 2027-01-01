@@ -25,6 +25,9 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Keep
 @IgnoreExtraProperties
@@ -60,6 +63,83 @@ data class SuperPhoneCallJob(
     val createdAtIso: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+enum class CallLogDirection(val value: String, val label: String) {
+    OUTGOING("OUTGOING", "Outgoing"),
+    INCOMING("INCOMING", "Incoming"),
+    MISSED("MISSED", "Missed"),
+    REJECTED("REJECTED", "Rejected");
+
+    companion object {
+        fun fromRaw(raw: String): CallLogDirection =
+            entries.firstOrNull { it.value.equals(raw.trim(), ignoreCase = true) } ?: OUTGOING
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StaffCallLog(
+    @DocumentId val id: String = "",
+    val staffUid: String = "",
+    val staffName: String = "",
+    val employeeId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val direction: String = "OUTGOING",
+    val durationSeconds: Int = 0,
+    val ticketNumber: String = "",
+    val notes: String = "",
+    val dateKey: String = "",
+    val callTimeLabel: String = "",
+    val sharedToAdmin: Boolean = true,
+    val adminReviewed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun formatCallDuration(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    val hrs = safe / 3600
+    val mins = (safe % 3600) / 60
+    val secs = safe % 60
+    return when {
+        hrs > 0 -> String.format(Locale.US, "%dh %02dm %02ds", hrs, mins, secs)
+        mins > 0 -> String.format(Locale.US, "%dm %02ds", mins, secs)
+        else -> "${secs}s"
+    }
+}
+
+fun buildStaffCallLogSummaryText(
+    titleLabel: String,
+    logs: List<StaffCallLog>
+): String {
+    val total = logs.size
+    val outgoing = logs.count { it.direction == "OUTGOING" }
+    val incoming = logs.count { it.direction == "INCOMING" }
+    val missed = logs.count { it.direction == "MISSED" || it.direction == "REJECTED" }
+    val totalSecs = logs.sumOf { it.durationSeconds.coerceAtLeast(0) }
+    return buildString {
+        appendLine("*HIGHWAY EYE NETWORK — Staff Call Log Report*")
+        appendLine(titleLabel)
+        appendLine("Total: $total | Outgoing: $outgoing | Incoming: $incoming | Missed: $missed | Talk Time: ${formatCallDuration(totalSecs)}")
+        appendLine("--------------------------------")
+        logs.take(25).forEachIndexed { idx, log ->
+            val who = log.customerName.ifBlank { "Customer" }
+            val ticketTag = if (log.ticketNumber.isNotBlank()) " [${log.ticketNumber}]" else ""
+            append("${idx + 1}. ${log.direction} — $who (${log.customerPhone})$ticketTag")
+            append(" | ${formatCallDuration(log.durationSeconds)}")
+            if (log.staffName.isNotBlank()) append(" | By: ${log.staffName}")
+            if (log.callTimeLabel.isNotBlank()) append(" | ${log.callTimeLabel}")
+            appendLine()
+            if (log.notes.isNotBlank()) {
+                appendLine("   Note: ${log.notes.take(120)}")
+            }
+        }
+        if (logs.size > 25) {
+            appendLine("...and ${logs.size - 25} more call(s) in app.")
+        }
+    }.trim()
+}
 
 fun launchPhoneDialer(
     context: Context,
@@ -119,6 +199,136 @@ class SuperPhoneRepository(
                     ).sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
         )
+    }
+
+    fun observeStaffCallLogs(profile: UserProfile): Flow<List<StaffCallLog>> = flow {
+        val uid = requireUid()
+        val isAdminOrAccounts = profile.userRole == UserRole.ADMIN || profile.userRole == UserRole.ACCOUNTS
+        val query = if (isAdminOrAccounts) {
+            db.collection("staff_call_logs").limit(200)
+        } else {
+            db.collection("staff_call_logs").whereEqualTo("staffUid", uid).limit(200)
+        }
+        emitAll(
+            query.snapshots().map { snap ->
+                snap.toObjects(
+                    StaffCallLog::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending {
+                    (it.createdAt?.seconds ?: 0L) * 1000L
+                }
+            }
+        )
+    }
+
+    suspend fun shareStaffCallLogToAdmin(
+        actor: UserProfile,
+        customerName: String,
+        customerPhone: String,
+        direction: String,
+        durationSeconds: Int,
+        ticketNumber: String = "",
+        notes: String = ""
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            val cleanPhone = customerPhone.filter { it.isDigit() || it == '+' }.take(30)
+            require(cleanPhone.length >= 6) { "Enter a valid phone number (6+ digits)." }
+            val cleanDirection = CallLogDirection.fromRaw(direction).value
+            val cleanName = customerName.trim().take(100)
+            val cleanStaffName = actor.name.trim().ifBlank { actor.userRole.label }.take(100)
+            val cleanTicket = ticketNumber.trim().take(50)
+            val cleanNotes = notes.trim().take(400)
+            val safeDuration = durationSeconds.coerceIn(0, 86_400)
+            val now = Date()
+            val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+            val timeLabel = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(now)
+
+            val payload = mapOf(
+                "staffUid" to uid,
+                "staffName" to cleanStaffName,
+                "employeeId" to actor.employeeId.trim().take(40),
+                "customerName" to cleanName,
+                "customerPhone" to cleanPhone,
+                "direction" to cleanDirection,
+                "durationSeconds" to safeDuration,
+                "ticketNumber" to cleanTicket,
+                "notes" to cleanNotes,
+                "dateKey" to dateKey,
+                "callTimeLabel" to timeLabel,
+                "sharedToAdmin" to true,
+                "adminReviewed" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("staff_call_logs").add(payload).await()
+
+            // Send live alert to Admin broadcast inbox (best effort)
+            runCatching {
+                val notifTitle = "Call Log: $cleanStaffName ($cleanDirection)".take(120)
+                val notifMsg = buildString {
+                    append(cleanName.ifBlank { cleanPhone })
+                    append(" • $cleanPhone • ${formatCallDuration(safeDuration)}")
+                    if (cleanTicket.isNotBlank()) append(" • $cleanTicket")
+                    if (cleanNotes.isNotBlank()) append(" — $cleanNotes")
+                }.take(500)
+                db.collection("customer_notifications").add(
+                    mapOf(
+                        "targetUid" to "ADMIN_BROADCAST",
+                        "targetRole" to "ADMIN",
+                        "ticketId" to "",
+                        "ticketNumber" to cleanTicket.take(30),
+                        "title" to notifTitle,
+                        "message" to notifMsg,
+                        "type" to "STAFF_CALL_LOG",
+                        "read" to false,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success("Call log shared to Admin ($cleanDirection • $cleanPhone).")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "staff_call_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markStaffCallLogReviewed(logId: String, reviewed: Boolean): Result<Unit> {
+        return try {
+            requireUid()
+            require(logId.isNotBlank()) { "Invalid call log ID." }
+            db.collection("staff_call_logs").document(logId).update(
+                mapOf(
+                    "adminReviewed" to reviewed,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "staff_call_logs/$logId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStaffCallLog(logId: String): Result<Unit> {
+        return try {
+            requireUid()
+            require(logId.isNotBlank()) { "Invalid call log ID." }
+            db.collection("staff_call_logs").document(logId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "staff_call_logs/$logId")
+            Result.failure(e)
+        }
     }
 
     suspend fun saveConfig(

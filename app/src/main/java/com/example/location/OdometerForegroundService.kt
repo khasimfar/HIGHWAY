@@ -26,6 +26,7 @@ import com.example.data.AttendanceRecord
 import com.example.data.HighwayEyeRepository
 import com.example.data.nextDailyAutoCheckoutTimeMs
 import com.example.data.SpeedAlertPolicy
+import com.example.data.TravelMode
 import com.example.data.UserProfile
 import com.example.reminders.ReminderAlarmReceiver
 import com.example.reminders.ReminderScheduler
@@ -66,6 +67,7 @@ class OdometerForegroundService : Service() {
     private var activeEmployeeId: String = ""
     private var activeEmployeeName: String = ""
     private var activeUserRole: String = "STAFF"
+    private var activeTravelMode: String = "BIKE"
     private var isStandaloneGuard: Boolean = false
     private var lastKnownLat: Double = 0.0
     private var lastKnownLng: Double = 0.0
@@ -141,6 +143,10 @@ class OdometerForegroundService : Service() {
             ?: savedSession?.employeeName.orEmpty()).ifBlank { "Employee" }
         activeUserRole = (intent?.getStringExtra(EXTRA_USER_ROLE)?.takeIf { it.isNotBlank() }
             ?: savedSession?.userRole.orEmpty()).ifBlank { "STAFF" }
+        activeTravelMode = TravelMode.fromRaw(
+            intent?.getStringExtra(EXTRA_TRAVEL_MODE)?.takeIf { it.isNotBlank() }
+                ?: savedSession?.travelMode
+        ).value
 
         val checkInLat = intent?.getDoubleExtra(EXTRA_CHECKIN_LAT, 0.0) ?: savedSession?.lastLat ?: 0.0
         val checkInLng = intent?.getDoubleExtra(EXTRA_CHECKIN_LNG, 0.0) ?: savedSession?.lastLng ?: 0.0
@@ -203,7 +209,8 @@ class OdometerForegroundService : Service() {
                 distanceKm = processor?.currentDistanceKm ?: initialDistKm,
                 maxSpeedKmh = initialMaxSpeed,
                 overspeedCount = initialAlerts,
-                policy = currentPolicy
+                policy = currentPolicy,
+                travelMode = activeTravelMode
             )
         )
 
@@ -426,14 +433,20 @@ class OdometerForegroundService : Service() {
             lastKnownLat = location.latitude
             lastKnownLng = location.longitude
         }
+        val modeObj = TravelMode.fromRaw(activeTravelMode)
         val outcome = proc.processLocation(
             location = location,
-            policy = currentPolicy
+            policy = currentPolicy,
+            travelMode = modeObj
         )
         val ui = outcome.telemetry.copy(
             isBackgroundServiceActive = true,
             isGpsEnabled = isDeviceGpsEnabled(this),
-            statusNote = outcome.telemetry.statusNote + " (Background ON)"
+            statusNote = if (!modeObj.hasSpeedLimit) {
+                "${modeObj.label} Mode — No Speed Limit (Background ON)"
+            } else {
+                "${modeObj.label} (${modeObj.limitLabel}) • " + outcome.telemetry.statusNote + " (Background ON)"
+            }
         )
         OdometerTelemetryBus.update(ui)
         updateNotification(
@@ -459,7 +472,7 @@ class OdometerForegroundService : Service() {
                 speedKmh = ui.currentSpeedKmh,
                 timestampMs = System.currentTimeMillis(),
                 distanceKm = ui.gpsTripDistanceKm,
-                overspeedThresholdKmh = currentPolicy.step2AlertKmh,
+                overspeedThresholdKmh = modeObj.speedLimitKmh ?: 999,
                 label = if (outcome.shouldTriggerSpeedAlert) outcome.alertTierLabel else "GPS"
             )
         }
@@ -677,13 +690,19 @@ class OdometerForegroundService : Service() {
 
         val distFormatted = String.format(Locale.US, "%.2f", distanceKm)
         val speedFormatted = String.format(Locale.US, "%.0f", speedKmh)
-        val isOverLimit = speedKmh > currentPolicy.step2AlertKmh
+        val modeObj = TravelMode.fromRaw(activeTravelMode)
+        val effectiveLimitKmh = when (modeObj) {
+            TravelMode.BIKE -> currentPolicy.step2AlertKmh
+            TravelMode.CAR -> modeObj.speedLimitKmh
+            TravelMode.BUS, TravelMode.TRAIN -> null
+        }
+        val isOverLimit = effectiveLimitKmh != null && speedKmh > effectiveLimitKmh
         val title = when {
             activeUserRole == "ADMIN" && isStandaloneGuard ->
                 "Admin Background Monitor Active • Overspeed >${currentPolicy.step2AlertKmh} km/h"
-            isOverLimit -> "OVERSPEED >${currentPolicy.step2AlertKmh} km/h: $speedFormatted km/h • +$distFormatted km"
+            isOverLimit -> "OVERSPEED (${modeObj.label} >${effectiveLimitKmh} km/h): $speedFormatted km/h • +$distFormatted km"
             isStandaloneGuard -> "BG Speed Guard (>${currentPolicy.step2AlertKmh} km/h): $speedFormatted km/h • +$distFormatted km"
-            else -> "Odometer Active: +$distFormatted km • $speedFormatted km/h"
+            else -> "Odometer (${modeObj.label}): +$distFormatted km • $speedFormatted km/h"
         }
 
         return NotificationCompat.Builder(this, ReminderScheduler.CHANNEL_LIVE_ODOMETER)
@@ -764,6 +783,7 @@ class OdometerForegroundService : Service() {
         const val EXTRA_STEP2_KMH = "extra_step2_kmh"
         const val EXTRA_STEP3_KMH = "extra_step3_kmh"
         const val EXTRA_MUTED_UIDS = "extra_muted_uids"
+        const val EXTRA_TRAVEL_MODE = "extra_travel_mode"
 
         fun hasAnyLocationPermission(context: Context): Boolean {
             val fine = ContextCompat.checkSelfPermission(
@@ -816,6 +836,7 @@ class OdometerForegroundService : Service() {
                 putExtra(EXTRA_STEP2_KMH, policy.step2AlertKmh)
                 putExtra(EXTRA_STEP3_KMH, policy.step3CriticalKmh)
                 putStringArrayListExtra(EXTRA_MUTED_UIDS, ArrayList(policy.disabledStaffUids))
+                putExtra(EXTRA_TRAVEL_MODE, TravelMode.fromRaw(shift.travelMode).value)
             }
             return runCatching {
                 ContextCompat.startForegroundService(context, intent)
@@ -924,7 +945,8 @@ internal data class SavedOdometerSession(
     val distanceKm: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
     val overspeedCount: Int = 0,
-    val policy: SpeedAlertPolicy = SpeedAlertPolicy()
+    val policy: SpeedAlertPolicy = SpeedAlertPolicy(),
+    val travelMode: String = "BIKE"
 )
 
 object OdometerBackgroundStateStore {
@@ -950,6 +972,7 @@ object OdometerBackgroundStateStore {
     private const val KEY_STEP2 = "policy_step2"
     private const val KEY_STEP3 = "policy_step3"
     private const val KEY_MUTED = "policy_muted_uids"
+    private const val KEY_TRAVEL_MODE = "travel_mode"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -992,6 +1015,7 @@ object OdometerBackgroundStateStore {
             .putInt(KEY_STEP2, session.policy.step2AlertKmh)
             .putInt(KEY_STEP3, session.policy.step3CriticalKmh)
             .putString(KEY_MUTED, session.policy.disabledStaffUids.joinToString(","))
+            .putString(KEY_TRAVEL_MODE, session.travelMode)
             .apply()
     }
 
@@ -1043,7 +1067,8 @@ object OdometerBackgroundStateStore {
                 step2AlertKmh = p.getInt(KEY_STEP2, 60),
                 step3CriticalKmh = p.getInt(KEY_STEP3, 80),
                 disabledStaffUids = mutedList
-            )
+            ),
+            travelMode = p.getString(KEY_TRAVEL_MODE, "BIKE").orEmpty().ifBlank { "BIKE" }
         )
     }
 

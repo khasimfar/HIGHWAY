@@ -80,6 +80,8 @@ fun SmartModuleRouter(
     val superPhoneConfig by billingIspViewModel.superPhoneConfigState.collectAsStateWithLifecycle()
     val superPhoneCallsState by billingIspViewModel.superPhoneCallsState.collectAsStateWithLifecycle()
     val superPhoneCalls = (superPhoneCallsState as? UiState.Success)?.data.orEmpty()
+    val staffCallLogsState by billingIspViewModel.staffCallLogsState.collectAsStateWithLifecycle()
+    val staffCallLogs = (staffCallLogsState as? UiState.Success)?.data.orEmpty()
 
     val productsState by billingIspViewModel.businessProductsState.collectAsStateWithLifecycle()
     val stockMovementsState by billingIspViewModel.stockMovementsState.collectAsStateWithLifecycle()
@@ -250,7 +252,12 @@ fun SmartModuleRouter(
             isBusy = isBillingBusy || isBusy,
             onSaveConfig = billingIspViewModel::saveSuperPhoneConfig,
             onDispatchCall = billingIspViewModel::dispatchSuperPhoneCall,
-            onFeedback = onFeedback
+            onFeedback = onFeedback,
+            sharedStaffCallLogs = staffCallLogs,
+            adminWhatsAppPhone = companyConfig.whatsappSupportPhone.ifBlank { "917897898257" },
+            onShareStaffCallLog = billingIspViewModel::shareStaffCallLogToAdmin,
+            onMarkStaffCallLogReviewed = billingIspViewModel::markStaffCallLogReviewed,
+            onDeleteStaffCallLog = billingIspViewModel::deleteStaffCallLog
         )
         AppModule.LOCAL_NETWORK -> LocalNetworkIspScreen(
             devices = netDevices,
