@@ -130,24 +130,65 @@ object OnlineDevicePresenceTracker {
         )
         try {
             val docRef = db.collection(COLLECTION).document(deviceId)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                basePayload["createdAt"] = FieldValue.serverTimestamp()
-                docRef.set(basePayload).await()
+            val docExists = try {
+                docRef.get().await().exists()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Presence pre-check failed for $deviceId, trying create: ${e.message}")
+                false
+            }
+            if (!docExists) {
+                val createPayload = HashMap(basePayload)
+                createPayload["createdAt"] = FieldValue.serverTimestamp()
+                try {
+                    docRef.set(createPayload).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (createErr: Exception) {
+                    // If the document already existed (e.g., pre-check failed), update instead
+                    docRef.update(basePayload).await()
+                }
             } else {
                 docRef.update(basePayload).await()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Presence heartbeat failed: ${e.message}")
+            Log.w(TAG, "Presence heartbeat failed for $deviceId: ${e.message}", e)
         }
     }
 
     fun fromDocument(doc: DocumentSnapshot): OnlineDevice? {
+        runCatching {
+            doc.toObject(OnlineDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.copy(id = doc.id)
+        }.getOrNull()?.let { return it }
+
         return runCatching {
-            val raw = doc.toObject(OnlineDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            raw?.copy(id = doc.id)
+            val data = doc.data ?: return null
+            val lastSeenRaw = data["lastSeenMs"]
+            val lastSeenMs = when (lastSeenRaw) {
+                is Number -> lastSeenRaw.toLong()
+                is String -> lastSeenRaw.trim().toLongOrNull() ?: 0L
+                else -> 0L
+            }
+            OnlineDevice(
+                id = doc.id,
+                userId = (data["userId"] as? String).orEmpty(),
+                userName = (data["userName"] as? String).orEmpty(),
+                userRole = (data["userRole"] as? String).orEmpty().ifBlank { "STAFF" },
+                employeeId = (data["employeeId"] as? String).orEmpty(),
+                deviceModel = (data["deviceModel"] as? String).orEmpty(),
+                androidVersion = (data["androidVersion"] as? String).orEmpty(),
+                appVersion = (data["appVersion"] as? String).orEmpty(),
+                online = (data["online"] as? Boolean) ?: false,
+                lastSeenMs = lastSeenMs,
+                createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to parse online_devices doc ${doc.id}: ${err.message}")
         }.getOrNull()
     }
 }

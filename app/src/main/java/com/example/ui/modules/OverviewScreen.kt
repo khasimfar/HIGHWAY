@@ -128,7 +128,9 @@ fun OverviewScreen(
     onGenerateInvoice: () -> Unit = {},
     gstDocuments: List<GstDocument> = emptyList(),
     payments: List<PaymentRecord> = emptyList(),
-    onlineDevices: List<OnlineDevice> = emptyList()
+    onlineDevices: List<OnlineDevice> = emptyList(),
+    presenceError: String? = null,
+    serviceTicketsError: String? = null
 ) {
     val context = LocalContext.current
     val role = profile.userRole
@@ -424,10 +426,20 @@ fun OverviewScreen(
             }
         }
 
-        // Live Online Mobiles (APK Heartbeat) + Temporary Employee Login Section on Dashboard
+        // Live Online Mobiles (APK Heartbeat) + Customer Web Logins + Complaints Summary on Dashboard
         if (role == UserRole.ADMIN) {
             item {
-                OnlineMobilesCard(onlineDevices = onlineDevices)
+                OnlineMobilesCard(
+                    onlineDevices = onlineDevices,
+                    presenceError = presenceError
+                )
+            }
+            item {
+                DashboardCustomerComplaintsCard(
+                    serviceTickets = serviceTickets,
+                    serviceTicketsError = serviceTicketsError,
+                    onOpenServiceDesk = { onOpenModule(AppModule.SERVICE_DESK) }
+                )
             }
             item {
                 val tempEntries = remember(staffRegistry) { staffRegistry.filter { it.isTemporary } }
@@ -2003,3 +2015,197 @@ fun OverviewScreen(
         }
     }
 }
+
+@Composable
+private fun DashboardCustomerComplaintsCard(
+    serviceTickets: List<CustomerServiceTicket>,
+    serviceTicketsError: String?,
+    onOpenServiceDesk: () -> Unit
+) {
+    val closedStatuses = remember { setOf("CLOSED", "COMPLETED", "RESOLVED") }
+    val openTickets = remember(serviceTickets) {
+        serviceTickets.filter { it.status.trim().uppercase(Locale.US) !in closedStatuses }
+    }
+    val webCount = remember(serviceTickets) {
+        serviceTickets.count {
+            it.sourceChannel.equals("WEB_PORTAL", true) ||
+                it.sourceChannel.equals("CUSTOMER_QR_PORTAL", true)
+        }
+    }
+    val apkCount = remember(serviceTickets) {
+        serviceTickets.count { it.sourceChannel.equals("APK", true) || it.sourceChannel.isBlank() }
+    }
+    val waCount = remember(serviceTickets) {
+        serviceTickets.count { it.sourceChannel.equals("WHATSAPP", true) }
+    }
+    val unassignedCount = remember(openTickets) {
+        openTickets.count { it.assignedStaffUid.isBlank() }
+    }
+    val previewTickets = remember(openTickets, serviceTickets) {
+        (if (openTickets.isNotEmpty()) openTickets else serviceTickets).take(5)
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("overview_customer_complaints_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SupportAgent,
+                        contentDescription = "Customer complaints",
+                        tint = NavyBlue,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Customer Complaints (Web & APK)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyBlue
+                        )
+                        Text(
+                            text = "${openTickets.size} Open • ${serviceTickets.size} Total • $unassignedCount Unassigned",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onOpenServiceDesk,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("overview_complaints_view_all_btn")
+                ) {
+                    Text("View All")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple("Web", webCount, NavyBlue),
+                    Triple("APK", apkCount, IndianGreen),
+                    Triple("WhatsApp", waCount, Saffron)
+                ).forEach { (label, count, accent) ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accent.copy(alpha = 0.12f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!serviceTicketsError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Complaints load error: $serviceTicketsError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            } else if (previewTickets.isEmpty()) {
+                Text(
+                    text = "No web or APK customer complaints recorded yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                previewTickets.forEach { t ->
+                    val channelShort = when (t.sourceChannel.uppercase(Locale.US)) {
+                        "WEB_PORTAL" -> "WEB"
+                        "CUSTOMER_QR_PORTAL" -> "WEB QR"
+                        "WHATSAPP" -> "WA"
+                        "EMAIL" -> "EMAIL"
+                        else -> "APK"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenServiceDesk)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${t.ticketNumber.ifBlank { t.id.take(8) }} • ${t.customerName.ifBlank { "Customer" }}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${t.category}${if (t.address.isNotBlank()) " • ${t.address}" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.End) {
+                                StatusBadge(text = channelShort)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = t.status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

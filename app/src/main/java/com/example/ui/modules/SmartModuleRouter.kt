@@ -62,6 +62,7 @@ fun SmartModuleRouter(
     val dailyStatuses = (dailyStatusState as? UiState.Success)?.data.orEmpty()
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val serviceTickets = (serviceTicketsState as? UiState.Success)?.data.orEmpty()
+    val serviceTicketsError = (serviceTicketsState as? UiState.Error)?.message
     val aiCallLogs = (aiCallLogsState as? UiState.Success)?.data.orEmpty()
     val techPerf = (techPerfState as? UiState.Success)?.data.orEmpty()
     val salarySettings = (salarySettingsState as? UiState.Success)?.data.orEmpty()
@@ -320,6 +321,7 @@ fun SmartModuleRouter(
         AppModule.SERVICE_DESK -> CustomerServiceDeskScreen(
             profile = profile,
             serviceTickets = serviceTickets,
+            serviceTicketsError = serviceTicketsError,
             staffMembers = activeStaff,
             companyName = companyConfig.companyName,
             hasActiveCheckIn = hasActiveCheckIn,

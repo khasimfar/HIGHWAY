@@ -456,14 +456,22 @@ fun MainAppScaffold(
     }
 
     var onlineDevices by remember(currentSessionUid) { mutableStateOf<List<OnlineDevice>>(emptyList()) }
+    var presenceError by remember(currentSessionUid) { mutableStateOf<String?>(null) }
     val isAdminActive = profile?.let { it.active && it.userRole == UserRole.ADMIN } == true
     DisposableEffect(currentSessionUid, isAdminActive) {
         if (currentSessionUid.isBlank() || !isAdminActive) {
             onlineDevices = emptyList()
+            presenceError = null
             return@DisposableEffect onDispose { }
         }
         val reg = presenceDb.collection("online_devices").addSnapshotListener { snap, err ->
-            if (err != null || snap == null) return@addSnapshotListener
+            if (err != null) {
+                android.util.Log.w("OnlineDevicePresence", "Listener failed: ${err.message}", err)
+                presenceError = err.message ?: "Unable to sync online devices"
+                return@addSnapshotListener
+            }
+            if (snap == null) return@addSnapshotListener
+            presenceError = null
             onlineDevices = snap.documents.mapNotNull { OnlineDevicePresenceTracker.fromDocument(it) }
         }
         onDispose { reg.remove() }
@@ -622,6 +630,7 @@ fun MainAppScaffold(
                         openAmcTicketCount = openAmcTicketCount,
                         pendingAmcTicketCount = pendingAmcTicketCount,
                         onlineDevices = onlineDevices,
+                        presenceError = presenceError,
                         onSignOut = performSignOut,
                         onLocalFeedback = { msg ->
                             scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -660,7 +669,8 @@ private fun AuthenticatedWorkspace(
     stockViewModel: StockViewModel? = null,
     openAmcTicketCount: Int = 0,
     pendingAmcTicketCount: Int = 0,
-    onlineDevices: List<OnlineDevice> = emptyList()
+    onlineDevices: List<OnlineDevice> = emptyList(),
+    presenceError: String? = null
 ) {
     val context = LocalContext.current
     val isCustomerOnly = isCustomerServiceDeskOnly(profile.userRole)
@@ -1317,6 +1327,8 @@ private fun AuthenticatedWorkspace(
                                         gstDocuments = liveGstDocs,
                                         payments = payments,
                                         onlineDevices = onlineDevices,
+                                        presenceError = presenceError,
+                                        serviceTicketsError = (serviceTicketsState as? UiState.Error)?.message,
                                         onClearGpsDisabledLogs = if (profile.userRole == UserRole.ADMIN) {
                                             {
                                                 smartViewModel.clearAlertNotifications(

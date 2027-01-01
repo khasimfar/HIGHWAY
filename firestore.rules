@@ -68,7 +68,7 @@ service cloud.firestore {
     }
 
     function isAdminOrAccounts() {
-      return isAdmin() || isActiveAccounts();
+      return isAdmin() || isActiveAdminUser() || isActiveAccounts();
     }
 
     function isActiveStaffOrAdmin() {
@@ -2911,9 +2911,9 @@ service cloud.firestore {
 
     match /online_devices/{deviceId} {
       allow get: if isSignedIn() && isValidId(deviceId) && (
-        isAdmin() || existing().userId == request.auth.uid
+        isAdmin() || isActiveAdminUser() || resource == null || existing().userId == request.auth.uid
       );
-      allow list: if isAdmin();
+      allow list: if isAdmin() || isActiveAdminUser();
       allow create: if isSignedIn() &&
                        isValidId(deviceId) &&
                        isValidOnlineDevice(incoming()) &&
@@ -2926,7 +2926,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        hasValidTimestampsOnUpdate(incoming(), existing());
       allow delete: if isSignedIn() && isValidId(deviceId) && (
-        isAdmin() || existing().userId == request.auth.uid
+        isAdmin() || isActiveAdminUser() || existing().userId == request.auth.uid
       );
     }
   }

@@ -118,6 +118,7 @@ fun CustomerServiceDeskScreen(
     companyName: String = "HIGHWAY EYE NETWORK",
     hasActiveCheckIn: Boolean = true,
     aiState: UiState<AiVoiceDecision>,
+    serviceTicketsError: String? = null,
     isBusy: Boolean,
     onCreateTicket: (
         customerName: String,
@@ -1911,7 +1912,36 @@ fun CustomerServiceDeskScreen(
             }
         }
 
-        if (baseSortedTickets.isEmpty()) {
+        if (!serviceTicketsError.isNullOrBlank()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("service_tickets_error_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Unable to load complaints",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = serviceTicketsError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        if (baseSortedTickets.isEmpty() && serviceTicketsError.isNullOrBlank()) {
             item {
                 EmptyStateView(
                     icon = Icons.Default.SupportAgent,
@@ -1919,7 +1949,7 @@ fun CustomerServiceDeskScreen(
                     subtitle = "Raise a complaint to generate a sequential HEN ticket available for staff pickup."
                 )
             }
-        } else if (displayedTickets.isEmpty()) {
+        } else if (displayedTickets.isEmpty() && baseSortedTickets.isNotEmpty()) {
             item {
                 if (showPaymentDueOnly) {
                     Surface(
@@ -2047,7 +2077,14 @@ fun CustomerServiceDeskScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (ticket.sourceChannel != "APK") {
-                                    StatusBadge(text = "VIA ${ticket.sourceChannel}")
+                                    val channelLabel = when (ticket.sourceChannel.uppercase(Locale.US)) {
+                                        "WEB_PORTAL" -> "WEB PORTAL"
+                                        "CUSTOMER_QR_PORTAL" -> "WEB QR"
+                                        "WHATSAPP" -> "WHATSAPP"
+                                        "EMAIL" -> "EMAIL"
+                                        else -> ticket.sourceChannel
+                                    }
+                                    StatusBadge(text = "VIA $channelLabel")
                                 }
                                 StatusBadge(text = ticket.priority)
                                 StatusBadge(text = ticket.status)

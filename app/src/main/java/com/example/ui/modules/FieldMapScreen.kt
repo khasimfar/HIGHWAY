@@ -37,7 +37,10 @@ import com.example.data.UserProfile
 import com.example.location.DrivingRouteReplayBuilder
 import com.example.location.DrivingRouteStore
 import com.example.location.LiveDutyTelemetryUi
+import com.example.location.NearbyPlace
 import com.example.location.OVERSPEED_THRESHOLD_KMH
+import com.example.location.PlaceLookupHelper
+import com.example.location.ResolvedLocationPlaces
 import com.example.maps.EffectiveMapMode
 import com.example.maps.OfflineMapRepository
 import com.example.ui.theme.*
@@ -92,6 +95,10 @@ fun FieldMapScreen(
     var oneShotLat by remember { mutableStateOf(0.0) }
     var oneShotLng by remember { mutableStateOf(0.0) }
     var gpsStatusNote by remember { mutableStateOf<String?>(null) }
+    var zoomRequestNonce by remember { mutableIntStateOf(0) }
+    var manualPlaceFocus by remember { mutableStateOf<NearbyPlace?>(null) }
+    var resolvedPlaces by remember { mutableStateOf(ResolvedLocationPlaces()) }
+    var isLookingUpPlaces by remember { mutableStateOf(false) }
 
     // Admin Driving Route Replay state
     var replayStaffUid by remember(focusedStaffUid, staffUsers) {
@@ -280,14 +287,52 @@ fun FieldMapScreen(
         serviceTickets.firstOrNull { it.id == tid || it.ticketNumber == tid }
     }
 
-    val effectiveCenterLat = focusedTicket?.latitude?.takeIf { it != 0.0 }
+    val effectiveCenterLat = manualPlaceFocus?.lat?.takeIf { it != 0.0 }
+        ?: focusedTicket?.latitude?.takeIf { it != 0.0 }
         ?: focusedTarget?.lat?.takeIf { it != 0.0 }
         ?: currentGpsLat.takeIf { it != 0.0 }
         ?: 18.0453
-    val effectiveCenterLng = focusedTicket?.longitude?.takeIf { it != 0.0 }
+    val effectiveCenterLng = manualPlaceFocus?.lng?.takeIf { it != 0.0 }
+        ?: focusedTicket?.longitude?.takeIf { it != 0.0 }
         ?: focusedTarget?.lng?.takeIf { it != 0.0 }
         ?: currentGpsLng.takeIf { it != 0.0 }
         ?: 78.2608
+    val lookupLat = focusedTarget?.lat?.takeIf { it != 0.0 }
+        ?: focusedTicket?.latitude?.takeIf { it != 0.0 }
+        ?: currentGpsLat.takeIf { it != 0.0 }
+        ?: 0.0
+    val lookupLng = focusedTarget?.lng?.takeIf { it != 0.0 }
+        ?: focusedTicket?.longitude?.takeIf { it != 0.0 }
+        ?: currentGpsLng.takeIf { it != 0.0 }
+        ?: 0.0
+
+    LaunchedEffect(focusedStaffUid, focusedTicketId) {
+        manualPlaceFocus = null
+        zoomRequestNonce += 1
+    }
+
+    LaunchedEffect(lookupLat, lookupLng) {
+        if (lookupLat == 0.0 && lookupLng == 0.0) {
+            resolvedPlaces = ResolvedLocationPlaces()
+            isLookingUpPlaces = false
+            return@LaunchedEffect
+        }
+        PlaceLookupHelper.getCached(lookupLat, lookupLng)?.let {
+            resolvedPlaces = it
+            isLookingUpPlaces = false
+            return@LaunchedEffect
+        }
+        isLookingUpPlaces = true
+        val fetched = PlaceLookupHelper.resolveLocationAndNearby(
+            context = context,
+            lat = lookupLat,
+            lng = lookupLng,
+            radiusMeters = 550
+        )
+        resolvedPlaces = fetched
+        isLookingUpPlaces = false
+    }
+
     val effectiveStyleUrl = remember(isOnline, packs, mapConfig.styleUrl, effectiveCenterLat, effectiveCenterLng) {
         offlineMapRepo?.resolveEffectiveStyleUrl(
             configuredRemoteUrl = mapConfig.styleUrl,
@@ -472,7 +517,25 @@ fun FieldMapScreen(
         }
     }
 
-    val validPins = remember(allPins) { allPins.filter { it.lat != 0.0 || it.lng != 0.0 } }
+    val validPins = remember(allPins, resolvedPlaces.nearbyPlaces, focusedTarget, focusedTicket) {
+        val base = allPins.filter { it.lat != 0.0 || it.lng != 0.0 }
+        val placePins = if (focusedTarget != null || focusedTicket != null) {
+            resolvedPlaces.nearbyPlaces.take(8).mapIndexed { idx, np ->
+                NetworkMapPin(
+                    id = "nearby_${idx}_${np.name.take(12)}",
+                    title = np.name,
+                    subtitle = "${np.type.replaceFirstChar { it.uppercase() }} • ${np.distanceMeters}m away",
+                    lat = np.lat,
+                    lng = np.lng,
+                    isAlert = false,
+                    category = MapPinCategory.NEARBY_PLACE
+                )
+            }
+        } else {
+            emptyList()
+        }
+        base + placePins
+    }
 
     LazyColumn(
         modifier = modifier
@@ -598,6 +661,55 @@ fun FieldMapScreen(
             }
         }
 
+        if (isAdmin && staffUsers.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Track:",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    staffUsers.forEach { staff ->
+                        val isSelected = staff.userId == focusedStaffUid
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                if (isSelected) {
+                                    manualPlaceFocus = null
+                                    zoomRequestNonce += 1
+                                } else {
+                                    onFocusStaff(staff.userId)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = staff.name.ifBlank { staff.employeeId },
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.PersonPinCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("track_staff_chip_${staff.userId}")
+                        )
+                    }
+                }
+            }
+        }
+
         if (focusedTarget != null) {
             item {
                 Card(
@@ -609,7 +721,7 @@ fun FieldMapScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -641,12 +753,130 @@ fun FieldMapScreen(
                                 }
                             }
                             TextButton(
-                                onClick = onClearFocusedStaff,
-                                modifier = Modifier.testTag("clear_focused_employee_button")
+                                onClick = {
+                                    manualPlaceFocus = null
+                                    onClearFocusedStaff()
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("clear_focused_employee_button")
                             ) {
                                 Text("Show All", color = IndianWhite)
                             }
                         }
+
+                        if (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = IndianWhite.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Place,
+                                            contentDescription = "Current location area",
+                                            tint = Saffron,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = when {
+                                                resolvedPlaces.addressLabel.isNotBlank() -> resolvedPlaces.addressLabel
+                                                isLookingUpPlaces -> "Finding street & nearby place names..."
+                                                else -> "Area name unavailable (showing coordinates)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = IndianWhite
+                                        )
+                                    }
+                                    if (resolvedPlaces.nearbyPlaces.isNotEmpty()) {
+                                        Text(
+                                            text = "Nearby Places (tap to zoom):",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = IndianWhite.copy(alpha = 0.8f)
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            resolvedPlaces.nearbyPlaces.forEach { np ->
+                                                val isFocusedPlace = manualPlaceFocus?.name == np.name
+                                                AssistChip(
+                                                    onClick = {
+                                                        manualPlaceFocus = np
+                                                        zoomRequestNonce += 1
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = np.labelWithDistance,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isFocusedPlace) NavyBlue else IndianWhite
+                                                        )
+                                                    },
+                                                    colors = AssistChipDefaults.assistChipColors(
+                                                        containerColor = if (isFocusedPlace) Saffron else IndianWhite.copy(alpha = 0.16f)
+                                                    ),
+                                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        manualPlaceFocus = null
+                                        zoomRequestNonce += 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("zoom_street_employee_button")
+                                ) {
+                                    Icon(Icons.Default.ZoomIn, contentDescription = null, tint = Saffron, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Zoom Street", color = IndianWhite)
+                                }
+                                Button(
+                                    onClick = {
+                                        val navUri = Uri.parse("google.navigation:q=${focusedTarget.lat},${focusedTarget.lng}")
+                                        val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${focusedTarget.lat},${focusedTarget.lng}")).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        try {
+                                            context.startActivity(navIntent)
+                                        } catch (_: Exception) {
+                                            try { context.startActivity(fallback) } catch (_: Exception) {}
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndianGreen, contentColor = IndianWhite),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("navigate_employee_button")
+                                ) {
+                                    Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Navigate")
+                                }
+                            }
+                        }
+
                         Text(
                             text = "${if (focusedTarget.trackingActive) "LIVE ACTIVE SHIFT" else "LAST RECORDED GPS"} • Updated: ${focusedTarget.timestampLabel}",
                             style = MaterialTheme.typography.labelSmall,
@@ -803,11 +1033,15 @@ fun FieldMapScreen(
                 attributionText = mapConfig.attributionText.ifBlank { "© OpenStreetMap contributors" },
                 centerLat = activeReplayCenter?.lat?.takeIf { it != 0.0 } ?: effectiveCenterLat,
                 centerLng = activeReplayCenter?.lng?.takeIf { it != 0.0 } ?: effectiveCenterLng,
-                initialZoom = if (
-                    activeReplayCenter != null ||
-                    (focusedTicket != null && (focusedTicket.latitude != 0.0 || focusedTicket.longitude != 0.0)) ||
-                    (focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0))
-                ) 15.0 else 11.0,
+                initialZoom = when {
+                    manualPlaceFocus != null -> 17.5
+                    activeReplayCenter != null -> 16.5
+                    focusedTicket != null && (focusedTicket.latitude != 0.0 || focusedTicket.longitude != 0.0) -> 17.0
+                    focusedTarget != null && (focusedTarget.lat != 0.0 || focusedTarget.lng != 0.0) -> 17.0
+                    currentGpsLat != 0.0 || currentGpsLng != 0.0 -> 15.0
+                    else -> 12.0
+                },
+                zoomRequestNonce = zoomRequestNonce,
                 routePoints = if (isAdmin) replayRoutePoints else emptyList(),
                 replayPointIndex = if (isAdmin) replayPointIndex else -1
             )
@@ -891,6 +1125,14 @@ fun FieldMapScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (isFocusedPin && resolvedPlaces.addressLabel.isNotBlank()) {
+                                Text(
+                                    text = "Near: ${resolvedPlaces.addressLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = IndianGreen
+                                )
+                            }
                             if (pin.category == MapPinCategory.COMPLAINT) {
                                 Spacer(Modifier.height(6.dp))
                                 OutlinedButton(

@@ -22,12 +22,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Info
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1001,7 +1007,8 @@ enum class MapPinCategory(val label: String) {
     STAFF("Staff"),
     COMPLAINT("Complaint"),
     TECH_SERVICE("Tech / Fiber"),
-    OFFICE("Office Hub")
+    OFFICE("Office Hub"),
+    NEARBY_PLACE("Nearby Place")
 }
 
 data class NetworkMapPin(
@@ -1035,6 +1042,7 @@ fun CorridorMapCard(
     centerLat: Double? = null,
     centerLng: Double? = null,
     initialZoom: Double = 11.0,
+    zoomRequestNonce: Int = 0,
     routePoints: List<DrivingRoutePoint> = emptyList(),
     replayPointIndex: Int = -1,
     onSelectPin: ((NetworkMapPin) -> Unit)? = null
@@ -1046,14 +1054,19 @@ fun CorridorMapCard(
         routePoints.filter { it.lat != 0.0 || it.lng != 0.0 }
     }
     val activeReplayPoint = if (replayPointIndex in validRoutePoints.indices) validRoutePoints[replayPointIndex] else null
-    val initialLat = centerLat?.takeIf { it != 0.0 }
+    val targetLat = centerLat?.takeIf { it != 0.0 }
         ?: validRoutePoints.firstOrNull()?.lat
         ?: validPins.firstOrNull()?.lat
         ?: 18.0453
-    val initialLng = centerLng?.takeIf { it != 0.0 }
+    val targetLng = centerLng?.takeIf { it != 0.0 }
         ?: validRoutePoints.firstOrNull()?.lng
         ?: validPins.firstOrNull()?.lng
         ?: 78.2608
+    val safeTargetZoom = initialZoom.coerceIn(3.0, 19.0)
+
+    var expandedHeight by remember { mutableStateOf(false) }
+    var currentZoomDisplay by remember(safeTargetZoom) { mutableDoubleStateOf(safeTargetZoom) }
+    val mapScope = rememberCoroutineScope()
 
     val nativeSupported = remember { isMapLibreNativeSupported() }
 
@@ -1079,23 +1092,95 @@ fun CorridorMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
+                    .height(if (expandedHeight) 480.dp else 360.dp)
             ) {
+                var zoomInAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                var zoomOutAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                var recenterAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
                 if (nativeSupported) {
-                    key(styleUrl, initialLat, initialLng, initialZoom) {
+                    key(styleUrl) {
                         val cameraState = rememberCameraState(
                             firstPosition = CameraPosition(
-                                target = Position(longitude = initialLng, latitude = initialLat),
-                                zoom = initialZoom
+                                target = Position(longitude = targetLng, latitude = targetLat),
+                                zoom = safeTargetZoom
                             )
                         )
+                        LaunchedEffect(targetLat, targetLng, safeTargetZoom, zoomRequestNonce) {
+                            currentZoomDisplay = safeTargetZoom
+                            runCatching {
+                                cameraState.animateTo(
+                                    finalPosition = CameraPosition(
+                                        target = Position(longitude = targetLng, latitude = targetLat),
+                                        zoom = safeTargetZoom
+                                    ),
+                                    duration = 600.milliseconds
+                                )
+                            }
+                        }
+                        DisposableEffect(cameraState, targetLat, targetLng, safeTargetZoom) {
+                            zoomInAction = {
+                                val nextZoom = (cameraState.position.zoom + 1.0).coerceAtMost(19.0)
+                                currentZoomDisplay = nextZoom
+                                mapScope.launch {
+                                    runCatching {
+                                        cameraState.animateTo(
+                                            finalPosition = cameraState.position.copy(zoom = nextZoom),
+                                            duration = 300.milliseconds
+                                        )
+                                    }
+                                }
+                            }
+                            zoomOutAction = {
+                                val nextZoom = (cameraState.position.zoom - 1.0).coerceAtLeast(3.0)
+                                currentZoomDisplay = nextZoom
+                                mapScope.launch {
+                                    runCatching {
+                                        cameraState.animateTo(
+                                            finalPosition = cameraState.position.copy(zoom = nextZoom),
+                                            duration = 300.milliseconds
+                                        )
+                                    }
+                                }
+                            }
+                            recenterAction = {
+                                val focusZoom = maxOf(safeTargetZoom, 16.5).coerceAtMost(19.0)
+                                currentZoomDisplay = focusZoom
+                                mapScope.launch {
+                                    runCatching {
+                                        cameraState.animateTo(
+                                            finalPosition = CameraPosition(
+                                                target = Position(longitude = targetLng, latitude = targetLat),
+                                                zoom = focusZoom
+                                            ),
+                                            duration = 500.milliseconds
+                                        )
+                                    }
+                                }
+                            }
+                            onDispose { }
+                        }
+
                         MaplibreMap(
                             baseStyle = BaseStyle.Uri(styleUrl),
                             cameraState = cameraState,
                             modifier = Modifier.fillMaxSize()
                         ) {
                             val normalFeatures = validPins.filter {
-                                !it.isAlert && it.category != MapPinCategory.MY_GPS && it.category != MapPinCategory.STAFF
+                                !it.isAlert &&
+                                    it.category != MapPinCategory.MY_GPS &&
+                                    it.category != MapPinCategory.STAFF &&
+                                    it.category != MapPinCategory.NEARBY_PLACE
+                            }.map { pin ->
+                                Feature(
+                                    geometry = Point(Position(longitude = pin.lng, latitude = pin.lat)),
+                                    properties = buildJsonObject {
+                                        put("title", JsonPrimitive(pin.title))
+                                    }
+                                )
+                            }
+                            val nearbyPlaceFeatures = validPins.filter {
+                                it.category == MapPinCategory.NEARBY_PLACE
                             }.map { pin ->
                                 Feature(
                                     geometry = Point(Position(longitude = pin.lng, latitude = pin.lat)),
@@ -1113,7 +1198,7 @@ fun CorridorMapCard(
                                 )
                             }
                             val staffFeatures = validPins.filter {
-                                !it.isAlert && it.category == MapPinCategory.STAFF
+                                it.category == MapPinCategory.STAFF
                             }.map { pin ->
                                 Feature(
                                     geometry = Point(Position(longitude = pin.lng, latitude = pin.lat)),
@@ -1135,6 +1220,9 @@ fun CorridorMapCard(
 
                             val normalSrc = rememberGeoJsonSource(
                                 GeoJsonData.Features(FeatureCollection(normalFeatures))
+                            )
+                            val nearbySrc = rememberGeoJsonSource(
+                                GeoJsonData.Features(FeatureCollection(nearbyPlaceFeatures))
                             )
                             val alertSrc = rememberGeoJsonSource(
                                 GeoJsonData.Features(FeatureCollection(alertFeatures))
@@ -1237,6 +1325,14 @@ fun CorridorMapCard(
                                 strokeWidth = const(1.5.dp)
                             )
                             CircleLayer(
+                                id = "hen-nearby-places-pins",
+                                source = nearbySrc,
+                                color = const(Color(0xFF6A1B9A)),
+                                radius = const(5.5.dp),
+                                strokeColor = const(IndianWhite),
+                                strokeWidth = const(1.5.dp)
+                            )
+                            CircleLayer(
                                 id = "hen-normal-pins",
                                 source = normalSrc,
                                 color = const(IndianGreen),
@@ -1248,9 +1344,9 @@ fun CorridorMapCard(
                                 id = "hen-staff-pins",
                                 source = staffSrc,
                                 color = const(Color(0xFF00838F)),
-                                radius = const(8.dp),
+                                radius = const(9.dp),
                                 strokeColor = const(IndianWhite),
-                                strokeWidth = const(2.dp)
+                                strokeWidth = const(2.5.dp)
                             )
                             CircleLayer(
                                 id = "hen-alert-pins",
@@ -1277,11 +1373,23 @@ fun CorridorMapCard(
                                 strokeWidth = const(3.dp)
                             )
                             SymbolLayer(
+                                id = "hen-nearby-place-labels",
+                                source = nearbySrc,
+                                textField = format(span(feature["title"].convertToString())),
+                                textColor = const(Color(0xFF4A148C)),
+                                textHaloColor = const(IndianWhite),
+                                textHaloWidth = const(1.6.dp),
+                                textSize = const(11.sp),
+                                textOptional = const(true)
+                            )
+                            SymbolLayer(
                                 id = "hen-staff-labels",
                                 source = staffSrc,
                                 textField = format(span(feature["title"].convertToString())),
                                 textColor = const(NavyBlue),
-                                textSize = const(11.sp)
+                                textHaloColor = const(IndianWhite),
+                                textHaloWidth = const(2.dp),
+                                textSize = const(12.sp)
                             )
                         }
                     }
@@ -1357,6 +1465,7 @@ fun CorridorMapCard(
                                 val py = size.height * (0.72f - (idx % 4) * 0.14f)
                                 val color = when {
                                     pin.category == MapPinCategory.MY_GPS -> Color(0xFF1E88E5)
+                                    pin.category == MapPinCategory.NEARBY_PLACE -> Color(0xFFAB47BC)
                                     pin.isAlert -> Saffron
                                     pin.category == MapPinCategory.STAFF -> Color(0xFF26C6DA)
                                     else -> IndianGreen
@@ -1396,11 +1505,65 @@ fun CorridorMapCard(
                         .testTag("map_pin_count_badge")
                 ) {
                     Text(
-                        text = "${validPins.size} Pins",
+                        text = "${validPins.size} Pins • Z${"%.0f".format(currentZoomDisplay)}",
                         color = IndianWhite,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                }
+
+                // On-map Zoom, Focus & Expand Controls (48.dp touch targets)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 3.dp
+                    ) {
+                        Column {
+                            IconButton(
+                                onClick = { zoomInAction?.invoke() },
+                                modifier = Modifier.testTag("map_zoom_in_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Zoom in", tint = NavyBlue)
+                            }
+                            HorizontalDivider(modifier = Modifier.width(32.dp).align(Alignment.CenterHorizontally))
+                            IconButton(
+                                onClick = { zoomOutAction?.invoke() },
+                                modifier = Modifier.testTag("map_zoom_out_button")
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Zoom out", tint = NavyBlue)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 3.dp
+                    ) {
+                        Row {
+                            IconButton(
+                                onClick = { recenterAction?.invoke() },
+                                modifier = Modifier.testTag("map_recenter_focus_button")
+                            ) {
+                                Icon(Icons.Default.MyLocation, contentDescription = "Zoom to tracked location", tint = IndianGreen)
+                            }
+                            IconButton(
+                                onClick = { expandedHeight = !expandedHeight },
+                                modifier = Modifier.testTag("map_expand_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (expandedHeight) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+                                    contentDescription = if (expandedHeight) "Collapse map height" else "Expand map height",
+                                    tint = NavyBlue
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Required OSM Attribution Overlay
@@ -1438,10 +1601,10 @@ fun CorridorMapCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (onSelectPin != null && validPins.isNotEmpty()) {
+                if (validPins.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Center: ${"%.4f".format(initialLat)}, ${"%.4f".format(initialLng)}",
+                        text = "${"%.4f".format(targetLat)}, ${"%.4f".format(targetLng)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )

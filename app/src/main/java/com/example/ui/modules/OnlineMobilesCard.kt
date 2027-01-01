@@ -68,7 +68,8 @@ private enum class PresenceFilterTab(val label: String) {
 @Composable
 fun OnlineMobilesCard(
     onlineDevices: List<OnlineDevice>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    presenceError: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(PresenceFilterTab.ALL) }
@@ -274,6 +275,25 @@ fun OnlineMobilesCard(
                             )
                         }
                     }
+                }
+            }
+
+            if (!presenceError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                        .testTag("online_mobiles_error_banner")
+                ) {
+                    Text(
+                        text = "Presence sync error: $presenceError",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
                 }
             }
 

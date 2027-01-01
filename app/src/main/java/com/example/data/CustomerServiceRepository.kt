@@ -47,14 +47,182 @@ class CustomerServiceRepository(
             throw err
         }
 
+    private fun parseAnyStringList(raw: Any?): List<String> = when (raw) {
+        is List<*> -> raw.mapNotNull { item ->
+            when (item) {
+                is String -> item
+                is Map<*, *> -> item["note"]?.toString()
+                    ?: item["message"]?.toString()
+                    ?: item["summary"]?.toString()
+                    ?: item.values.firstOrNull()?.toString()
+                null -> null
+                else -> item.toString()
+            }
+        }
+        is String -> if (raw.isBlank()) emptyList() else listOf(raw)
+        else -> emptyList()
+    }
+
+    private fun parseAssignmentHistory(raw: Any?): List<TicketAssignmentHistoryEntry> {
+        val list = raw as? List<*> ?: return emptyList()
+        return list.mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            TicketAssignmentHistoryEntry(
+                technicianId = m["technicianId"]?.toString().orEmpty(),
+                technicianName = m["technicianName"]?.toString().orEmpty(),
+                assignedAt = m["assignedAt"]?.toString().orEmpty(),
+                assignedByUid = m["assignedByUid"]?.toString().orEmpty(),
+                reason = m["reason"]?.toString().orEmpty()
+            )
+        }
+    }
+
+    private fun parseRescheduleHistory(raw: Any?): List<TicketRescheduleHistoryEntry> {
+        val list = raw as? List<*> ?: return emptyList()
+        return list.mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            TicketRescheduleHistoryEntry(
+                previousStart = m["previousStart"]?.toString().orEmpty(),
+                previousEnd = m["previousEnd"]?.toString().orEmpty(),
+                newStart = m["newStart"]?.toString().orEmpty(),
+                newEnd = m["newEnd"]?.toString().orEmpty(),
+                changedAt = m["changedAt"]?.toString().orEmpty(),
+                changedByUid = m["changedByUid"]?.toString().orEmpty(),
+                reason = m["reason"]?.toString().orEmpty()
+            )
+        }
+    }
+
+    private fun parseReplyHistory(raw: Any?): List<TicketReplyEntry> {
+        val list = raw as? List<*> ?: return emptyList()
+        return list.mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            TicketReplyEntry(
+                message = m["message"]?.toString().orEmpty(),
+                sentByUid = m["sentByUid"]?.toString().orEmpty(),
+                sentByName = m["sentByName"]?.toString().orEmpty(),
+                sentByRole = m["sentByRole"]?.toString().orEmpty(),
+                sentAt = m["sentAt"]?.toString().orEmpty(),
+                viaWhatsAppApi = m["viaWhatsAppApi"] as? Boolean ?: false
+            )
+        }
+    }
+
+    private fun parseLong(raw: Any?): Long = when (raw) {
+        is Number -> raw.toLong()
+        is String -> raw.trim().toLongOrNull() ?: 0L
+        else -> 0L
+    }
+
+    private fun parseInt(raw: Any?): Int = when (raw) {
+        is Number -> raw.toInt()
+        is String -> raw.trim().toIntOrNull() ?: 0
+        else -> 0
+    }
+
+    private fun parseDouble(raw: Any?): Double = when (raw) {
+        is Number -> raw.toDouble()
+        is String -> raw.trim().toDoubleOrNull() ?: 0.0
+        else -> 0.0
+    }
+
+    private fun parseServiceTicketDoc(doc: DocumentSnapshot): CustomerServiceTicket? {
+        runCatching {
+            doc.toObject(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.copy(id = doc.id)
+        }.getOrNull()?.let { return it }
+
+        return runCatching {
+            val d = doc.data ?: return null
+            android.util.Log.w("CustomerServiceRepo", "Fallback parsing service_tickets/${doc.id}")
+            CustomerServiceTicket(
+                id = doc.id,
+                ticketNumber = d["ticketNumber"]?.toString().orEmpty().ifBlank { doc.id },
+                customerUid = d["customerUid"]?.toString().orEmpty(),
+                customerId = d["customerId"]?.toString().orEmpty(),
+                customerName = d["customerName"]?.toString().orEmpty(),
+                customerMobile = d["customerMobile"]?.toString().orEmpty(),
+                serviceId = d["serviceId"]?.toString().orEmpty(),
+                address = d["address"]?.toString().orEmpty(),
+                category = d["category"]?.toString().orEmpty().ifBlank { CustomerServiceCategory.INTERNET_NOT_WORKING.label },
+                description = d["description"]?.toString().orEmpty(),
+                photoUri1 = d["photoUri1"]?.toString().orEmpty(),
+                photoUri2 = d["photoUri2"]?.toString().orEmpty(),
+                photoUrls = parseAnyStringList(d["photoUrls"]),
+                beforePhotoUri1 = d["beforePhotoUri1"]?.toString().orEmpty(),
+                beforePhotoUri2 = d["beforePhotoUri2"]?.toString().orEmpty(),
+                latitude = parseDouble(d["latitude"]),
+                longitude = parseDouble(d["longitude"]),
+                preferredAppointmentTime = d["preferredAppointmentTime"]?.toString().orEmpty(),
+                preferredSlot = d["preferredSlot"]?.toString().orEmpty(),
+                assignedStaffUid = d["assignedStaffUid"]?.toString().orEmpty(),
+                assignedStaffName = d["assignedStaffName"]?.toString().orEmpty(),
+                assignedTechnicianId = d["assignedTechnicianId"]?.toString().orEmpty(),
+                assignedAt = d["assignedAt"]?.toString().orEmpty(),
+                scheduledStart = d["scheduledStart"]?.toString().orEmpty(),
+                scheduledEnd = d["scheduledEnd"]?.toString().orEmpty(),
+                actualCheckInAt = d["actualCheckInAt"]?.toString().orEmpty(),
+                assignmentHistory = parseAssignmentHistory(d["assignmentHistory"]),
+                rescheduleHistory = parseRescheduleHistory(d["rescheduleHistory"]),
+                baseVisitingChargeInr = parseInt(d["baseVisitingChargeInr"]),
+                distanceFromMedakKm = parseDouble(d["distanceFromMedakKm"]),
+                extraDistanceKm = parseDouble(d["extraDistanceKm"]),
+                petrolChargeApplicable = d["petrolChargeApplicable"] as? Boolean ?: false,
+                freeServiceApplied = d["freeServiceApplied"] as? Boolean ?: false,
+                freeServiceNumber = parseInt(d["freeServiceNumber"]),
+                freeServicesRemainingAfter = parseInt(d["freeServicesRemainingAfter"]),
+                installationDateIso = d["installationDateIso"]?.toString().orEmpty(),
+                chargePolicySummary = d["chargePolicySummary"]?.toString().orEmpty(),
+                latestReplyMessage = d["latestReplyMessage"]?.toString().orEmpty(),
+                latestReplyByName = d["latestReplyByName"]?.toString().orEmpty(),
+                latestReplyByRole = d["latestReplyByRole"]?.toString().orEmpty(),
+                latestReplyAt = d["latestReplyAt"]?.toString().orEmpty(),
+                replyHistory = parseReplyHistory(d["replyHistory"]),
+                priority = d["priority"]?.toString().orEmpty().ifBlank { "NORMAL" },
+                status = d["status"]?.toString().orEmpty().ifBlank { "OPEN" },
+                resolutionRemarks = d["resolutionRemarks"]?.toString().orEmpty(),
+                aiCallConsent = d["aiCallConsent"] as? Boolean ?: true,
+                aiOptOut = d["aiOptOut"] as? Boolean ?: false,
+                aiConfirmationStatus = d["aiConfirmationStatus"]?.toString().orEmpty().ifBlank { "PENDING" },
+                arrivalNotified = d["arrivalNotified"] as? Boolean ?: false,
+                dailyWorkPhotoUris = parseAnyStringList(d["dailyWorkPhotoUris"]),
+                dailyWorkLogs = parseAnyStringList(d["dailyWorkLogs"]),
+                dailyWorkNotes = d["dailyWorkNotes"]?.toString().orEmpty(),
+                completionNotes = d["completionNotes"]?.toString().orEmpty(),
+                completionPhotoUri1 = d["completionPhotoUri1"]?.toString().orEmpty(),
+                completionPhotoUri2 = d["completionPhotoUri2"]?.toString().orEmpty(),
+                completionPhotoUris = parseAnyStringList(d["completionPhotoUris"]),
+                customerSignatureData = d["customerSignatureData"]?.toString().orEmpty(),
+                customerSignaturePhotoUri = d["customerSignaturePhotoUri"]?.toString().orEmpty(),
+                completedAtMs = parseLong(d["completedAtMs"]),
+                adminApprovalStatus = d["adminApprovalStatus"]?.toString().orEmpty().ifBlank { "PENDING" },
+                adminApprovedBy = d["adminApprovedBy"]?.toString().orEmpty(),
+                pdfSharedWithCustomer = d["pdfSharedWithCustomer"] as? Boolean ?: false,
+                reopenCount = parseInt(d["reopenCount"]),
+                railwireTicketId = d["railwireTicketId"]?.toString().orEmpty(),
+                railwireSyncStatus = d["railwireSyncStatus"]?.toString().orEmpty().ifBlank { "NOT_CONNECTED" },
+                railwireLastSyncMs = parseLong(d["railwireLastSyncMs"]),
+                railwireError = d["railwireError"]?.toString().orEmpty(),
+                sourceChannel = d["sourceChannel"]?.toString().orEmpty().ifBlank { "APK" },
+                whatsappSenderPhone = d["whatsappSenderPhone"]?.toString().orEmpty(),
+                whatsappMessageId = d["whatsappMessageId"]?.toString().orEmpty(),
+                createdBy = d["createdBy"]?.toString().orEmpty(),
+                createdAt = runCatching { doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+                updatedAt = runCatching { doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+            )
+        }.onFailure { err ->
+            android.util.Log.e("CustomerServiceRepo", "Skipped unreadable service ticket ${doc.id}: ${err.message}")
+        }.getOrNull()
+    }
+
     fun observeServiceTickets(role: UserRole): Flow<List<CustomerServiceTicket>> = flow {
         val uid = requireUid()
         when (role) {
             UserRole.ADMIN, UserRole.ACCOUNTS -> {
                 emitAll(
                     db.collection("service_tickets").snapshots().map { snap ->
-                        snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        snap.documents.mapNotNull { parseServiceTicketDoc(it) }
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: it.completedAtMs }
                     }.guardErrors(uid, OperationType.LIST, "service_tickets")
                 )
             }
@@ -63,7 +231,7 @@ class CustomerServiceRepository(
                     .whereEqualTo("assignedStaffUid", uid)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.documents.mapNotNull { parseServiceTicketDoc(it) }
                     }
                     .guardErrors(uid, OperationType.LIST, "service_tickets")
                 val poolFlow = db.collection("service_tickets")
@@ -71,7 +239,7 @@ class CustomerServiceRepository(
                     .whereIn("status", listOf("NEW", "AVAILABLE", "OPEN"))
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.documents.mapNotNull { parseServiceTicketDoc(it) }
                     }
                     .guardErrors(uid, OperationType.LIST, "service_tickets")
                 emitAll(
@@ -86,8 +254,8 @@ class CustomerServiceRepository(
                         .whereEqualTo("customerUid", uid)
                         .snapshots()
                         .map { snap ->
-                            snap.toObjects(CustomerServiceTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                            snap.documents.mapNotNull { parseServiceTicketDoc(it) }
+                                .sortedByDescending { it.createdAt?.toDate()?.time ?: it.completedAtMs }
                         }
                         .guardErrors(uid, OperationType.LIST, "service_tickets")
                 )

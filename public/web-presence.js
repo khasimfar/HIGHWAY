@@ -85,16 +85,28 @@ async function writePresence(db, user, options, online) {
       androidVersion: detectBrowserLabel(),
       appVersion: "WEB",
       online: Boolean(online),
-      lastSeenMs: Date.now(),
+      lastSeenMs: Math.floor(Date.now()),
       updatedAt: serverTimestamp()
     };
 
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        ...payload,
-        createdAt: serverTimestamp()
-      });
+    let docExists = false;
+    try {
+      const snap = await getDoc(ref);
+      docExists = snap.exists();
+    } catch (readErr) {
+      console.warn("Web presence pre-check failed, attempting create:", readErr?.message || readErr);
+      docExists = false;
+    }
+
+    if (!docExists) {
+      try {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp()
+        });
+      } catch {
+        await updateDoc(ref, payload);
+      }
     } else {
       await updateDoc(ref, payload);
     }
